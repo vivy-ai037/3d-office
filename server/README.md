@@ -106,3 +106,60 @@ it, other clients enter build mode read-only and see who is editing;
 layout saves/restores from non-holders are rejected with 409. The lock
 expires after 15 seconds without a heartbeat (`LAYOUT_LOCK_TTL_MS` env
 var overrides, mainly for tests).
+
+## Command the CEO, furniture use, speech, health bars
+
+CEO commands work like COO commands:
+
+```sh
+curl -X POST localhost:8787/api/command -H 'Content-Type: application/json' \
+  -d '{"who":"ceo","command":"coffee"}'
+```
+
+CEO commands: `desk`, `meeting`, `coffee`, `coo` (go to the COO), `wave`,
+`idle`, `routine`. The page has CEO control buttons too, and a
+`ceoCommand` entry in `status.json` works without a server. Manual
+commands override the routine; `routine` hands control back.
+
+Characters truly use placed build furniture in their routine: they pick
+a placed item, walk grid routing to its use-side cell, face it, sit or
+stand and do its simple action (sofa rest, coffee machine, meeting
+table, TV, gacha, desk, bookshelf, whiteboard, plant, ...). Deleted or
+unreachable furniture is skipped. While using furniture, an activity
+label (e.g. 沖咖啡中 / 休息中) shows by the health bar — display only,
+no numeric speed/mood effects yet.
+
+Speech is Muse-initiated only (Leo's rule: dialogue only when the
+Muses truly want to say something). The page has no canned routine or
+click-greet lines and no button that forces a line:
+
+```sh
+curl -X POST localhost:8787/api/speech -H 'Content-Type: application/json' \
+  -d '{"who":"coo","text":"我沖杯咖啡先。","seconds":6}'
+curl localhost:8787/api/speech
+```
+
+`who` is `ceo` or `coo`; `seconds` is clamped to 1-30 (default 5). The
+bubble shows until `expiresAt`, then disappears. No speech posted = no
+bubble.
+
+Health bars show the real free-quota % only: the number changes only on
+a real status update (no fake drain), red dot = working / green = idle
+with 工作中/閒置 text, bar colour 50%+ green, 20-50% yellow, <20% red.
+Quota age is shown; over 12h old it fades, over 24h it turns grey with
+未更新. Mobile shows % + dot only. Each Muse checks and posts its % at
+work start/finish; during long tasks it heartbeats working state only:
+
+```sh
+# quota update (work start/finish): sets quota + quotaUpdated
+curl -X POST localhost:8787/api/status -H 'Content-Type: application/json' \
+  -d '{"who":"leo","quota":95,"working":true}'
+# heartbeat only: refreshes working, quota + quotaUpdated untouched
+curl -X POST localhost:8787/api/status -H 'Content-Type: application/json' \
+  -d '{"who":"leo","working":true,"heartbeat":true}'
+```
+
+`who` is `ceo` or `leo` (`coo` is accepted as an alias for `leo`). The
+red working dot expires after 5 minutes without a heartbeat. The page
+polls `/api/status` every 5 seconds. Old status payloads and
+`status.json` entries with only `quota`/`working`/`updated` still work.

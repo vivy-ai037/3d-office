@@ -11,7 +11,7 @@ const ROOT = path.join(__dirname, '..');
 const DATA_FILE = path.join(__dirname, 'data.json');
 const PORT = process.env.PORT || 8787;
 
-let data = { tasks: [], status: {}, presence: {}, commands: {}, layout: null, layoutVersions: [] };
+let data = { tasks: [], status: {}, presence: {}, commands: {}, speech: {}, layout: null, layoutVersions: [] };
 /* multiplayer build-mode edit lock: one editor at a time, heartbeat-kept,
    expires after LAYOUT_LOCK_TTL_MS (default 15s) without a heartbeat */
 const LOCK_TTL_MS = Number(process.env.LAYOUT_LOCK_TTL_MS) || 15000;
@@ -80,25 +80,71 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, data.status);
   if (url.pathname === '/api/status' && req.method === 'POST') {
     const b = await readBody(req);
-    if (b.who && ['ceo', 'leo'].includes(b.who)) {
-      data.status[b.who] = {
-        quota: typeof b.quota === 'number' ? Math.max(0, Math.min(100, b.quota)) : null,
+    /* who: ceo | leo (coo accepted as alias for leo, stored under leo).
+       Quota update: {who, quota, working} sets quota + quotaUpdated.
+       Heartbeat-only: {who, working, heartbeat:true} (or no quota field)
+       refreshes working + heartbeat timestamp WITHOUT touching quota or
+       quotaUpdated, so the health bar age stays honest during long tasks. */
+    const who = b.who === 'coo' ? 'leo' : b.who;
+    if (who && ['ceo', 'leo'].includes(who)) {
+      const now = new Date().toISOString();
+      const prev = data.status[who] || {};
+      const heartbeatOnly = b.heartbeat === true || typeof b.quota !== 'number';
+      data.status[who] = {
+        quota: heartbeatOnly
+          ? (typeof prev.quota === 'number' ? prev.quota : null)
+          : Math.max(0, Math.min(100, b.quota)),
         working: !!b.working,
-        updated: new Date().toISOString(),
+        quotaUpdated: heartbeatOnly ? (prev.quotaUpdated || prev.updated || null) : now,
+        heartbeat: now,
+        updated: heartbeatOnly ? (prev.updated || prev.quotaUpdated || null) : now,
       };
       save();
     }
     return sendJson(res, 200, data.status);
   }
 
+  /* Speech: only when a Muse truly wants to say something (Leo's rule).
+     POST /api/speech {who:'ceo'|'coo', text, seconds} — bubble shows for
+     `seconds` (1-30, default 5) then expires. The page never generates
+     canned dialogue; no speech posted = no bubble. */
+  if (url.pathname === '/api/speech' && req.method === 'GET') {
+    data.speech = data.speech || {};
+    const now = Date.now();
+    const view = {};
+    ['ceo', 'coo'].forEach((who) => {
+      const e = data.speech[who];
+      view[who] = (e && Date.parse(e.expiresAt) > now) ? e : null;
+    });
+    return sendJson(res, 200, view);
+  }
+  if (url.pathname === '/api/speech' && req.method === 'POST') {
+    const b = await readBody(req);
+    const who = b.who === 'leo' ? 'coo' : b.who;
+    const text = String(b.text || '').trim().slice(0, 200);
+    if (!['ceo', 'coo'].includes(who) || !text)
+      return sendJson(res, 400, { ok: false, error: 'who (ceo|coo) and text required' });
+    const seconds = Math.max(1, Math.min(30,
+      typeof b.seconds === 'number' ? b.seconds : 5));
+    data.speech = data.speech || {};
+    data.speech[who] = {
+      text, seconds,
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+      updated: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + seconds * 1000).toISOString(),
+    };
+    save();
+    return sendJson(res, 200, { ok: true, speech: data.speech[who] });
+  }
+
   if (url.pathname === '/api/command' && req.method === 'GET')
     return sendJson(res, 200, data.commands || {});
   if (url.pathname === '/api/command' && req.method === 'POST') {
     const b = await readBody(req);
-    const commands = ['desk', 'meeting', 'coffee', 'ceo', 'wave', 'idle', 'routine'];
-    if (b.who === 'coo' && commands.includes(b.command)) {
+    const commands = ['desk', 'meeting', 'coffee', 'ceo', 'coo', 'wave', 'idle', 'routine'];
+    if (['ceo', 'coo'].includes(b.who) && commands.includes(b.command)) {
       data.commands = data.commands || {};
-      data.commands.coo = {
+      data.commands[b.who] = {
         command: b.command,
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
         updated: new Date().toISOString(),

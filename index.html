@@ -30,6 +30,13 @@
   #cooControl .row{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
   #cooControl button{border:0;border-radius:999px;padding:4px 9px;background:#dff2fb;color:#2f6b8f;font-weight:800;font-size:12px;cursor:pointer}
   #cooControl button:active{transform:scale(.96)}
+  #ceoControl{margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #f0dfae;border-radius:16px;padding:7px 10px;color:#6b5138}
+  #ceoControl b{font-size:12.5px;color:#8a5a10}
+  #ceoControl .row{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+  #ceoControl button{border:0;border-radius:999px;padding:4px 9px;background:#fdf0cd;color:#8a5a10;font-weight:800;font-size:12px;cursor:pointer}
+  #ceoControl button:active{transform:scale(.96)}
+  #toast{position:fixed;left:50%;bottom:calc(76px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translateX(-50%);z-index:40;max-width:min(92vw,520px);background:rgba(91,70,54,.92);color:#fffbeb;border-radius:999px;padding:8px 16px;font-size:13px;font-weight:700;text-align:center;pointer-events:none;opacity:0;transition:opacity .25s}
+  #toast.show{opacity:1}
   #buildBar{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:30;display:none;
     max-width:min(96vw,980px);background:rgba(255,251,240,.94);border:2px solid #e8cf9f;border-radius:18px;
     padding:8px 10px;box-shadow:0 8px 24px rgba(90,60,20,.25);color:#5b4636}
@@ -101,6 +108,9 @@
     <div id="cooControl"><b>COO 控制</b><div class="row">
       <button type="button" data-coo="desk">返枱</button><button type="button" data-coo="meeting">會議</button><button type="button" data-coo="coffee">咖啡</button><button type="button" data-coo="ceo">CEO</button><button type="button" data-coo="wave">揮手</button><button type="button" data-coo="routine">自動</button>
     </div></div>
+    <div id="ceoControl"><b>CEO 控制</b><div class="row">
+      <button type="button" data-ceo="desk">返枱</button><button type="button" data-ceo="meeting">會議</button><button type="button" data-ceo="coffee">咖啡</button><button type="button" data-ceo="coo">COO</button><button type="button" data-ceo="wave">揮手</button><button type="button" data-ceo="routine">自動</button>
+    </div></div>
     <div id="presenceCard" style="display:none;margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;font-size:12.5px;line-height:1.5;color:#4d6575;font-weight:700"></div>
   </div>
   <div id="topBtns"><button type="button" id="glbBtn">載入 COO GLB</button><input type="file" id="glbFile" accept=".glb,.gltf" hidden><button id="boardToggle" type="button">任務板</button><button id="buildToggle" type="button">建造模式</button></div>
@@ -159,6 +169,7 @@
 </nav>
 
 
+<div id="toast" role="status"></div>
 <div id="bubble"><small id="bubbleWho">高速ババア · CEO</small><span id="bubbleText"></span></div>
 <div id="err"></div>
 
@@ -1433,51 +1444,96 @@ var catBody=new THREE.Group();cat.add(catBody);
   catBody.userData.armR=armR;catBody.userData.armL=armL;
 })();
 
-/* ---------- quota HP bars : free-quota remaining, above each head ---------- */
-function quotaBar(pct,working){ /* pct null = unknown; working: red dot, idle: green dot */
-  var ct=canvasTex(560,160,function(ctx,w,h){
+/* ---------- quota HP bars : free-quota remaining, above each head ----------
+   Health-bar design (Leo + CEO consensus): real % only, number changes
+   only on a real status update (no fake drain); red dot = working,
+   green = idle, with 工作中/閒置 text; bar colour 50%+ green,
+   20-50% yellow, <20% red; quota age shown, >12h faded, >24h grey
+   + 未更新; mobile shows % + dot only (no 免費額度 text). */
+function quotaColor(pct){return pct>=50?'#57b84e':(pct>=20?'#f2b53a':'#e04b3a');}
+function quotaStaleLevel(ageMs){ /* 0 fresh, 1 faded (>12h), 2 grey (>24h/unknown) */
+  if(ageMs===null||ageMs===undefined||!isFinite(ageMs))return 2;
+  if(ageMs>24*3600*1000)return 2;
+  if(ageMs>12*3600*1000)return 1;
+  return 0;
+}
+function quotaAgeText(ageMs){
+  if(ageMs===null||ageMs===undefined||!isFinite(ageMs))return '未更新';
+  var m=Math.floor(ageMs/60000);
+  if(m<1)return '剛更新';
+  if(m<60)return m+'分鐘前更新';
+  var h=Math.floor(m/60);
+  if(h<24)return h+'小時前更新';
+  return Math.floor(h/24)+'日前更新';
+}
+function quotaBar(pct,working){
+  var meta={quotaUpdated:null,activity:''};
+  var ct=canvasTex(560,200,function(ctx,w,h){
+    var compact=innerWidth<=820;
+    var ageMs=meta.quotaUpdated?(Date.now()-Date.parse(meta.quotaUpdated)):null;
+    var stale=quotaStaleLevel(ageMs);
     ctx.clearRect(0,0,w,h);
     rr(ctx,8,8,w-16,h-16,40);
-    ctx.fillStyle='rgba(255,251,235,.96)';ctx.fill();
-    ctx.strokeStyle='#e6d7b8';ctx.lineWidth=5;ctx.stroke();
+    ctx.fillStyle=stale===2?'rgba(240,240,238,.94)':'rgba(255,251,235,.96)';ctx.fill();
+    ctx.strokeStyle=stale===2?'#c9c9c4':'#e6d7b8';ctx.lineWidth=5;ctx.stroke();
     ctx.beginPath();ctx.arc(46,44,17,0,7);
     ctx.fillStyle=working?'#e04b3a':'#57b84e';ctx.fill();
     ctx.strokeStyle='rgba(255,255,255,.95)';ctx.lineWidth=5;ctx.stroke();
-    ctx.textAlign='left';ctx.fillStyle='#7a6350';ctx.font='900 36px '+FONT;
-    ctx.fillText((working?'工作中':'閒置中')+' · 免費額度',76,58);
+    ctx.textAlign='left';ctx.fillStyle=stale===2?'#8a8a84':'#7a6350';
+    ctx.font='900 36px '+FONT;
+    /* mobile: % + dot only, no 免費額度 text */
+    ctx.fillText(compact?'':((working?'工作中':'閒置中')+' · 免費額度'),76,58);
     ctx.textAlign='right';
-    if(pct===null){
-      ctx.fillStyle='#7d94a6';ctx.font='900 52px '+FONT;
+    if(pct===null||pct===undefined){
+      ctx.fillStyle='#8a8a84';ctx.font='900 52px '+FONT;
       ctx.fillText('？',w-36,62);
-      /* striped unknown track */
       ctx.save();rr(ctx,34,84,w-68,44,22);ctx.clip();
-      ctx.fillStyle='#dfe7ec';ctx.fillRect(34,84,w-68,44);
-      ctx.fillStyle='#b9c9d4';
+      ctx.fillStyle='#e3e3df';ctx.fillRect(34,84,w-68,44);
+      ctx.fillStyle='#c4c4be';
       for(var sx=10;sx<w;sx+=56){
         ctx.beginPath();ctx.moveTo(sx,132);ctx.lineTo(sx+28,80);ctx.lineTo(sx+52,80);ctx.lineTo(sx+24,132);ctx.fill();
       }
       ctx.restore();
-      ctx.strokeStyle='#a9bfcc';ctx.lineWidth=4;rr(ctx,34,84,w-68,44,22);ctx.stroke();
+      ctx.strokeStyle='#b9b9b2';ctx.lineWidth=4;rr(ctx,34,84,w-68,44,22);ctx.stroke();
     }else{
-      var col=pct<20?'#e04b3a':(pct<50?'#f2b53a':'#57b84e'); /* <50 yellow, <20 red */
+      var col=stale===2?'#9a9a94':quotaColor(pct);
       ctx.fillStyle=col;ctx.font='900 52px '+FONT;
       ctx.fillText(pct+'%',w-36,62);
-      rr(ctx,34,84,w-68,44,22);ctx.fillStyle='#e9dfc9';ctx.fill();
+      rr(ctx,34,84,w-68,44,22);ctx.fillStyle=stale===2?'#e3e3df':'#e9dfc9';ctx.fill();
       if(pct>0){rr(ctx,34,84,Math.max(44,(w-68)*pct/100),44,22);ctx.fillStyle=col;ctx.fill();}
       ctx.strokeStyle='rgba(91,70,54,.35)';ctx.lineWidth=4;rr(ctx,34,84,w-68,44,22);ctx.stroke();
     }
+    /* age + current furniture activity (display only, no numeric effects) */
+    ctx.textAlign='left';ctx.font='800 30px '+FONT;
+    ctx.fillStyle=stale===2?'#8a8a84':'#a68a6d';
+    var ageLabel=stale===2?'未更新':quotaAgeText(ageMs);
+    ctx.fillText(compact?'':ageLabel,36,172);
+    if(meta.activity){
+      ctx.textAlign='right';ctx.fillStyle='#5da85f';
+      ctx.fillText(meta.activity,w-36,172);
+    }
   });
   var sp=new THREE.Sprite(new THREE.SpriteMaterial({map:ct.tex,transparent:true,depthWrite:false}));
-  sp.scale.set(1.95,0.56,1);sp.renderOrder=9;
-  sp.userData.setStatus=function(nextPct,nextWorking){
-    if(nextPct===pct&&nextWorking===working)return;
-    pct=nextPct;working=nextWorking;ct.redraw();
+  sp.scale.set(1.95,0.70,1);sp.renderOrder=9;
+  var lastKey='';
+  sp.userData.setStatus=function(nextPct,nextWorking,nextMeta){
+    nextMeta=nextMeta||{};
+    var ageMs=nextMeta.quotaUpdated?(Date.now()-Date.parse(nextMeta.quotaUpdated)):null;
+    var key=[nextPct,nextWorking,nextMeta.quotaUpdated||'',nextMeta.activity||'',
+      quotaAgeText(ageMs),innerWidth<=820].join('|');
+    if(key===lastKey)return;
+    lastKey=key;pct=nextPct;working=nextWorking;
+    meta={quotaUpdated:nextMeta.quotaUpdated||null,activity:nextMeta.activity||''};
+    sp.material.opacity=quotaStaleLevel(ageMs)===1?0.62:1;
+    var compact=innerWidth<=820;
+    sp.scale.set(compact?1.35:1.95,compact?0.48:0.70,1);
+    ct.redraw();
   };
   return sp;
 }
-var ceoQuota=quotaBar(94,false); /* token used ~6%, so ~94% free quota left */
+var ceoQuota=quotaBar(null,false); /* unknown until a real status update */
 ceoQuota.position.set(0,2.62,0);catBody.add(ceoQuota);
-var leoQuota=quotaBar(100,true); /* Leo provided real figure: 100% free quota remaining */
+var leoQuota=quotaBar(null,false);
 leoQuota.position.set(0,2.62,0);owlBody.add(leoQuota);
 
 tagClickable(cat,'ceo');
@@ -1505,33 +1561,29 @@ function burst(x,y,z,n){
   }
 }
 
-/* ---------- speech bubble ---------- */
+/* ---------- speech bubble : Muse-initiated lines only ----------
+   Leo's rule: 「對白真係你地想講先有」. The page never generates canned
+   dialogue — no routine lines, no click-greet lines, no button forcing a
+   line. A bubble appears only when a Muse posts to /api/speech because
+   it truly wants to say something, and expires after its seconds.
+   say() below is a plain system toast (build errors etc.), NOT dialogue. */
 var bubble=document.getElementById('bubble'),bubbleText=document.getElementById('bubbleText');
-var bubbleUntil=0,bubbleAnchor=cat,greetHoldUntil=0;
-function say(text,anchor,ms,hold){
+var bubbleUntil=0,bubbleAnchor=cat;
+var toastEl=document.getElementById('toast'),toastUntil=0;
+function say(text,anchor,ms){
+  toastEl.textContent=text;toastEl.classList.add('show');
+  toastUntil=performance.now()+(ms||3000);
+  setTimeout(function(){if(performance.now()>=toastUntil)toastEl.classList.remove('show');},
+    (ms||3000)+60);
+}
+function sayMuse(text,anchor,ms){
   bubbleText.textContent=text;
   var who=document.getElementById('bubbleWho');
   who.textContent=(anchor===ghost)?'Leo 嘅 Muse · COO':'高速ババア · CEO';
   who.style.background=(anchor===ghost)?'#5da8d8':'#79c25f';
   bubbleAnchor=anchor||cat;
   bubble.classList.add('show');
-  bubbleUntil=performance.now()+(ms||3400);
-  if(hold)greetHoldUntil=bubbleUntil; /* routine lines wait until a clicked greeting is read */
-}
-var ceoLines=[
-  '開工喇。速度同招財，我兩樣都要。',
-  '今日邊樣最急？寫上任務板，我嚟排。',
-  'Leo 嘅 Muse 做 COO，我拍板，佢落地。',
-  '開會唔好齋講感受，講結論。',
-  '陣間去咖啡角沖杯咖啡先。',
-  '做嘢要快，拍板要準，招財要穩。'
-];
-var ceoLineIdx=0;
-function ceoSay(){
-  say(ceoLines[ceoLineIdx%ceoLines.length],cat);
-  ceoLineIdx++;
-  waveUntil=performance.now()+1600;
-  burst(cat.position.x,2.15,cat.position.z,10);
+  bubbleUntil=performance.now()+(ms||5000);
 }
 
 /* ---------- camera zones ---------- */
@@ -1557,11 +1609,6 @@ function flyTo(name){
 document.querySelectorAll('#zones button').forEach(function(b){
   b.addEventListener('click',function(){
     flyTo(b.dataset.zone);
-    if(b.dataset.zone==='ceo')say('呢度係我間 CEO 海景房，坐喺度望住個海拍板。',cat,3400,true);
-    if(b.dataset.zone==='leo')say('呢度係 COO 個位，我坐定跟流程同進度。',ghost,3400,true);
-    if(b.dataset.zone==='meet')say('會議室有大白板，開會記得寫低結論。',cat,3400,true);
-    if(b.dataset.zone==='sofa')say('咖啡角而家係獨立咖啡房，攰就入去坐梳化。',cat,3400,true);
-    if(b.dataset.zone==='pantry')say('茶水間都係獨立房，雪櫃、茶枱、零食架齊晒。',ghost,3400,true);
     if(b.dataset.zone==='board'){openPanel(true);}
   });
 });
@@ -1644,6 +1691,8 @@ var routine=[
   S('owl','坐低唞陣，陣間再衝。',2.8),
   S('cat','唞夠就返去做嘢。',2.4,'mugHide'),
   A('stand',0.7),
+  {type:'furniture',who:'cat',dur:6},
+  {type:'furniture',who:'owl',dur:6},
   W([[-6.72,3.45],[-7.05,2.35],[-7.05,1.0],[-4.6,-0.2],[-2.4,-1.55],[0.6,-1.95],[2.0,-2.55],[3.6,-2.35],[4.3,-2.45],[5.1,-3.0]],
     [[-5.12,3.45],[-4.2,2.75],[-3.2,2.75],[-3.0,1.0],[-4.4,-0.6],[-4.55,-2.3],[-5.4,-3.0]]),
   A('deskSit',0.8),
@@ -1658,35 +1707,39 @@ function applyFx(fx){
   else if(fx==='resetTicks')setTabletTicks(1);
   else if(fx==='highfive'){
     waveUntil=now+1600;owlWaveUntil=now+1600;
-    say('擊掌！開工。',cat,1800);
     burst(-6.5,2.1,-0.05,16);
   }
   else if(fx==='coffee')burst(-7.9,1.9,3.1,12);
   else if(fx==='mugShow')coffeeMug.visible=true;
   else if(fx==='mugHide')coffeeMug.visible=false;
   else if(fx==='sit'){
-    actors.cat.sitting=true;actors.cat.atDesk=false;actors.cat.faceYaw=Math.PI;
+    if(!ceoOverride){actors.cat.sitting=true;actors.cat.atDesk=false;actors.cat.faceYaw=Math.PI;}
     if(!cooOverride){actors.owl.sitting=true;actors.owl.atDesk=false;actors.owl.faceYaw=Math.PI;}
   }
-  else if(fx==='stand'){actors.cat.sitting=false;if(!cooOverride)actors.owl.sitting=false;}
+  else if(fx==='stand'){
+    if(!ceoOverride)actors.cat.sitting=false;
+    if(!cooOverride)actors.owl.sitting=false;}
   else if(fx==='deskStand'){
-    actors.cat.sitting=false;actors.cat.atDesk=false;actors.cat.faceYaw=null;
+    if(!ceoOverride){actors.cat.sitting=false;actors.cat.atDesk=false;actors.cat.faceYaw=null;}
     if(!cooOverride){actors.owl.sitting=false;actors.owl.atDesk=false;actors.owl.faceYaw=null;}
   }
   else if(fx==='deskSit'){
-    actors.cat.sitting=true;actors.cat.atDesk=true;actors.cat.faceYaw=Math.PI;
+    if(!ceoOverride){actors.cat.sitting=true;actors.cat.atDesk=true;actors.cat.faceYaw=Math.PI;}
     if(!cooOverride){actors.owl.sitting=true;actors.owl.atDesk=true;actors.owl.faceYaw=Math.PI;}
   }
 }
 function startStep(step){
   if(step.type==='walk'){
-    actors.cat.queue=step.cat.slice();actors.cat.faceYaw=null;
+    if(!ceoOverride){actors.cat.queue=step.cat.slice();actors.cat.faceYaw=null;}
     if(!cooOverride){actors.owl.queue=step.owl.slice();actors.owl.faceYaw=null;}
   }else if(step.type==='face'){
-    actors.cat.faceYaw=step.cat;if(!cooOverride)actors.owl.faceYaw=step.owl;
+    if(!ceoOverride)actors.cat.faceYaw=step.cat;
+    if(!cooOverride)actors.owl.faceYaw=step.owl;
+  }else if(step.type==='furniture'){
+    startFurnitureUse(step.who);
   }else if(step.type==='say'){
-    if(performance.now()>=greetHoldUntil)
-      say(step.text,step.who==='owl'?ghost:cat,Math.max(2200,step.dur*1000-200));
+    /* silent beat: routine text is stage direction only, never spoken.
+       Dialogue happens only via /api/speech when a Muse wants to talk. */
     if(step.fx)applyFx(step.fx);
   }else if(step.type==='act'&&step.fx)applyFx(step.fx);
 }
@@ -1755,30 +1808,33 @@ function poseActor(a,dt,t,amp){
 }
 
 
-/* ---------- COO control commands ----------
-   Leo's Muse (or the COO control buttons) can command the COO:
-   desk | meeting | coffee | ceo | wave | idle | routine.
-   With the optional server, POST /api/command {who:'coo',command:'desk'}
-   and every open page polls it every 3 seconds. Without a server, a
-   cooCommand entry in status.json works the same way. A new command
-   overrides the old one; 'routine' hands control back to the routine. */
-var cooOverride=null,lastCooCommandId=null;
+/* ---------- character control commands (CEO + COO) ----------
+   Each Muse (or the page buttons) can command its character:
+   desk | meeting | coffee | ceo/coo (go to the other) | wave | idle | routine.
+   With the optional server, POST /api/command {who:'ceo'|'coo',command:'desk'}
+   and every open page polls it every 3 seconds. Without a server,
+   ceoCommand/cooCommand entries in status.json work the same way.
+   A new command overrides the old one; 'routine' hands control back.
+   Manual commands override the routine (incl. furniture use). */
+var cooOverride=null,ceoOverride=null,lastCooCommandId=null,lastCeoCommandId=null;
 var COO_NODES={
   desk:[-5.4,-3.0],deskOut:[-5.4,-2.3],west:[-6.85,-1.1],board:[-6.85,0.15],
   coffeeDoor:[-7.05,2.35],coffee:[-7.15,4.2],sofa:[-5.12,4.4],sofaOut:[-5.12,3.45],
-  midWest:[-4.2,2.75],mid:[-3.0,1.0],center:[-2.4,-1.55],ceoDoor:[2.0,-2.55],ceoSide:[4.3,-2.45]
+  midWest:[-4.2,2.75],mid:[-3.0,1.0],center:[-2.4,-1.55],ceoDoor:[2.0,-2.55],ceoSide:[4.3,-2.45],
+  ceoDesk:[5.1,-3.0],ceoSofa:[-6.72,4.4]
 };
 var COO_EDGES={
   desk:['deskOut'],deskOut:['desk','west','center'],west:['deskOut','board'],
   board:['west','coffeeDoor','mid'],coffeeDoor:['board','coffee'],
   coffee:['coffeeDoor','sofa'],sofa:['coffee','sofaOut'],sofaOut:['sofa','midWest'],
   midWest:['sofaOut','mid'],mid:['midWest','board','center'],
-  center:['mid','deskOut','ceoDoor'],ceoDoor:['center','ceoSide'],ceoSide:['ceoDoor']
+  center:['mid','deskOut','ceoDoor'],ceoDoor:['center','ceoSide'],ceoSide:['ceoDoor','ceoDesk'],
+  ceoDesk:['ceoSide'],ceoSofa:['coffee']
 };
-function cooRoute(targetNode){
+function actorRoute(actor,targetNode){
   var start=null,best=1e9;
   Object.keys(COO_NODES).forEach(function(k){
-    var n=COO_NODES[k],d=Math.hypot(n[0]-ghost.position.x,n[1]-ghost.position.z);
+    var n=COO_NODES[k],d=Math.hypot(n[0]-actor.g.position.x,n[1]-actor.g.position.z);
     if(d<best){best=d;start=k;}
   });
   var prev={},seen={},q=[start];seen[start]=true;
@@ -1793,56 +1849,105 @@ function cooRoute(targetNode){
   while(cur2){path.unshift(COO_NODES[cur2].slice());cur2=prev[cur2];}
   return path;
 }
-var COO_TARGETS={
-  desk:{node:'desk',sitting:true,atDesk:true,faceYaw:Math.PI,text:'收到，返 COO 位坐低做嘢。'},
-  meeting:{node:'board',sitting:false,atDesk:false,faceYaw:-Math.PI/2,text:'收到，去任務板嗰邊開會。'},
-  coffee:{node:'sofa',sitting:true,atDesk:false,faceYaw:Math.PI,text:'收到，去咖啡房坐低唞陣。'},
-  ceo:{node:'ceoSide',sitting:false,atDesk:false,faceYaw:null,text:'CEO，我到咗。'},
-  wave:{node:null,sitting:false,atDesk:false,faceYaw:null,text:'你好呀！'},
-  idle:{node:null,sitting:false,atDesk:false,faceYaw:null,text:'原地待命。'}
+function cooRoute(targetNode){return actorRoute(actors.owl,targetNode);}
+var COMMAND_TARGETS={
+  coo:{
+    desk:{node:'desk',sitting:true,atDesk:true,faceYaw:Math.PI},
+    meeting:{node:'board',sitting:false,atDesk:false,faceYaw:-Math.PI/2},
+    coffee:{node:'sofa',sitting:true,atDesk:false,faceYaw:Math.PI},
+    ceo:{node:'ceoSide',sitting:false,atDesk:false,faceYaw:null,faceOther:true},
+    wave:{node:null,sitting:false,atDesk:false,faceYaw:null},
+    idle:{node:null,sitting:false,atDesk:false,faceYaw:null}
+  },
+  ceo:{
+    desk:{node:'ceoDesk',sitting:true,atDesk:true,faceYaw:Math.PI},
+    meeting:{node:'board',sitting:false,atDesk:false,faceYaw:-Math.PI/2},
+    coffee:{node:'ceoSofa',sitting:true,atDesk:false,faceYaw:Math.PI},
+    coo:{node:null,sitting:false,atDesk:false,faceYaw:null,faceOther:true,goOther:true},
+    wave:{node:null,sitting:false,atDesk:false,faceYaw:null},
+    idle:{node:null,sitting:false,atDesk:false,faceYaw:null}
+  }
 };
-function executeCooCommand(command,id){
-  if(id&&id===lastCooCommandId)return;
-  if(id)lastCooCommandId=id;
+var COO_TARGETS=COMMAND_TARGETS.coo;
+function executeCommand(who,command,id){
+  var isCeo=who==='ceo';
+  if(id&&id===(isCeo?lastCeoCommandId:lastCooCommandId))return;
+  if(id){if(isCeo)lastCeoCommandId=id;else lastCooCommandId=id;}
+  var actor=isCeo?actors.cat:actors.owl;
+  var other=isCeo?actors.owl:actors.cat;
+  actor.furnitureUse=null;actor.activityText='';
   if(command==='routine'){
-    cooOverride=null;actors.owl.queue=[];
-    say('交返俾自動 routine。',ghost,2400,true);
-    return;
+    if(isCeo)ceoOverride=null;else cooOverride=null;
+    actor.queue=[];return;
   }
-  var target=COO_TARGETS[command];if(!target)return;
-  cooOverride={command:command,arrived:false};
-  actors.owl.sitting=false;actors.owl.atDesk=false;actors.owl.faceYaw=null;
-  actors.owl.queue=[];
-  if(target.node){
-    var gridRoute=(typeof cooGridRoute==='function')?cooGridRoute(target.node):null;
-    actors.owl.queue=(gridRoute&&gridRoute.length)?gridRoute:cooRoute(target.node);
+  var target=COMMAND_TARGETS[who][command];if(!target)return;
+  var override={command:command,arrived:false};
+  if(isCeo)ceoOverride=override;else cooOverride=override;
+  actor.sitting=false;actor.atDesk=false;actor.faceYaw=null;actor.queue=[];
+  if(target.goOther){
+    var near=[other.g.position.x+(other.g.position.x<actor.g.position.x?0.9:-0.9),
+              other.g.position.z+0.4];
+    var gr=(typeof actorGridRouteTo==='function')?actorGridRouteTo(actor,near):null;
+    actor.queue=(gr&&gr.length)?gr:[near];
+  }else if(target.node){
+    var gridRoute=(typeof actorGridRoute==='function')?actorGridRoute(actor,target.node):null;
+    actor.queue=(gridRoute&&gridRoute.length)?gridRoute:actorRoute(actor,target.node);
   }
-  if(!actors.owl.queue.length)finishCooCommand();
+  if(!actor.queue.length)finishCommand(who);
 }
-function finishCooCommand(){
-  if(!cooOverride||cooOverride.arrived)return;
-  var target=COO_TARGETS[cooOverride.command];if(!target)return;
-  cooOverride.arrived=true;
-  actors.owl.sitting=target.sitting;actors.owl.atDesk=target.atDesk;
-  actors.owl.faceYaw=target.faceYaw;
-  if(cooOverride.command==='ceo')
-    actors.owl.faceYaw=Math.atan2(cat.position.x-ghost.position.x,cat.position.z-ghost.position.z);
-  if(cooOverride.command==='wave')owlWaveUntil=performance.now()+2200;
-  say(target.text,ghost,2800,true);
+function finishCommand(who){
+  var isCeo=who==='ceo';
+  var override=isCeo?ceoOverride:cooOverride;
+  if(!override||override.arrived)return;
+  var target=COMMAND_TARGETS[who][override.command];if(!target)return;
+  var actor=isCeo?actors.cat:actors.owl;
+  var other=isCeo?actors.owl:actors.cat;
+  override.arrived=true;
+  actor.sitting=target.sitting;actor.atDesk=target.atDesk;
+  actor.faceYaw=target.faceYaw;
+  if(target.faceOther)
+    actor.faceYaw=Math.atan2(other.g.position.x-actor.g.position.x,
+                             other.g.position.z-actor.g.position.z);
+  if(override.command==='wave'){
+    if(isCeo)waveUntil=performance.now()+2200;
+    else owlWaveUntil=performance.now()+2200;
+  }
+  /* no canned arrival line: speech only via /api/speech */
 }
-document.querySelectorAll('[data-coo]').forEach(function(btn){
-  btn.addEventListener('click',function(){
-    var command=btn.getAttribute('data-coo');
-    executeCooCommand(command,'local-'+Date.now());
-    if(apiAvailable)apiFetch('/api/command',{method:'POST',
-      body:JSON.stringify({who:'coo',command:command})}).catch(function(){});
+function executeCooCommand(command,id){executeCommand('coo',command,id);}
+function executeCeoCommand(command,id){executeCommand('ceo',command,id);}
+function finishCooCommand(){finishCommand('coo');}
+[['data-coo','coo'],['data-ceo','ceo']].forEach(function(pair){
+  document.querySelectorAll('['+pair[0]+']').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var command=btn.getAttribute(pair[0]);
+      executeCommand(pair[1],command,'local-'+Date.now());
+      if(apiAvailable)apiFetch('/api/command',{method:'POST',
+        body:JSON.stringify({who:pair[1],command:command})}).catch(function(){});
+    });
   });
 });
-function pollCooCommand(){
+function pollCommands(){
   if(!apiAvailable)return;
   apiFetch('/api/command').then(function(j){
-    var c=j&&j.coo;
-    if(c&&c.command)executeCooCommand(c.command,c.id||c.updated);
+    if(j&&j.coo&&j.coo.command)executeCooCommand(j.coo.command,j.coo.id||j.coo.updated);
+    if(j&&j.ceo&&j.ceo.command)executeCeoCommand(j.ceo.command,j.ceo.id||j.ceo.updated);
+  }).catch(function(){});
+}
+function pollCooCommand(){pollCommands();}
+/* Speech poll: bubble only for Muse-posted lines, until they expire */
+var lastSpeechId={ceo:null,coo:null};
+function pollSpeech(){
+  if(!apiAvailable)return;
+  apiFetch('/api/speech').then(function(j){
+    [['ceo',cat],['coo',ghost]].forEach(function(pair){
+      var e=j&&j[pair[0]];if(!e||!e.text)return;
+      if(e.id&&e.id===lastSpeechId[pair[0]])return;
+      var remain=Date.parse(e.expiresAt)-Date.now();
+      if(remain<=0)return;
+      lastSpeechId[pair[0]]=e.id;
+      sayMuse(e.text,pair[1],remain);
+    });
   }).catch(function(){});
 }
 
@@ -1879,14 +1984,18 @@ function heartbeat(){
     }).catch(function(){});
 }
 apiFetch('/api/health').then(function(){
-  apiAvailable=true;pullTasks();heartbeat();pollCooCommand();
-  setInterval(pullTasks,12000);setInterval(heartbeat,10000);setInterval(pollCooCommand,3000);
+  apiAvailable=true;pullTasks();heartbeat();pollCommands();pollSpeech();syncStatus();
+  setInterval(pullTasks,12000);setInterval(heartbeat,10000);
+  setInterval(pollCommands,3000);setInterval(pollSpeech,2000);
 }).catch(function(){apiAvailable=false;});
 
-/* Status sync: status.json next to this page can carry each Muse's real
-   quota % and working state. A working=true entry is only trusted for
-   5 minutes after its updated timestamp, so a stale file cannot leave a
-   red dot stuck on. Without status.json, dots follow the desk routine. */
+/* Status sync: each Muse posts its real quota % at work start/finish
+   and heartbeats working state during long tasks (server /api/status,
+   or status.json fallback). quotaUpdated (when the % was really checked)
+   is separate from heartbeat (working freshness): red dot expires after
+   5 minutes without heartbeat; quota age drives faded/grey health bar.
+   Page polls status every 5 seconds. No fake numbers: unknown quota
+   shows ？/未更新 until a real update arrives. */
 var syncedStatus=null;
 function syncStatus(){
   if(apiAvailable){
@@ -1898,22 +2007,28 @@ function syncStatus(){
     .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
     .then(function(j){syncedStatus=j;
       if(j&&j.cooCommand&&j.cooCommand.command)
-        executeCooCommand(j.cooCommand.command,j.cooCommand.id||j.cooCommand.updated);})
+        executeCooCommand(j.cooCommand.command,j.cooCommand.id||j.cooCommand.updated);
+      if(j&&j.ceoCommand&&j.ceoCommand.command)
+        executeCeoCommand(j.ceoCommand.command,j.ceoCommand.id||j.ceoCommand.updated);})
     .catch(function(){syncedStatus=null;});
 }
-syncStatus();setInterval(syncStatus,15000);
-function statusFor(key,fallbackPct,fallbackWorking){
-  var e=syncedStatus&&syncedStatus[key];
-  if(!e)return{pct:fallbackPct,working:fallbackWorking};
-  var fresh=e.updated&&(Date.now()-Date.parse(e.updated)<5*60*1000);
-  return{pct:(typeof e.quota==='number'?e.quota:fallbackPct),
-          working:!!(e.working&&fresh)};
+syncStatus();setInterval(syncStatus,5000);
+function statusFor(key,fallbackWorking){
+  var e=syncedStatus&&(syncedStatus[key]||(key==='leo'?syncedStatus.coo:null));
+  if(!e)return{pct:null,working:fallbackWorking,quotaUpdated:null};
+  var heartbeatTs=e.heartbeat||e.updated;
+  var fresh=heartbeatTs&&(Date.now()-Date.parse(heartbeatTs)<5*60*1000);
+  return{pct:(typeof e.quota==='number'?e.quota:null),
+          working:!!(e.working&&fresh),
+          quotaUpdated:e.quotaUpdated||e.updated||null};
 }
 function updateStatusDots(){
-  var c=statusFor('ceo',94,actors.cat.atDesk&&!actors.cat.moving);
-  var o=statusFor('leo',100,actors.owl.atDesk&&!actors.owl.moving);
-  ceoQuota.userData.setStatus(c.pct,c.working);
-  leoQuota.userData.setStatus(o.pct,o.working);
+  var c=statusFor('ceo',actors.cat.atDesk&&!actors.cat.moving);
+  var o=statusFor('leo',actors.owl.atDesk&&!actors.owl.moving);
+  ceoQuota.userData.setStatus(c.pct,c.working,
+    {quotaUpdated:c.quotaUpdated,activity:actors.cat.activityText||''});
+  leoQuota.userData.setStatus(o.pct,o.working,
+    {quotaUpdated:o.quotaUpdated,activity:actors.owl.activityText||''});
 }
 function updateRoutine(dt,t){
   var amp=reduced?0.3:1;
@@ -1922,13 +2037,18 @@ function updateRoutine(dt,t){
   stepT+=dt;
   var done=false;
   if(step.type==='walk'){
-    moveActor(actors.cat,dt);
-    done=!actors.cat.queue.length&&(!!cooOverride||!actors.owl.queue.length);
+    done=(!!ceoOverride||!actors.cat.queue.length)&&
+         (!!cooOverride||!actors.owl.queue.length);
+  }else if(step.type==='furniture'){
+    done=furnitureStepDone(step);
   }else{
     done=stepT>=step.dur;
   }
+  moveActor(actors.cat,dt);
   moveActor(actors.owl,dt);
-  if(cooOverride&&!cooOverride.arrived&&!actors.owl.queue.length)finishCooCommand();
+  if(step.type==='furniture'&&!done)done=furnitureStepDone(step);
+  if(cooOverride&&!cooOverride.arrived&&!actors.owl.queue.length)finishCommand('coo');
+  if(ceoOverride&&!ceoOverride.arrived&&!actors.cat.queue.length)finishCommand('ceo');
   if(done){stepIdx=(stepIdx+1)%routine.length;stepStarted=false;}
   poseActor(actors.cat,dt,t,amp);
   poseActor(actors.owl,dt,t,amp);
@@ -2172,24 +2292,139 @@ function gridLineClear(x1,z1,x2,z2){
   }
   return true;
 }
-function cooGridRoute(targetNode){
-  var target=COO_NODES[targetNode];if(!target)return null;
-  var from=worldToCell(ghost.position.x,ghost.position.z);
+function actorGridRouteTo(actor,target){
+  var from=worldToCell(actor.g.position.x,actor.g.position.z);
   var to=worldToCell(target[0],target[1]);
   var cells=gridPath(from,to);
   if(!cells||!cells.length)return null;
   var pts=cells.map(function(c){return[cellX(c[0]),cellZ(c[1])];});
   pts.push(target.slice());
-  var smooth=[],anchor=[ghost.position.x,ghost.position.z],i=0;
+  var smooth=[],anchor=[actor.g.position.x,actor.g.position.z],i=0;
   while(i<pts.length){
     var j=pts.length-1;
     while(j>i&&!gridLineClear(anchor[0],anchor[1],pts[j][0],pts[j][1]))j--;
     smooth.push(pts[j]);anchor=pts[j];i=j+1;
   }
   return smooth.filter(function(pt){
-    return Math.hypot(pt[0]-ghost.position.x,pt[1]-ghost.position.z)>0.05;});
+    return Math.hypot(pt[0]-actor.g.position.x,pt[1]-actor.g.position.z)>0.05;});
 }
+function actorGridRoute(actor,targetNode){
+  var target=COO_NODES[targetNode];if(!target)return null;
+  return actorGridRouteTo(actor,target);
+}
+function cooGridRoute(targetNode){return actorGridRoute(actors.owl,targetNode);}
 window.officeCooGridRoute=function(node){return cooGridRoute(node);};
+
+/* ---------- characters truly use placed furniture ----------
+   Routine furniture steps pick a placed build item, walk grid routing to
+   its use-side cell, face it, sit/stand and do its simple action, with an
+   activity label by the health bar (display only — no numeric speed/mood
+   system yet). Deleted or unreachable furniture is skipped. Existing
+   scene furniture (desks, coffee sofa, task board) is already used by the
+   fixed routine legs. Manual commands override and clear furniture use. */
+var FURNITURE_ACTIVITY={
+  desk:'工作中',chair:'休息中',meeting:'開會中',taskboard:'睇任務板',
+  shelf:'睇書中',whiteboard:'寫白板中',sofa:'休息中',coffeetable:'休息中',
+  coffeemachine:'沖咖啡中',beanbag:'休息中',plant:'賞植物中',painting:'賞畫中',
+  maneki:'招財中',tv:'睇電視中',gacha:'玩扭蛋中',water:'飲水中',storage:'整理中'
+};
+function furnitureUseCells(it){
+  var c=CATALOG[it.type];if(!c)return[];
+  var f=footprint(it.type,it.rot||0),cells=[];
+  if(c.use==='on'){cells.push([it.gx+Math.floor(f.w/2),it.gz+Math.floor(f.d/2)]);return cells;}
+  if(c.use==='front'){
+    var dirs=[[0,1],[1,0],[0,-1],[-1,0]],d=dirs[(it.rot||0)%4];
+    var cx=it.gx+Math.floor(f.w/2),cz=it.gz+Math.floor(f.d/2);
+    /* step out from the front edge, centred on the item */
+    var ux=d[0]===0?cx:(d[0]>0?it.gx+f.w:it.gx-1);
+    var uz=d[1]===0?cz:(d[1]>0?it.gz+f.d:it.gz-1);
+    cells.push([ux,uz]);
+    /* fallbacks along the front edge */
+    if(d[1]!==0){cells.push([it.gx,uz]);cells.push([it.gx+f.w-1,uz]);}
+    else{cells.push([ux,it.gz]);cells.push([ux,it.gz+f.d-1]);}
+    return cells;
+  }
+  /* around */
+  for(var x=it.gx-1;x<=it.gx+f.w;x++){
+    cells.push([x,it.gz-1]);cells.push([x,it.gz+f.d]);}
+  for(var z=it.gz;z<it.gz+f.d;z++){
+    cells.push([it.gx-1,z]);cells.push([it.gx+f.w,z]);}
+  return cells;
+}
+function pickFurnitureUse(items,fromCell,pathFn,excludeId){
+  var usable=items.filter(function(it){
+    return CATALOG[it.type]&&FURNITURE_ACTIVITY[it.type]&&it.id!==excludeId;});
+  /* shuffle so routine varies; unreachable/deleted items are skipped
+     because only current layout items are passed in and pathFn must find
+     a route to a use cell */
+  for(var i=usable.length-1;i>0;i--){
+    var j=Math.floor(Math.random()*(i+1)),tmp=usable[i];usable[i]=usable[j];usable[j]=tmp;}
+  for(var k=0;k<usable.length;k++){
+    var it=usable[k],cells=furnitureUseCells(it);
+    for(var m=0;m<cells.length;m++){
+      var cell=cells[m];
+      if(cell[0]<0||cell[1]<0||cell[0]>=GRID_W||cell[1]>=GRID_D)continue;
+      var path=pathFn(fromCell,{gx:cell[0],gz:cell[1]});
+      if(path&&path.length)return{item:it,useCell:cell,path:path};
+    }
+  }
+  return null;
+}
+function startFurnitureUse(who){
+  var actor=who==='cat'?actors.cat:actors.owl;
+  var other=who==='cat'?actors.owl:actors.cat;
+  if(who==='cat'?ceoOverride:cooOverride)return;
+  var excludeId=other.furnitureUse?other.furnitureUse.itemId:null;
+  var from=worldToCell(actor.g.position.x,actor.g.position.z);
+  var pick=pickFurnitureUse(layout.items,from,function(a,b){return gridPath(a,b);},excludeId);
+  if(!pick){actor.furnitureUse=null;actor.activityText='';return;}
+  var it=pick.item,f=footprint(it.type,it.rot||0);
+  var centre=[cellX(it.gx)+(f.w-1)*CELL/2,cellZ(it.gz)+(f.d-1)*CELL/2];
+  var target=[cellX(pick.useCell[0]),cellZ(pick.useCell[1])];
+  actor.furnitureUse={itemId:it.id,type:it.type,phase:'walk',centre:centre,
+    faceYaw:Math.atan2(centre[0]-target[0],centre[1]-target[1]),
+    sitting:['sit','sit-work','meet'].indexOf(CATALOG[it.type].interact)>=0,
+    atDesk:it.type==='desk',useStartedAt:0};
+  actor.activityText='';
+  actor.sitting=false;actor.atDesk=false;actor.faceYaw=null;
+  var route=actorGridRouteTo(actor,target);
+  actor.queue=(route&&route.length)?route:[target];
+  if(!actor.queue.length)arriveFurnitureUse(actor);
+}
+function arriveFurnitureUse(actor){
+  var use=actor.furnitureUse;if(!use||use.phase!=='walk')return;
+  use.phase='use';use.useStartedAt=performance.now();
+  actor.sitting=use.sitting;actor.atDesk=use.atDesk;actor.faceYaw=use.faceYaw;
+  actor.activityText=FURNITURE_ACTIVITY[use.type]||'使用中';
+  if(['coffeemachine','gacha','tv','plant','maneki'].indexOf(use.type)>=0)
+    burst(use.centre[0],1.6,use.centre[1],10);
+  if(use.type==='coffeemachine')coffeeMug.visible=true;
+}
+function furnitureStepDone(step){
+  var actor=step.who==='cat'?actors.cat:actors.owl;
+  if(step.who==='cat'?ceoOverride:cooOverride)return true;
+  var use=actor.furnitureUse;
+  if(!use)return true; /* nothing placed / unreachable: skip */
+  var stillThere=layout.items.some(function(it){return it.id===use.itemId;});
+  if(!stillThere){ /* deleted while heading there / using: skip */
+    actor.furnitureUse=null;actor.activityText='';
+    actor.sitting=false;actor.atDesk=false;actor.queue=[];
+    return true;
+  }
+  if(use.phase==='walk'){
+    if(!actor.queue.length)arriveFurnitureUse(actor);
+    return false;
+  }
+  if(performance.now()-use.useStartedAt>=step.dur*1000){
+    actor.furnitureUse=null;actor.activityText='';
+    actor.sitting=false;actor.atDesk=false;actor.faceYaw=null;
+    if(use.type==='coffeemachine')coffeeMug.visible=false;
+    return true;
+  }
+  return false;
+}
+window.officePickFurnitureUse=pickFurnitureUse;
+window.officeFurnitureUseCells=furnitureUseCells;
 var KEY_SPOTS=[[-5.4,-3.0],[-6.85,0.15],[-5.12,4.4],[4.3,-2.45]];
 function routesStillOpen(items,walls){
   var from=worldToCell(ghost.position.x,ghost.position.z);
@@ -2714,17 +2949,6 @@ window.addEventListener('keydown',function(e){
 });
 
 /* click a character to say hello (no character control) */
-var greetCat=[
-  '你好呀。我係高速ババア，呢間 office 嘅 CEO。',
-  '我間海景房望到個海，坐喺度拍板醒神啲。',
-  '有咩想做，寫上任務板，我嚟排。'
-];
-var greetOwl=[
-  '你好，我係 Leo 嘅 Muse，COO。checklist 我跟緊。',
-  'CEO 定方向，我負責落地，唔使擔心。',
-  '流程有咩塞住，話我知，我嚟拆。'
-];
-var greetIdx={cat:0,owl:0};
 var ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
 var downPos=null,downTime=0;
 renderer.domElement.addEventListener('pointerdown',function(e){
@@ -2741,41 +2965,30 @@ renderer.domElement.addEventListener('pointerup',function(e){
   if(!hits.length)return;
   var action=hits[0].object.userData.action;
   if(action==='ceo'){
-    say(greetCat[greetIdx.cat%greetCat.length],cat,3400,true);greetIdx.cat++;
+    /* silent wave: no canned greeting */
     waveUntil=performance.now()+1600;
     burst(cat.position.x,2.15,cat.position.z,10);
   }else if(action==='leo'){
-    say(greetOwl[greetIdx.owl%greetOwl.length],ghost,3400,true);greetIdx.owl++;
+    /* silent wave: no canned greeting */
     owlWaveUntil=performance.now()+1600;
     burst(ghost.position.x,2.3,ghost.position.z,10);
   }else if(action==='board'){
-    say('牆上任務板，企遠都睇得清。要加嘢就喺任務板寫。',cat,3400,true);
     openPanel(true);
   }else if(action==='whiteboard'){
-    say('會議室白板：快、準、招財。開會記得寫結論。',cat,3400,true);
   }else if(action==='brainstorm'){
-    say('Brainstorm 板：唔好諗太多，做咗先。',ghost,3400,true);
   }else if(action==='ceo-room'){
-    say('我間 CEO 海景房，落地窗望住個海，仲有望遠鏡睇船。',cat,3400,true);
     waveUntil=performance.now()+1400;
   }else if(action==='coffee-room'){
-    say('咖啡房。沖杯咖啡，坐梳化唞一唞再衝。',cat,3400,true);
   }else if(action==='pantry'){
-    say('茶水間。斟茶、食零食、開雪櫃，呢度搞掂。',ghost,3400,true);
     owlWaveUntil=performance.now()+1400;
   }else if(action==='coffee'){
-    say('咖啡房入面嘅咖啡機。沖杯咖啡，唞一唞再衝。',cat,3400,true);
     burst(-7.9,1.9,3.1,10);
   }else if(action==='sofa'){
-    say('梳化位。攰就坐低，唔使死撐。',ghost,3400,true);
   }else if(action==='ceo-desk'){
-    say('我個 CEO 位。名牌寫住高速ババア。',cat,3400,true);
     waveUntil=performance.now()+1400;
   }else if(action==='leo-desk'){
-    say('我個 COO 位。checklist 同流程，我跟緊。',ghost,3400,true);
     owlWaveUntil=performance.now()+1400;
   }else if(action==='meet-table'){
-    say('傾嘢就坐低傾，傾完寫上任務板。',cat,3400,true);
   }
 });
 
@@ -3107,7 +3320,7 @@ function animate(){
   }catch(e){showErr(e.message||String(e));}
 }
 requestAnimationFrame(animate);
-setTimeout(function(){say('歡迎嚟到我個 office！CEO 海景房、茶水間、咖啡房都起好喇，我同 Leo 嘅 Muse 會自己活動。',cat,5600);waveUntil=performance.now()+2200;},650);
+setTimeout(function(){waveUntil=performance.now()+2200;},650);
 
 window.addEventListener('resize',function(){
   camera.aspect=innerWidth/innerHeight;
