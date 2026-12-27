@@ -70,9 +70,17 @@ world positions with no migration. The expansion west/north of the old
 grid uses negative `gx`/`gz` (down to -108/-116); east/south runs to
 `gx=171`/`gz=163`.
 
-- 放傢俬: pick from the 19-item catalog (work/rest/decor/entertainment/
-  functional), green preview = valid, red = blocked/out of bounds/would
-  seal off a key route. Click to place.
+- 放傢俬: Animal-Crossing style bottom catalog (build mode only,
+  translucent rounded bar no taller than a quarter of the screen).
+  Category tabs 工作/休息/裝飾/娛樂/功能/地板/牆身 scroll horizontally;
+  below them preview cards scroll horizontally, each with a large
+  thumbnail snapshot of the actual placed 3D model (rendered at runtime
+  on first entering build mode and cached), a small name and a footprint
+  badge (e.g. 4×2). Floor cards show pattern swatches, wall cards show
+  mini wall previews. The selected card is enlarged and outlined; tools
+  （揀選/刪除/旋轉/複製/刪除所選/Undo/Redo/還原） sit on the right.
+  Green preview = valid, red = blocked/out of bounds/would seal off a
+  key route. Click to place.
 - 揀選/移動: click a placed item, drag to move. 旋轉/複製/刪除所選 buttons,
   or R / Delete keys. Everything is deletable, including desks and the task
   board; delete asks for confirmation and undo can bring it back.

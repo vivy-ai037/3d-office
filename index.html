@@ -37,16 +37,56 @@
   #ceoControl button:active{transform:scale(.96)}
   #toast{position:fixed;left:50%;bottom:calc(76px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translateX(-50%);z-index:40;max-width:min(92vw,520px);background:rgba(91,70,54,.92);color:#fffbeb;border-radius:999px;padding:8px 16px;font-size:13px;font-weight:700;text-align:center;pointer-events:none;opacity:0;transition:opacity .25s}
   #toast.show{opacity:1}
-  #buildBar{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:30;display:none;
-    max-width:min(96vw,980px);background:rgba(255,251,240,.94);border:2px solid #e8cf9f;border-radius:18px;
-    padding:8px 10px;box-shadow:0 8px 24px rgba(90,60,20,.25);color:#5b4636}
-  #buildBar .row{display:flex;gap:5px;overflow-x:auto;padding:3px 0;scrollbar-width:thin}
-  #buildBar button{flex:0 0 auto;border:0;border-radius:999px;padding:5px 10px;background:#f3e3bd;
-    color:#6b4d1f;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}
-  #buildBar button.on{background:#5fb8a6;color:#fff}
-  #buildBar button:active{transform:scale(.96)}
-  #buildInfo{font-size:12px;font-weight:700;color:#8a6d3b;padding:2px 2px 0}
-  #buildBar.readonly .row{opacity:.45;pointer-events:none}
+  /* Animal-Crossing style bottom catalog: translucent rounded bar,
+     category tabs + horizontally scrolling preview cards, tools on the
+     right. Build mode only; never taller than a quarter of the screen. */
+  #buildBar{position:fixed;left:50%;transform:translateX(-50%);
+    bottom:calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+    z-index:30;display:none;width:min(97vw,1020px);max-height:25dvh;
+    background:rgba(255,251,240,.88);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    border:2px solid rgba(232,207,159,.9);border-radius:24px;
+    padding:7px 9px;box-shadow:0 8px 24px rgba(90,60,20,.25);color:#5b4636}
+  #buildBar.open{display:flex;gap:8px}
+  #buildMain{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+  #buildBar .row{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:3px 1px;
+    scrollbar-width:thin;-webkit-overflow-scrolling:touch;touch-action:pan-x}
+  #buildTabs{flex:0 0 auto}
+  #buildTabs button{flex:0 0 auto;border:0;border-radius:999px;padding:4px 13px;min-height:30px;
+    background:#f3e3bd;color:#6b4d1f;font-weight:900;font-size:12.5px;cursor:pointer;white-space:nowrap}
+  #buildTabs button.on{background:#79c25f;color:#fff;box-shadow:0 2px 0 rgba(91,70,54,.3)}
+  #buildCatalog{flex:1 1 auto;align-items:stretch;padding:5px 2px 4px}
+  .catCard{position:relative;flex:0 0 auto;width:86px;border:3px solid transparent;border-radius:16px;
+    background:rgba(255,255,255,.75);padding:3px 3px 4px;cursor:pointer;text-align:center;
+    transition:transform .12s,border-color .12s,background .12s}
+  .catCard .thumb{display:flex;align-items:center;justify-content:center;height:58px;border-radius:12px;
+    background:linear-gradient(180deg,#eaf7fd,#fdf6df);overflow:hidden}
+  .catCard .thumb img{max-width:100%;max-height:100%;object-fit:contain;pointer-events:none}
+  .catCard .thumb svg{width:64px;height:52px;pointer-events:none}
+  .catCard .swatch{width:100%;height:100%}
+  .catCard .cname{display:block;margin-top:3px;font-size:11.5px;font-weight:900;color:#6b4d1f;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .catCard .badge{position:absolute;top:5px;right:5px;background:rgba(91,70,54,.85);color:#fffbeb;
+    font-size:10px;font-weight:900;border-radius:999px;padding:1px 6px;pointer-events:none}
+  .catCard.on{border-color:#5fb8a6;background:#e9f7f2;transform:scale(1.07);
+    box-shadow:0 4px 12px rgba(95,184,166,.45)}
+  .catCard:active{transform:scale(.97)}
+  #buildSide{flex:0 0 auto;display:flex;flex-direction:column;gap:5px;justify-content:center}
+  #buildTools,#buildActions{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+  #buildSide button{display:flex;flex-direction:column;align-items:center;gap:0;border:0;border-radius:13px;
+    padding:3px 7px;min-height:34px;background:#f3e3bd;color:#6b4d1f;font-weight:800;
+    font-size:10.5px;line-height:1.25;cursor:pointer;white-space:nowrap}
+  #buildSide button .ic{font-size:15px;line-height:1.15}
+  #buildSide button.on{background:#5fb8a6;color:#fff}
+  #buildSide button:active{transform:scale(.95)}
+  #buildInfo{flex:0 0 auto;font-size:11px;font-weight:700;color:#8a6d3b;padding:1px 2px 0;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #buildBar.readonly #buildMain,#buildBar.readonly #buildSide{opacity:.45;pointer-events:none}
+  @media (max-width:640px){
+    .catCard{width:72px}.catCard .thumb{height:48px}
+    #buildSide button{padding:2px 5px;min-height:31px;font-size:10px}
+    #buildSide button .ic{font-size:13px}
+    #buildInfo{display:none}
+  }
   #topBtns{display:flex;gap:8px;pointer-events:auto;flex:0 0 auto}
   #glbBtn{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;background:#5da8d8;color:#fff;box-shadow:0 4px 0 #3d7ea8}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
@@ -116,11 +156,16 @@
   <div id="topBtns"><button type="button" id="glbBtn">載入 COO GLB</button><input type="file" id="glbFile" accept=".glb,.gltf" hidden><button id="boardToggle" type="button">任務板</button><button id="buildToggle" type="button">建造模式</button></div>
 </div>
 
-<div id="buildBar" aria-label="建造模式工具列">
-  <div class="row" id="buildTools"></div>
-  <div class="row" id="buildCatalog"></div>
-  <div class="row" id="buildActions"></div>
-  <div id="buildInfo">建造模式</div>
+<div id="buildBar" aria-label="建造模式傢俬目錄">
+  <div id="buildMain">
+    <div class="row" id="buildTabs" role="tablist" aria-label="傢俬分類"></div>
+    <div class="row" id="buildCatalog" aria-label="傢俬預覽卡"></div>
+    <div id="buildInfo">建造模式</div>
+  </div>
+  <div id="buildSide">
+    <div id="buildTools"></div>
+    <div id="buildActions"></div>
+  </div>
 </div>
 <div class="hud" id="help">拖動轉鏡頭 · 㩒佢哋打招呼 · COO 可用控制掣／server 指令</div>
 
@@ -2734,50 +2779,177 @@ var layoutLoadTimer=setInterval(function(){
   }else if(layoutLoadTries>40)clearInterval(layoutLoadTimer);
 },500);
 
-/* build bar UI */
+/* build bar UI: Animal-Crossing style bottom catalog.
+   Category tabs + preview cards; furniture thumbnails are runtime
+   snapshots of the actual placed 3D model (buildItemMesh), cached as
+   data URLs and generated lazily on first entering build mode. */
 function buildBtn(parent,label,fn,cls){
   var b=document.createElement('button');b.type='button';b.textContent=label;
   if(cls)b.className=cls;b.addEventListener('click',fn);parent.appendChild(b);return b;
 }
-var toolBtns={};
+function toolBtn(parent,icon,label,fn){
+  var b=document.createElement('button');b.type='button';
+  b.innerHTML='<span class="ic" aria-hidden="true">'+icon+'</span><span>'+label+'</span>';
+  b.title=label;b.setAttribute('aria-label',label);
+  b.addEventListener('click',fn);parent.appendChild(b);return b;
+}
+var BUILD_TABS=['工作','休息','裝飾','娛樂','功能','地板','牆身'];
+var buildTab='工作',toolBtns={},tabBtns={},catalogCards=[];
+var thumbCache={},thumbRenderer=null,thumbScene=null,thumbCam=null,thumbGround=null;
+function itemThumbnail(type){
+  if(thumbCache[type])return thumbCache[type];
+  try{
+    if(!thumbRenderer){
+      thumbRenderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+      thumbRenderer.setSize(192,160);
+      thumbRenderer.outputColorSpace=THREE.SRGBColorSpace;
+      thumbRenderer.toneMapping=THREE.ACESFilmicToneMapping;
+      thumbRenderer.toneMappingExposure=1.12;
+      thumbScene=new THREE.Scene();
+      thumbScene.add(new THREE.HemisphereLight(0xfff6dd,0xa8d08d,1.05));
+      var dl=new THREE.DirectionalLight(0xfff3d0,2.1);
+      dl.position.set(-3,6,4);thumbScene.add(dl);
+      var fl=new THREE.DirectionalLight(0xd8f2ff,0.55);
+      fl.position.set(4,3,5);thumbScene.add(fl);
+      thumbGround=new THREE.Mesh(new THREE.CircleGeometry(1,36),
+        new THREE.MeshStandardMaterial({color:0xf3e8cd,roughness:0.95}));
+      thumbGround.rotation.x=-Math.PI/2;thumbGround.position.y=-0.012;
+      thumbScene.add(thumbGround);
+      thumbCam=new THREE.PerspectiveCamera(38,192/160,0.1,60);
+    }
+    var mesh=buildItemMesh({id:'thumb-'+type,type:type,gx:0,gz:0,rot:0});
+    mesh.position.set(0,0,0);mesh.rotation.y=-0.62;
+    thumbScene.add(mesh);
+    var bb=new THREE.Box3().setFromObject(mesh);
+    var size=new THREE.Vector3(),center=new THREE.Vector3();
+    bb.getSize(size);bb.getCenter(center);
+    var radius=Math.max(size.x,size.y,size.z,0.6);
+    thumbGround.scale.setScalar(Math.max(size.x,size.z)*0.72+0.35);
+    var dist=radius*2.35+1.1;
+    thumbCam.position.set(center.x+dist*0.52,center.y+dist*0.55,center.z+dist*0.85);
+    thumbCam.lookAt(center.x,center.y*0.92,center.z);
+    thumbRenderer.render(thumbScene,thumbCam);
+    var url=thumbRenderer.domElement.toDataURL('image/png');
+    thumbScene.remove(mesh);
+    mesh.traverse(function(n){
+      if(n.geometry)n.geometry.dispose();
+      if(n.material)n.material.dispose();
+    });
+    thumbCache[type]=url;
+    return url;
+  }catch(e){return '';}
+}
+function ensureCatalogThumbs(){
+  Object.keys(CATALOG).forEach(function(k){
+    var url=itemThumbnail(k);
+    if(!url)return;
+    document.querySelectorAll('img[data-thumb="'+k+'"]').forEach(function(img){
+      img.src=url;img.style.display='';
+    });
+  });
+  return Object.keys(thumbCache).length;
+}
+window.officeEnsureCatalogThumbs=ensureCatalogThumbs;
+window.officeCatalogThumbs=thumbCache;
+function floorSwatchStyle(k){
+  var base='#'+('000000'+FLOOR_MATS[k].color.toString(16)).slice(-6);
+  if(k==='wood')return 'background:repeating-linear-gradient(90deg,'+base+' 0 14px,#c99a5e 14px 16px),'+base;
+  if(k==='tile')return 'background:repeating-linear-gradient(0deg,transparent 0 15px,#b9d6da 15px 17px),'+
+    'repeating-linear-gradient(90deg,transparent 0 15px,#b9d6da 15px 17px),'+base;
+  if(k==='carpet')return 'background:radial-gradient(circle at 6px 6px,#9fcbb4 2.5px,transparent 3px) 0 0/14px 14px,'+base;
+  return 'background:repeating-linear-gradient(100deg,'+base+' 0 5px,#74b85e 5px 8px)';
+}
+function wallPreviewSVG(k){
+  var inner='';
+  if(k==='solid')inner='<rect x="6" y="6" width="52" height="40" rx="3" fill="#fff3d6"/>'+
+    '<rect x="6" y="6" width="52" height="7" fill="#8fd0b2"/>';
+  else if(k==='glass')inner='<rect x="6" y="6" width="52" height="40" rx="3" fill="#cdeef7" fill-opacity=".65" stroke="#fff6e0" stroke-width="4"/>'+
+    '<line x1="32" y1="6" x2="32" y2="46" stroke="#fff6e0" stroke-width="4"/>';
+  else if(k==='half')inner='<rect x="6" y="26" width="52" height="20" rx="3" fill="#8fd0b2"/>'+
+    '<rect x="6" y="26" width="52" height="5" fill="#fff3d6"/>';
+  else if(k==='door')inner='<rect x="8" y="5" width="7" height="42" fill="#a9744f"/>'+
+    '<rect x="49" y="5" width="7" height="42" fill="#a9744f"/>'+
+    '<rect x="8" y="5" width="48" height="7" fill="#a9744f"/>';
+  else inner='<rect x="6" y="30" width="52" height="16" rx="3" fill="#fff3d6"/>'+
+    '<rect x="6" y="6" width="52" height="24" fill="#cdeef7" fill-opacity=".65" stroke="#fff6e0" stroke-width="4"/>';
+  return '<svg viewBox="0 0 64 52" aria-hidden="true">'+inner+'</svg>';
+}
 function refreshToolBtns(){
   Object.keys(toolBtns).forEach(function(k){
     toolBtns[k].classList.toggle('on',buildTool===k);});
-  document.querySelectorAll('#buildCatalog button').forEach(function(b){
-    b.classList.toggle('on',
-      (buildTool==='item'&&b.dataset.pick===buildPick)||
-      (buildTool==='floor'&&b.dataset.pick===floorPick)||
-      (buildTool==='wall'&&b.dataset.pick===wallPick));});
+  Object.keys(tabBtns).forEach(function(k){
+    tabBtns[k].classList.toggle('on',buildTab===k);
+    tabBtns[k].setAttribute('aria-selected',buildTab===k?'true':'false');});
+  catalogCards.forEach(function(c){
+    c.el.style.display=(c.cat===buildTab)?'':'none';
+    c.el.classList.toggle('on',
+      (c.kind==='item'&&buildTool==='item'&&c.key===buildPick)||
+      (c.kind==='floor'&&buildTool==='floor'&&c.key===floorPick)||
+      (c.kind==='wall'&&buildTool==='wall'&&c.key===wallPick));
+  });
+}
+function pickTab(tab){
+  buildTab=tab;
+  if(tab==='地板')buildTool='floor';
+  else if(tab==='牆身')buildTool='wall';
+  else{
+    buildTool='item';
+    if(!CATALOG[buildPick]||CATALOG[buildPick].cat!==tab){
+      var first=Object.keys(CATALOG).filter(function(k){return CATALOG[k].cat===tab;})[0];
+      if(first)buildPick=first;
+    }
+  }
+  refreshToolBtns();
+}
+function makeCard(parent,kind,key,cat,name,badge,thumbHTML,title,fn){
+  var b=document.createElement('button');b.type='button';b.className='catCard';
+  b.dataset.kind=kind;b.dataset.pick=key;b.dataset.cat=cat;b.title=title;
+  b.setAttribute('aria-label',name+' '+badge);
+  b.innerHTML='<span class="thumb">'+thumbHTML+'</span>'+
+    '<span class="badge">'+badge+'</span><span class="cname">'+name+'</span>';
+  b.addEventListener('click',fn);parent.appendChild(b);
+  catalogCards.push({el:b,kind:kind,key:key,cat:cat});
+  return b;
 }
 (function initBuildBar(){
   var tools=document.getElementById('buildTools');
+  var tabs=document.getElementById('buildTabs');
   var catalog=document.getElementById('buildCatalog');
   var actions=document.getElementById('buildActions');
-  [['select','揀選/移動'],['item','放傢俬'],['floor','油地板'],['wall','起牆'],['erase','刪除']].forEach(function(t){
-    toolBtns[t[0]]=buildBtn(tools,t[1],function(){buildTool=t[0];refreshToolBtns();});
+  BUILD_TABS.forEach(function(tab){
+    var b=buildBtn(tabs,tab,function(){pickTab(tab);});
+    b.setAttribute('role','tab');tabBtns[tab]=b;
+  });
+  [['select','↖','揀選'],['erase','⌫','刪除']].forEach(function(t){
+    toolBtns[t[0]]=toolBtn(tools,t[1],t[2],function(){buildTool=t[0];refreshToolBtns();});
   });
   Object.keys(CATALOG).forEach(function(k){
-    var b=buildBtn(catalog,CATALOG[k].cat+'·'+CATALOG[k].name,function(){
-      buildTool='item';buildPick=k;refreshToolBtns();});
-    b.dataset.pick=k;b.title=CATALOG[k].w+'×'+CATALOG[k].d+' 格 · '+CATALOG[k].interact+' · '+CATALOG[k].effect;
+    var c=CATALOG[k];
+    var tint='#'+('000000'+c.color.toString(16)).slice(-6);
+    makeCard(catalog,'item',k,c.cat,c.name,c.w+'×'+c.d,
+      '<img data-thumb="'+k+'" alt="" style="display:none;background:'+tint+'">',
+      c.name+' · '+c.w+'×'+c.d+' 格 · '+c.interact+' · '+c.effect,
+      function(){buildTool='item';buildPick=k;refreshToolBtns();});
   });
   Object.keys(FLOOR_MATS).forEach(function(k){
-    var b=buildBtn(catalog,'地板·'+FLOOR_MATS[k].name,function(){
-      buildTool='floor';floorPick=k;refreshToolBtns();});
-    b.dataset.pick=k;
+    makeCard(catalog,'floor',k,'地板',FLOOR_MATS[k].name,'1×1',
+      '<span class="swatch" style="'+floorSwatchStyle(k)+'"></span>',
+      '地板 · '+FLOOR_MATS[k].name+'（油一格）',
+      function(){buildTool='floor';floorPick=k;refreshToolBtns();});
   });
   Object.keys(WALL_TYPES).forEach(function(k){
-    var b=buildBtn(catalog,'牆·'+WALL_TYPES[k].name,function(){
-      buildTool='wall';wallPick=k;refreshToolBtns();});
-    b.dataset.pick=k;
+    makeCard(catalog,'wall',k,'牆身',WALL_TYPES[k].name,WALL_TYPES[k].h+'m',
+      wallPreviewSVG(k),
+      '牆 · '+WALL_TYPES[k].name+'（沿格邊起）',
+      function(){buildTool='wall';wallPick=k;refreshToolBtns();});
   });
-  buildBtn(actions,'旋轉',function(){
+  toolBtn(actions,'⟳','旋轉',function(){
     var it=layout.items.find(function(x){return x.id===selectedId;});if(!it)return;
     var nr=(it.rot+1)%4;
     if(!placementValid(it.type,it.gx,it.gz,nr,it.id)){say('轉唔到，嗰度唔夠位或者會封死路。',ghost,2400,true);return;}
     pushUndo();it.rot=nr;renderLayout();saveLayout();
   });
-  buildBtn(actions,'複製',function(){
+  toolBtn(actions,'⧉','複製',function(){
     var it=layout.items.find(function(x){return x.id===selectedId;});if(!it)return;
     var f=footprint(it.type,it.rot);
     for(var r=1;r<8;r++)for(var dx=-r;dx<=r;dx++)for(var dz=-r;dz<=r;dz++){
@@ -2790,22 +2962,22 @@ function refreshToolBtns(){
     }
     say('附近冇位複製。',ghost,2400,true);
   });
-  buildBtn(actions,'刪除所選',function(){
+  toolBtn(actions,'✕','刪除',function(){
     if(selectedExistingId){deleteExisting(EXISTING_BY_ID[selectedExistingId]);return;}
     var it=layout.items.find(function(x){return x.id===selectedId;});if(!it)return;
     if(!confirm('刪除「'+CATALOG[it.type].name+'」？所有嘢都刪得，undo 可以還原。'))return;
     pushUndo();layout.items=layout.items.filter(function(x){return x.id!==it.id;});
     selectedId=null;renderLayout();saveLayout();
   });
-  buildBtn(actions,'Undo',function(){
+  toolBtn(actions,'↩','Undo',function(){
     if(!undoStack.length)return;redoStack.push(snapshot());
     applyLayout(JSON.parse(undoStack.pop()));saveLayout();
   });
-  buildBtn(actions,'Redo',function(){
+  toolBtn(actions,'↪','Redo',function(){
     if(!redoStack.length)return;undoStack.push(snapshot());
     applyLayout(JSON.parse(redoStack.pop()));saveLayout();
   });
-  buildBtn(actions,'還原上一版',function(){
+  toolBtn(actions,'⤺','還原',function(){
     if(!apiAvailable){say('冇 server，版本還原要連 server 先得。',ghost,2600,true);return;}
     apiFetch('/api/layout/restore',{method:'POST',body:JSON.stringify({clientId:visitorId})})
       .then(function(j){if(j&&j.layout){pushUndo();applyLayout(j.layout,true);saveLayout();}})
@@ -2859,7 +3031,7 @@ window.addEventListener('beforeunload',function(){
 });
 document.getElementById('buildToggle').addEventListener('click',function(){
   buildMode=!buildMode;
-  document.getElementById('buildBar').style.display=buildMode?'block':'none';
+  document.getElementById('buildBar').classList.toggle('open',buildMode);
   this.textContent=buildMode?'退出建造':'建造模式';
   gridLines.visible=buildMode;
   roofMeshes.forEach(function(m){m.visible=!buildMode;});
@@ -2870,6 +3042,7 @@ document.getElementById('buildToggle').addEventListener('click',function(){
     /* full-map grid is 140m across: allow zooming right out / panning
        to the edges in build mode, restore normal limits on exit */
     controls.maxDistance=190;
+    ensureCatalogThumbs();
     acquireBuildLock();
     say('建造模式：網格鋪滿成個可見地面，building 唔使鋪滿，所有嘢刪得。',ghost,3200,true);
   }else{
