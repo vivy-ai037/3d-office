@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-/* 3D Office server: static files + shared tasks, live status, presence.
+/* 3D Office server: static files + shared tasks, live status, presence,
+   and COO control commands.
    Zero dependencies. Run: node server/server.js  (PORT env, default 8787)
    Data persists to server/data.json. */
 const http = require('http');
@@ -10,7 +11,7 @@ const ROOT = path.join(__dirname, '..');
 const DATA_FILE = path.join(__dirname, 'data.json');
 const PORT = process.env.PORT || 8787;
 
-let data = { tasks: [], status: {}, presence: {} };
+let data = { tasks: [], status: {}, presence: {}, commands: {} };
 try { data = Object.assign(data, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch (e) {}
 function save() { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)); }
 
@@ -71,6 +72,23 @@ const server = http.createServer(async (req, res) => {
       save();
     }
     return sendJson(res, 200, data.status);
+  }
+
+  if (url.pathname === '/api/command' && req.method === 'GET')
+    return sendJson(res, 200, data.commands || {});
+  if (url.pathname === '/api/command' && req.method === 'POST') {
+    const b = await readBody(req);
+    const commands = ['desk', 'meeting', 'coffee', 'ceo', 'wave', 'idle', 'routine'];
+    if (b.who === 'coo' && commands.includes(b.command)) {
+      data.commands = data.commands || {};
+      data.commands.coo = {
+        command: b.command,
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        updated: new Date().toISOString(),
+      };
+      save();
+    }
+    return sendJson(res, 200, data.commands || {});
   }
 
   if (url.pathname === '/api/presence' && req.method === 'POST') {

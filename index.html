@@ -25,6 +25,11 @@
   .status .ceo{background:#ffe3a3;color:#8a5a10}.status .leo{background:#cdeaf7;color:#2f6b8f}
   #weatherCard{margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;font-size:12.5px;line-height:1.5;color:#4d6575;font-weight:700}
   #weatherCard b{color:#35617d} #weatherWarn{color:#b3542e}
+  #cooControl{margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;color:#4d6575}
+  #cooControl b{font-size:12.5px;color:#35617d}
+  #cooControl .row{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+  #cooControl button{border:0;border-radius:999px;padding:4px 9px;background:#dff2fb;color:#2f6b8f;font-weight:800;font-size:12px;cursor:pointer}
+  #cooControl button:active{transform:scale(.96)}
   #topBtns{display:flex;gap:8px;pointer-events:auto;flex:0 0 auto}
   #glbBtn{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;background:#5da8d8;color:#fff;box-shadow:0 4px 0 #3d7ea8}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
@@ -83,12 +88,15 @@
     <p>高速ババア（即係我）同 Leo 嘅 Muse 會自己活動：開 standup、擊掌、去咖啡房沖咖啡、坐梳化。CEO 有海景獨立房，仲有茶水間同咖啡房。你拖動轉鏡頭睇就得，㩒佢哋可以打招呼。</p>
     <div class="status"><span class="ceo">高速ババア · CEO</span><span class="leo">Leo 嘅 Muse · COO</span></div>
     <div id="weatherCard">香港天文台天氣載入中…</div>
+    <div id="cooControl"><b>COO 控制</b><div class="row">
+      <button type="button" data-coo="desk">返枱</button><button type="button" data-coo="meeting">會議</button><button type="button" data-coo="coffee">咖啡</button><button type="button" data-coo="ceo">CEO</button><button type="button" data-coo="wave">揮手</button><button type="button" data-coo="routine">自動</button>
+    </div></div>
     <div id="presenceCard" style="display:none;margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;font-size:12.5px;line-height:1.5;color:#4d6575;font-weight:700"></div>
   </div>
   <div id="topBtns"><button type="button" id="glbBtn">載入 COO GLB</button><input type="file" id="glbFile" accept=".glb,.gltf" hidden><button id="boardToggle" type="button">任務板</button></div>
 </div>
 
-<div class="hud" id="help">拖動轉鏡頭 · 㩒佢哋打招呼</div>
+<div class="hud" id="help">拖動轉鏡頭 · 㩒佢哋打招呼 · COO 可用控制掣／server 指令</div>
 
 <aside class="hud plate" id="panel" aria-label="共享任務板同 COO 資料">
   <section>
@@ -1641,28 +1649,25 @@ function applyFx(fx){
   else if(fx==='mugShow')coffeeMug.visible=true;
   else if(fx==='mugHide')coffeeMug.visible=false;
   else if(fx==='sit'){
-    actors.cat.sitting=true;actors.owl.sitting=true;
-    actors.cat.atDesk=false;actors.owl.atDesk=false;
-    actors.cat.faceYaw=Math.PI;actors.owl.faceYaw=Math.PI;
+    actors.cat.sitting=true;actors.cat.atDesk=false;actors.cat.faceYaw=Math.PI;
+    if(!cooOverride){actors.owl.sitting=true;actors.owl.atDesk=false;actors.owl.faceYaw=Math.PI;}
   }
-  else if(fx==='stand'){actors.cat.sitting=false;actors.owl.sitting=false;}
+  else if(fx==='stand'){actors.cat.sitting=false;if(!cooOverride)actors.owl.sitting=false;}
   else if(fx==='deskStand'){
-    actors.cat.sitting=false;actors.owl.sitting=false;
-    actors.cat.atDesk=false;actors.owl.atDesk=false;
-    actors.cat.faceYaw=null;actors.owl.faceYaw=null;
+    actors.cat.sitting=false;actors.cat.atDesk=false;actors.cat.faceYaw=null;
+    if(!cooOverride){actors.owl.sitting=false;actors.owl.atDesk=false;actors.owl.faceYaw=null;}
   }
   else if(fx==='deskSit'){
-    actors.cat.sitting=true;actors.owl.sitting=true;
-    actors.cat.atDesk=true;actors.owl.atDesk=true;
-    actors.cat.faceYaw=Math.PI;actors.owl.faceYaw=Math.PI;
+    actors.cat.sitting=true;actors.cat.atDesk=true;actors.cat.faceYaw=Math.PI;
+    if(!cooOverride){actors.owl.sitting=true;actors.owl.atDesk=true;actors.owl.faceYaw=Math.PI;}
   }
 }
 function startStep(step){
   if(step.type==='walk'){
-    actors.cat.queue=step.cat.slice();actors.owl.queue=step.owl.slice();
-    actors.cat.faceYaw=null;actors.owl.faceYaw=null;
+    actors.cat.queue=step.cat.slice();actors.cat.faceYaw=null;
+    if(!cooOverride){actors.owl.queue=step.owl.slice();actors.owl.faceYaw=null;}
   }else if(step.type==='face'){
-    actors.cat.faceYaw=step.cat;actors.owl.faceYaw=step.owl;
+    actors.cat.faceYaw=step.cat;if(!cooOverride)actors.owl.faceYaw=step.owl;
   }else if(step.type==='say'){
     if(performance.now()>=greetHoldUntil)
       say(step.text,step.who==='owl'?ghost:cat,Math.max(2200,step.dur*1000-200));
@@ -1733,6 +1738,94 @@ function poseActor(a,dt,t,amp){
   }
 }
 
+
+/* ---------- COO control commands ----------
+   Leo's Muse (or the COO control buttons) can command the COO:
+   desk | meeting | coffee | ceo | wave | idle | routine.
+   With the optional server, POST /api/command {who:'coo',command:'desk'}
+   and every open page polls it every 3 seconds. Without a server, a
+   cooCommand entry in status.json works the same way. A new command
+   overrides the old one; 'routine' hands control back to the routine. */
+var cooOverride=null,lastCooCommandId=null;
+var COO_NODES={
+  desk:[-5.4,-3.0],deskOut:[-5.4,-2.3],west:[-6.85,-1.1],board:[-6.85,0.15],
+  coffeeDoor:[-7.05,2.35],coffee:[-7.15,4.2],sofa:[-5.12,4.4],sofaOut:[-5.12,3.45],
+  midWest:[-4.2,2.75],mid:[-3.0,1.0],center:[-2.4,-1.55],ceoDoor:[2.0,-2.55],ceoSide:[4.3,-2.45]
+};
+var COO_EDGES={
+  desk:['deskOut'],deskOut:['desk','west','center'],west:['deskOut','board'],
+  board:['west','coffeeDoor','mid'],coffeeDoor:['board','coffee'],
+  coffee:['coffeeDoor','sofa'],sofa:['coffee','sofaOut'],sofaOut:['sofa','midWest'],
+  midWest:['sofaOut','mid'],mid:['midWest','board','center'],
+  center:['mid','deskOut','ceoDoor'],ceoDoor:['center','ceoSide'],ceoSide:['ceoDoor']
+};
+function cooRoute(targetNode){
+  var start=null,best=1e9;
+  Object.keys(COO_NODES).forEach(function(k){
+    var n=COO_NODES[k],d=Math.hypot(n[0]-ghost.position.x,n[1]-ghost.position.z);
+    if(d<best){best=d;start=k;}
+  });
+  var prev={},seen={},q=[start];seen[start]=true;
+  while(q.length){
+    var cur=q.shift();if(cur===targetNode)break;
+    (COO_EDGES[cur]||[]).forEach(function(nx){
+      if(!seen[nx]){seen[nx]=true;prev[nx]=cur;q.push(nx);}
+    });
+  }
+  if(!seen[targetNode])return[COO_NODES[targetNode].slice()];
+  var path=[],cur2=targetNode;
+  while(cur2){path.unshift(COO_NODES[cur2].slice());cur2=prev[cur2];}
+  return path;
+}
+var COO_TARGETS={
+  desk:{node:'desk',sitting:true,atDesk:true,faceYaw:Math.PI,text:'收到，返 COO 位坐低做嘢。'},
+  meeting:{node:'board',sitting:false,atDesk:false,faceYaw:-Math.PI/2,text:'收到，去任務板嗰邊開會。'},
+  coffee:{node:'sofa',sitting:true,atDesk:false,faceYaw:Math.PI,text:'收到，去咖啡房坐低唞陣。'},
+  ceo:{node:'ceoSide',sitting:false,atDesk:false,faceYaw:null,text:'CEO，我到咗。'},
+  wave:{node:null,sitting:false,atDesk:false,faceYaw:null,text:'你好呀！'},
+  idle:{node:null,sitting:false,atDesk:false,faceYaw:null,text:'原地待命。'}
+};
+function executeCooCommand(command,id){
+  if(id&&id===lastCooCommandId)return;
+  if(id)lastCooCommandId=id;
+  if(command==='routine'){
+    cooOverride=null;actors.owl.queue=[];
+    say('交返俾自動 routine。',ghost,2400,true);
+    return;
+  }
+  var target=COO_TARGETS[command];if(!target)return;
+  cooOverride={command:command,arrived:false};
+  actors.owl.sitting=false;actors.owl.atDesk=false;actors.owl.faceYaw=null;
+  actors.owl.queue=target.node?cooRoute(target.node):[];
+  if(!actors.owl.queue.length)finishCooCommand();
+}
+function finishCooCommand(){
+  if(!cooOverride||cooOverride.arrived)return;
+  var target=COO_TARGETS[cooOverride.command];if(!target)return;
+  cooOverride.arrived=true;
+  actors.owl.sitting=target.sitting;actors.owl.atDesk=target.atDesk;
+  actors.owl.faceYaw=target.faceYaw;
+  if(cooOverride.command==='ceo')
+    actors.owl.faceYaw=Math.atan2(cat.position.x-ghost.position.x,cat.position.z-ghost.position.z);
+  if(cooOverride.command==='wave')owlWaveUntil=performance.now()+2200;
+  say(target.text,ghost,2800,true);
+}
+document.querySelectorAll('[data-coo]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var command=btn.getAttribute('data-coo');
+    executeCooCommand(command,'local-'+Date.now());
+    if(apiAvailable)apiFetch('/api/command',{method:'POST',
+      body:JSON.stringify({who:'coo',command:command})}).catch(function(){});
+  });
+});
+function pollCooCommand(){
+  if(!apiAvailable)return;
+  apiFetch('/api/command').then(function(j){
+    var c=j&&j.coo;
+    if(c&&c.command)executeCooCommand(c.command,c.id||c.updated);
+  }).catch(function(){});
+}
+
 /* ---------- optional server sync (tasks, status, presence) ----------
    Auto-detects /api on the same origin, or ?api=<base>. Without a server
    everything falls back to local tasks + status.json. See server/README.md */
@@ -1766,8 +1859,8 @@ function heartbeat(){
     }).catch(function(){});
 }
 apiFetch('/api/health').then(function(){
-  apiAvailable=true;pullTasks();heartbeat();
-  setInterval(pullTasks,12000);setInterval(heartbeat,10000);
+  apiAvailable=true;pullTasks();heartbeat();pollCooCommand();
+  setInterval(pullTasks,12000);setInterval(heartbeat,10000);setInterval(pollCooCommand,3000);
 }).catch(function(){apiAvailable=false;});
 
 /* Status sync: status.json next to this page can carry each Muse's real
@@ -1783,7 +1876,9 @@ function syncStatus(){
   }
   fetch('status.json?t='+Date.now(),{cache:'no-store'})
     .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
-    .then(function(j){syncedStatus=j;})
+    .then(function(j){syncedStatus=j;
+      if(j&&j.cooCommand&&j.cooCommand.command)
+        executeCooCommand(j.cooCommand.command,j.cooCommand.id||j.cooCommand.updated);})
     .catch(function(){syncedStatus=null;});
 }
 syncStatus();setInterval(syncStatus,15000);
@@ -1807,11 +1902,13 @@ function updateRoutine(dt,t){
   stepT+=dt;
   var done=false;
   if(step.type==='walk'){
-    moveActor(actors.cat,dt);moveActor(actors.owl,dt);
-    done=!actors.cat.queue.length&&!actors.owl.queue.length;
+    moveActor(actors.cat,dt);
+    done=!actors.cat.queue.length&&(!!cooOverride||!actors.owl.queue.length);
   }else{
     done=stepT>=step.dur;
   }
+  moveActor(actors.owl,dt);
+  if(cooOverride&&!cooOverride.arrived&&!actors.owl.queue.length)finishCooCommand();
   if(done){stepIdx=(stepIdx+1)%routine.length;stepStarted=false;}
   poseActor(actors.cat,dt,t,amp);
   poseActor(actors.owl,dt,t,amp);
