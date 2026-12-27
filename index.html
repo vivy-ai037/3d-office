@@ -22,6 +22,8 @@
   .status{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
   .status span{font-size:12px;font-weight:800;padding:4px 10px;border-radius:999px}
   .status .ceo{background:#ffe3a3;color:#8a5a10}.status .leo{background:#cdeaf7;color:#2f6b8f}
+  #weatherCard{margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;font-size:12.5px;line-height:1.5;color:#4d6575;font-weight:700}
+  #weatherCard b{color:#35617d} #weatherWarn{color:#b3542e}
   #topBtns{display:flex;gap:8px;pointer-events:auto;flex:0 0 auto}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
   #boardToggle{background:#f6c453;color:#6b4a08}
@@ -78,6 +80,7 @@
     <h1>高速ババア <span class="gold">3D Office</span></h1>
     <p>高速ババア（即係我）同 Leo 嘅 Muse 會自己活動：開 standup、擊掌、去咖啡房沖咖啡、坐梳化。CEO 有海景獨立房，仲有茶水間同咖啡房。你拖動轉鏡頭睇就得，㩒佢哋可以打招呼。</p>
     <div class="status"><span class="ceo">高速ババア · CEO</span><span class="leo">Leo 嘅 Muse · COO</span></div>
+    <div id="weatherCard">香港天文台天氣載入中…</div>
   </div>
   <div id="topBtns"><button id="boardToggle" type="button">任務板</button></div>
 </div>
@@ -171,7 +174,7 @@ controls.maxPolarAngle=Math.PI*0.495;controls.minPolarAngle=0.12;
 controls.enablePan=true;controls.panSpeed=0.7;
 
 /* ---------- lights ---------- */
-scene.add(new THREE.HemisphereLight(0xfff6dd,0xa8d08d,0.95));
+var hemiLight=new THREE.HemisphereLight(0xfff6dd,0xa8d08d,0.95);scene.add(hemiLight);
 var sun=new THREE.DirectionalLight(0xfff3d0,2.2);
 sun.position.set(-7,15,-9);sun.castShadow=true;
 sun.shadow.mapSize.set(1024,1024);
@@ -180,10 +183,10 @@ sun.shadow.camera.top=14;sun.shadow.camera.bottom=-14;
 sun.shadow.camera.far=45;sun.shadow.bias=-0.0004;
 scene.add(sun);
 var fill=new THREE.DirectionalLight(0xd8f2ff,0.5);fill.position.set(10,9,13);scene.add(fill);
-var pendantCount=0;
+var pendantCount=0,pendantLights=[];
 function pendantLight(x,y,z){
   if(++pendantCount>2)return null;
-  var p=new THREE.PointLight(0xffd9a0,14,10,1.9);p.position.set(x,y,z);scene.add(p);return p;
+  var p=new THREE.PointLight(0xffd9a0,14,10,1.9);p.position.set(x,y,z);scene.add(p);pendantLights.push(p);return p;
 }
 
 /* ---------- helpers ---------- */
@@ -1841,6 +1844,174 @@ renderer.domElement.addEventListener('pointerup',function(e){
   }
 });
 
+
+/* ---------- Hong Kong weather + real-time sunlight ----------
+   Weather: Hong Kong Observatory open data (rhrread), refreshed every
+   10 minutes. Sunlight: solar position for Hong Kong (22.32N, 114.17E)
+   from the actual clock, updated continuously. */
+var weatherState={condition:'sunny',rain:0,cloud:0.15,temp:null,humidity:null,uv:null,icon:null,updated:null};
+var weatherEl=document.getElementById('weatherCard');
+var HKO_ICON={50:'晴天',51:'大致天晴',52:'短暫陽光',53:'短暫陽光有驟雨',54:'驟雨',
+  60:'多雲',61:'密雲',62:'微雨',63:'雨',64:'大雨',65:'雷暴',70:'天晴',71:'天晴',
+  72:'天晴',73:'天晴',74:'天晴',75:'多雲有驟雨',76:'大致多雲',77:'大致天晴',
+  80:'大風',81:'乾燥',82:'潮濕',83:'霧',84:'薄霧',85:'煙霞',90:'酷熱',91:'和暖',92:'清涼',93:'寒冷'};
+function classifyWeather(icon,rainMm){
+  if(icon===65)return{condition:'thunder',rain:Math.max(0.75,rainMm),cloud:0.95};
+  if([53,54,62,63,64,75].indexOf(icon)>=0||rainMm>0)
+    return{condition:'rain',rain:Math.min(1,0.35+rainMm*0.25),cloud:0.85};
+  if(icon===60||icon===61||icon===76)return{condition:'cloudy',rain:0,cloud:icon===61?0.9:0.65};
+  if(icon===83||icon===84||icon===85)return{condition:'fog',rain:0,cloud:0.7};
+  return{condition:'sunny',rain:0,cloud:0.15};
+}
+function pickPlace(list,place){
+  if(!list)return null;
+  for(var i=0;i<list.length;i++)if(list[i].place===place)return list[i].value;
+  return list.length?list[0].value:null;
+}
+function fetchWeather(){
+  fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=tc')
+    .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
+    .then(function(j){
+      var icon=(j.icon&&j.icon[0])||null;
+      var rainMm=0;
+      if(j.rainfall&&j.rainfall.data)j.rainfall.data.forEach(function(d){rainMm=Math.max(rainMm,d.max||0);});
+      var c=classifyWeather(icon,rainMm);
+      weatherState.condition=c.condition;weatherState.rain=c.rain;weatherState.cloud=c.cloud;
+      weatherState.icon=icon;
+      weatherState.temp=pickPlace(j.temperature&&j.temperature.data,'香港天文台');
+      weatherState.humidity=pickPlace(j.humidity&&j.humidity.data,'香港天文台');
+      weatherState.uv=(j.uvindex&&j.uvindex.data&&j.uvindex.data[0])?j.uvindex.data[0].value:null;
+      weatherState.updated=j.updateTime||null;
+      var warn=(j.warningMessage&&j.warningMessage.length)?j.warningMessage[0]:'';
+      weatherEl.innerHTML='<b>香港天文台</b> '+(HKO_ICON[icon]||'天氣')+
+        (weatherState.temp!==null?' · '+weatherState.temp+'°C':'')+
+        (weatherState.humidity!==null?' · 濕度 '+weatherState.humidity+'%':'')+
+        (weatherState.uv!==null?' · UV '+weatherState.uv:'')+
+        (rainMm>0?' · 雨量 '+rainMm+'mm':'')+
+        '<br><span id="weatherSun"></span>'+
+        (warn?'<br><span id="weatherWarn">'+warn+'</span>':'');
+    })
+    .catch(function(){
+      weatherEl.innerHTML='<b>香港天文台</b> 數據暫時載入唔到，會自動重試。<br><span id="weatherSun"></span>';
+    });
+}
+fetchWeather();setInterval(fetchWeather,10*60*1000);
+
+/* rain outside the office */
+var RAIN_N=900,rainPos=new Float32Array(RAIN_N*3);
+for(var ri=0;ri<RAIN_N;ri++){
+  rainPos[ri*3]=(Math.random()-0.5)*52;
+  rainPos[ri*3+1]=Math.random()*16;
+  rainPos[ri*3+2]=-24+Math.random()*38;
+}
+var rainGeo=new THREE.BufferGeometry();
+rainGeo.setAttribute('position',new THREE.BufferAttribute(rainPos,3));
+var rainPts=new THREE.Points(rainGeo,new THREE.PointsMaterial({
+  color:0x9fd4f2,size:0.16,transparent:true,opacity:0.75,depthWrite:false}));
+rainPts.visible=false;scene.add(rainPts);
+/* stars + sun/moon discs */
+var starPos=new Float32Array(420*3);
+for(var si3=0;si3<420;si3++){
+  var sa=Math.random()*Math.PI*2,se=Math.random()*Math.PI*0.45+0.08;
+  starPos[si3*3]=Math.cos(sa)*Math.cos(se)*62;
+  starPos[si3*3+1]=Math.sin(se)*62;
+  starPos[si3*3+2]=Math.sin(sa)*Math.cos(se)*62-8;
+}
+var starGeo=new THREE.BufferGeometry();
+starGeo.setAttribute('position',new THREE.BufferAttribute(starPos,3));
+var stars=new THREE.Points(starGeo,new THREE.PointsMaterial({
+  color:0xffffff,size:0.32,transparent:true,opacity:0,depthWrite:false}));
+scene.add(stars);
+var sunDisc=new THREE.Mesh(new THREE.CircleGeometry(2.1,32),
+  new THREE.MeshBasicMaterial({color:0xffdf7e,transparent:true,opacity:0.95,depthWrite:false}));
+scene.add(sunDisc);
+var moonDisc=new THREE.Mesh(new THREE.CircleGeometry(1.25,32),
+  new THREE.MeshBasicMaterial({color:0xf4f1de,transparent:true,opacity:0.95,depthWrite:false}));
+scene.add(moonDisc);
+
+function hkNow(){ /* Hong Kong time regardless of the viewer's timezone */
+  var n=new Date();return new Date(n.getTime()+(n.getTimezoneOffset()+480)*60000);
+}
+function solarPosition(d){ /* approximate solar elevation/azimuth for HK */
+  var start=new Date(d.getFullYear(),0,0);
+  var doy=Math.floor((d-start)/86400000);
+  var decl=-23.44*Math.cos((360/365)*(doy+10)*Math.PI/180)*Math.PI/180;
+  var lat=22.32*Math.PI/180;
+  var hours=d.getHours()+d.getMinutes()/60+d.getSeconds()/3600;
+  var hourAngle=(hours-12.35)*15*Math.PI/180; /* solar noon ~12:21 HKT */
+  var sinEl=Math.sin(lat)*Math.sin(decl)+Math.cos(lat)*Math.cos(decl)*Math.cos(hourAngle);
+  var el=Math.asin(Math.max(-1,Math.min(1,sinEl)));
+  var az=Math.atan2(Math.sin(hourAngle),
+    Math.cos(hourAngle)*Math.sin(lat)-Math.tan(decl)*Math.cos(lat));
+  return{elevation:el,azimuth:az}; /* azimuth 0 = south, + = west */
+}
+var skyDay=new THREE.Color(0xa8dff2),skyDusk=new THREE.Color(0xf7b98a),
+    skyNight=new THREE.Color(0x16283f),skyGrey=new THREE.Color(0x9fb4c0),
+    tmpColor=new THREE.Color(),tmpColor2=new THREE.Color();
+var lastSunText='';
+function updateSunlight(){
+  var d=hkNow(),sp=solarPosition(d);
+  var dayF=Math.max(0,Math.min(1,(Math.sin(sp.elevation)+0.06)/0.35));
+  var duskF=Math.max(0,1-Math.abs(Math.sin(sp.elevation))/0.22)*(dayF>0?1:0.4);
+  tmpColor.copy(skyNight).lerp(skyDay,dayF).lerp(skyDusk,duskF*0.55);
+  tmpColor.lerp(skyGrey,weatherState.cloud*0.45*dayF);
+  scene.background.copy(tmpColor);scene.fog.color.copy(tmpColor);
+  var fogNear=weatherState.condition==='fog'?16:55;
+  scene.fog.near+=(fogNear-scene.fog.near)*0.05;
+  scene.fog.far=scene.fog.near+(weatherState.condition==='fog'?42:65);
+  var R=34,sx=-Math.sin(sp.azimuth)*Math.cos(sp.elevation)*R,
+      sy=Math.sin(sp.elevation)*R,sz=-Math.cos(sp.azimuth)*Math.cos(sp.elevation)*R-6;
+  sun.position.set(sx,Math.max(2.5,sy),sz);
+  var cloudDim=1-weatherState.cloud*0.55;
+  sun.intensity=2.3*dayF*cloudDim;
+  sun.color.setHSL(0.11,0.75,0.72-0.18*duskF);
+  hemiLight.intensity=0.22+0.78*dayF*cloudDim;
+  fill.intensity=0.12+0.4*dayF;
+  renderer.toneMappingExposure=0.82+0.32*dayF;
+  pendantLights.forEach(function(p){p.intensity=6+16*(1-dayF);});
+  sunDisc.position.set(sx*1.7,Math.max(-4,sy*1.7),sz*1.7-14);
+  sunDisc.lookAt(camera.position);
+  sunDisc.material.opacity=0.95*dayF*(1-weatherState.cloud*0.7);
+  moonDisc.position.set(-sx*1.6,Math.max(7,26-Math.abs(sy)),-34);
+  moonDisc.lookAt(camera.position);
+  moonDisc.material.opacity=0.95*(1-dayF)*(1-weatherState.cloud*0.6);
+  stars.material.opacity=0.9*(1-dayF)*(1-weatherState.cloud*0.75);
+  cityPlane.material.color.copy(tmpColor2.setRGB(
+    0.32+0.68*dayF,0.36+0.64*dayF,0.48+0.52*dayF));
+  var hh=('0'+d.getHours()).slice(-2),mm=('0'+d.getMinutes()).slice(-2);
+  var phase=dayF<=0.02?'夜晚':(duskF>0.45?(d.getHours()<12?'日出':'日落'):'日照中');
+  var txt='香港時間 '+hh+':'+mm+' · '+phase+'（實時日照，自動更新）';
+  if(txt!==lastSunText){
+    lastSunText=txt;
+    var el=document.getElementById('weatherSun');
+    if(el)el.textContent=txt;
+  }
+}
+function updateWeatherFx(dt,t){
+  updateSunlight();
+  var raining=weatherState.rain>0;
+  rainPts.visible=raining;
+  if(raining){
+    var arr=rainGeo.attributes.position.array;
+    var fall=(9+weatherState.rain*7)*dt*(reduced?0.4:1);
+    for(var i=0;i<RAIN_N;i++){
+      arr[i*3+1]-=fall;arr[i*3]+=dt*1.2;
+      if(arr[i*3+1]<-0.6){arr[i*3+1]=15+Math.random()*2;arr[i*3]=(Math.random()-0.5)*52;}
+    }
+    rainGeo.attributes.position.needsUpdate=true;
+    rainPts.material.opacity=0.35+weatherState.rain*0.5;
+  }
+  cloudList.forEach(function(cl,i){
+    cl.visible=weatherState.cloud>0.12||i<2;
+    cl.traverse(function(n){
+      if(n.isMesh&&n.material&&n.material.color)
+        n.material.color.setScalar(1-weatherState.cloud*0.38);
+    });
+  });
+  if(weatherState.condition==='thunder'&&Math.random()<0.006)
+    fill.intensity=2.6; /* lightning flash */
+}
+
 /* ---------- animation ---------- */
 var clock=new THREE.Clock();
 
@@ -1865,6 +2036,7 @@ function animate(){
 
     var amp=reduced?0.3:1;
     updateRoutine(dt,t);
+    updateWeatherFx(dt,t);
 
     /* plants sway, signs bob */
     plantList.forEach(function(p,i){
