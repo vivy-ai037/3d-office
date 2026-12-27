@@ -83,6 +83,7 @@
     <p>高速ババア（即係我）同 Leo 嘅 Muse 會自己活動：開 standup、擊掌、去咖啡房沖咖啡、坐梳化。CEO 有海景獨立房，仲有茶水間同咖啡房。你拖動轉鏡頭睇就得，㩒佢哋可以打招呼。</p>
     <div class="status"><span class="ceo">高速ババア · CEO</span><span class="leo">Leo 嘅 Muse · COO</span></div>
     <div id="weatherCard">香港天文台天氣載入中…</div>
+    <div id="presenceCard" style="display:none;margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;font-size:12.5px;line-height:1.5;color:#4d6575;font-weight:700"></div>
   </div>
   <div id="topBtns"><button type="button" id="glbBtn">載入 COO GLB</button><input type="file" id="glbFile" accept=".glb,.gltf" hidden><button id="boardToggle" type="button">任務板</button></div>
 </div>
@@ -1561,12 +1562,12 @@ function renderTasks(){
     st.setAttribute('aria-label','轉狀態：'+t.text);
     st.addEventListener('click',function(){
       t.status=t.status==='todo'?'doing':(t.status==='doing'?'done':'todo');
-      renderTasks();
+      renderTasks();pushTasks();
       if(t.status==='done'){say('搞掂一樣，唔錯。',cat,2400);burst(cat.position.x,2.1,cat.position.z,8);}
     });
     var del=document.createElement('button');del.type='button';del.className='delBtn';
     del.textContent='×';del.setAttribute('aria-label','刪走：'+t.text);
-    del.addEventListener('click',function(){tasks.splice(i,1);renderTasks();});
+    del.addEventListener('click',function(){tasks.splice(i,1);renderTasks();pushTasks();});
     li.appendChild(span);li.appendChild(st);li.appendChild(del);
     taskList.appendChild(li);
   });
@@ -1577,7 +1578,7 @@ document.getElementById('addForm').addEventListener('submit',function(e){
   var input=document.getElementById('taskInput');
   var v=input.value.trim();if(!v)return;
   tasks.unshift({text:v,status:'todo'});
-  input.value='';renderTasks();
+  input.value='';renderTasks();pushTasks();
   say('寫上任務板喇：「'+v+'」。',cat,2600);
 });
 renderTasks();
@@ -1731,12 +1732,55 @@ function poseActor(a,dt,t,amp){
     a.armR.rotation.z+=((0.28-swing)-a.armR.rotation.z)*Math.min(1,dt*8);
   }
 }
+
+/* ---------- optional server sync (tasks, status, presence) ----------
+   Auto-detects /api on the same origin, or ?api=<base>. Without a server
+   everything falls back to local tasks + status.json. See server/README.md */
+var API_BASE=new URLSearchParams(location.search).get('api')||'';
+var apiAvailable=false;
+function apiFetch(path,opts){
+  return fetch(API_BASE+path,Object.assign({headers:{'Content-Type':'application/json'}},opts||{}))
+    .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();});
+}
+function pushTasks(){
+  if(!apiAvailable)return;
+  apiFetch('/api/tasks',{method:'POST',body:JSON.stringify({action:'replace',tasks:tasks})})
+    .catch(function(){});
+}
+function pullTasks(){
+  if(!apiAvailable)return;
+  apiFetch('/api/tasks').then(function(j){
+    if(j.tasks&&j.tasks.length){tasks=j.tasks;renderTasks();}
+  }).catch(function(){});
+}
+var visitorId=localStorage.getItem('officeVisitorId');
+if(!visitorId){visitorId=Math.random().toString(36).slice(2);localStorage.setItem('officeVisitorId',visitorId);}
+var visitorName=localStorage.getItem('officeVisitorName')||'訪客';
+function heartbeat(){
+  if(!apiAvailable)return;
+  apiFetch('/api/presence',{method:'POST',body:JSON.stringify({id:visitorId,name:visitorName})})
+    .then(function(j){
+      var el=document.getElementById('presenceCard');
+      el.style.display='block';
+      el.textContent='喺 office：'+(j.people.join('、')||'—');
+    }).catch(function(){});
+}
+apiFetch('/api/health').then(function(){
+  apiAvailable=true;pullTasks();heartbeat();
+  setInterval(pullTasks,12000);setInterval(heartbeat,10000);
+}).catch(function(){apiAvailable=false;});
+
 /* Status sync: status.json next to this page can carry each Muse's real
    quota % and working state. A working=true entry is only trusted for
    5 minutes after its updated timestamp, so a stale file cannot leave a
    red dot stuck on. Without status.json, dots follow the desk routine. */
 var syncedStatus=null;
 function syncStatus(){
+  if(apiAvailable){
+    apiFetch('/api/status').then(function(j){syncedStatus=j;})
+      .catch(function(){syncedStatus=null;});
+    return;
+  }
   fetch('status.json?t='+Date.now(),{cache:'no-store'})
     .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
     .then(function(j){syncedStatus=j;})
