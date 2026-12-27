@@ -1920,6 +1920,13 @@ window.addEventListener('drop',function(e){
 });
 var cooGlbParam=new URLSearchParams(location.search).get('cooGlb');
 if(cooGlbParam)loadCooGlb(cooGlbParam);
+else{ /* original COO model bundled with the repo as base64 text */
+  fetch('coo.glb.b64').then(function(r){return r.text();}).then(function(t){
+    var bin=atob(t.trim()),buf=new ArrayBuffer(bin.length),view=new Uint8Array(buf);
+    for(var i=0;i<bin.length;i++)view[i]=bin.charCodeAt(i);
+    loadCooGlb(new Blob([buf]));
+  }).catch(function(){/* owl fallback stays */});
+}
 
 /* ---------- Hong Kong weather + real-time sunlight ----------
    Weather: Hong Kong Observatory open data (rhrread), refreshed every
