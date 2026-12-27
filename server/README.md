@@ -9,6 +9,9 @@ static page:
 3. Visitor presence heartbeat (`POST /api/presence`, 30 second window)
 4. COO control commands (`GET/POST /api/command`) — every open page polls
    every 3 seconds and the COO character walks to the commanded place
+5. Building-system layout (`GET/POST /api/layout`,
+   `POST /api/layout/restore`) — furniture, floors and walls on the full
+   64x48 grid, with the last 20 versions kept for restore
 
 ## Run
 
@@ -44,3 +47,40 @@ board), `coffee` (coffee-room sofa), `ceo` (beside the CEO desk), `wave`,
 routine). A new command overrides the previous one. The page also has COO
 control buttons, and without a server a `cooCommand` entry in `status.json`
 (`{"command":"desk","id":"unique-id"}`) works the same way.
+
+## Building mode and layout
+
+Open the page and press 「建造模式」. The camera locks top-down and the
+full-map grid appears: 64x48 cells at 0.5m (32x24m). The building does not
+need to fill the map; unused cells stay grass for expansion, and expansion
+is free.
+
+- 放傢俬: pick from the 19-item catalog (work/rest/decor/entertainment/
+  functional), green preview = valid, red = blocked/out of bounds/would
+  seal off a key route. Click to place.
+- 揀選/移動: click a placed item, drag to move. 旋轉/複製/刪除所選 buttons,
+  or R / Delete keys. Everything is deletable, including desks and the task
+  board; delete asks for confirmation and undo can bring it back.
+- 油地板: paint wood/tile/carpet/grass per cell, drag to paint. Painted
+  cells are indoor floor; deleting a floor cell (刪除 tool) returns it to
+  empty land.
+- 起牆: solid/glass/half walls sit on cell edges and take no cell; drag
+  along edges to build. Door/window replace a wall segment; doors are
+  passable, glass/solid/half/window block movement. Delete walls segment
+  by segment with the 刪除 tool.
+- Enclosed floor regions are auto-detected as rooms (area shown in the
+  build bar) with a simple roof that hides in build mode.
+- Undo/Redo buttons or Ctrl+Z / Ctrl+Y. 還原上一版 restores the previous
+  server layout version.
+
+Layout sync:
+
+```sh
+curl localhost:8787/api/layout
+curl -X POST localhost:8787/api/layout -H 'Content-Type: application/json' \
+  -d '{"layout":{"v":1,"items":[],"floors":{},"walls":{}}}'
+curl -X POST localhost:8787/api/layout/restore -H 'Content-Type: application/json' -d '{}'
+```
+
+The page loads the server layout on start and saves changes debounced.
+Without a server the layout falls back to localStorage.

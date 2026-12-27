@@ -11,7 +11,7 @@ const ROOT = path.join(__dirname, '..');
 const DATA_FILE = path.join(__dirname, 'data.json');
 const PORT = process.env.PORT || 8787;
 
-let data = { tasks: [], status: {}, presence: {}, commands: {} };
+let data = { tasks: [], status: {}, presence: {}, commands: {}, layout: null, layoutVersions: [] };
 try { data = Object.assign(data, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch (e) {}
 function save() { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)); }
 
@@ -89,6 +89,49 @@ const server = http.createServer(async (req, res) => {
       save();
     }
     return sendJson(res, 200, data.commands || {});
+  }
+
+  if (url.pathname === '/api/layout' && req.method === 'GET')
+    return sendJson(res, 200, { layout: data.layout || null,
+      versions: (data.layoutVersions || []).map((v) => v.savedAt) });
+  if (url.pathname === '/api/layout' && req.method === 'POST') {
+    const b = await readBody(req);
+    const layout = b.layout;
+    if (layout && typeof layout === 'object' && Array.isArray(layout.items) &&
+        layout.floors && typeof layout.floors === 'object' &&
+        layout.walls && typeof layout.walls === 'object' &&
+        JSON.stringify(layout).length < 900000) {
+      data.layoutVersions = data.layoutVersions || [];
+      if (data.layout) {
+        data.layoutVersions.push({ savedAt: new Date().toISOString(), layout: data.layout });
+        data.layoutVersions = data.layoutVersions.slice(-20);
+      }
+      data.layout = layout;
+      save();
+      return sendJson(res, 200, { ok: true,
+        versions: data.layoutVersions.map((v) => v.savedAt) });
+    }
+    return sendJson(res, 400, { ok: false, error: 'invalid layout' });
+  }
+  if (url.pathname === '/api/layout/restore' && req.method === 'POST') {
+    const b = await readBody(req);
+    const versions = data.layoutVersions || [];
+    if (!versions.length) return sendJson(res, 404, { ok: false, error: 'no versions' });
+    let idx = versions.length - 1;
+    if (typeof b.index === 'number' && versions[b.index]) idx = b.index;
+    if (b.savedAt) {
+      const found = versions.findIndex((v) => v.savedAt === b.savedAt);
+      if (found >= 0) idx = found;
+    }
+    const restored = versions[idx].layout;
+    if (data.layout) {
+      versions.push({ savedAt: new Date().toISOString(), layout: data.layout });
+      data.layoutVersions = versions.slice(-20);
+    }
+    data.layout = restored;
+    save();
+    return sendJson(res, 200, { ok: true, layout: data.layout,
+      versions: data.layoutVersions.map((v) => v.savedAt) });
   }
 
   if (url.pathname === '/api/presence' && req.method === 'POST') {

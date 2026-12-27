@@ -30,6 +30,15 @@
   #cooControl .row{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
   #cooControl button{border:0;border-radius:999px;padding:4px 9px;background:#dff2fb;color:#2f6b8f;font-weight:800;font-size:12px;cursor:pointer}
   #cooControl button:active{transform:scale(.96)}
+  #buildBar{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:30;display:none;
+    max-width:min(96vw,980px);background:rgba(255,251,240,.94);border:2px solid #e8cf9f;border-radius:18px;
+    padding:8px 10px;box-shadow:0 8px 24px rgba(90,60,20,.25);color:#5b4636}
+  #buildBar .row{display:flex;gap:5px;overflow-x:auto;padding:3px 0;scrollbar-width:thin}
+  #buildBar button{flex:0 0 auto;border:0;border-radius:999px;padding:5px 10px;background:#f3e3bd;
+    color:#6b4d1f;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}
+  #buildBar button.on{background:#5fb8a6;color:#fff}
+  #buildBar button:active{transform:scale(.96)}
+  #buildInfo{font-size:12px;font-weight:700;color:#8a6d3b;padding:2px 2px 0}
   #topBtns{display:flex;gap:8px;pointer-events:auto;flex:0 0 auto}
   #glbBtn{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;background:#5da8d8;color:#fff;box-shadow:0 4px 0 #3d7ea8}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
@@ -93,9 +102,15 @@
     </div></div>
     <div id="presenceCard" style="display:none;margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;font-size:12.5px;line-height:1.5;color:#4d6575;font-weight:700"></div>
   </div>
-  <div id="topBtns"><button type="button" id="glbBtn">載入 COO GLB</button><input type="file" id="glbFile" accept=".glb,.gltf" hidden><button id="boardToggle" type="button">任務板</button></div>
+  <div id="topBtns"><button type="button" id="glbBtn">載入 COO GLB</button><input type="file" id="glbFile" accept=".glb,.gltf" hidden><button id="boardToggle" type="button">任務板</button><button id="buildToggle" type="button">建造模式</button></div>
 </div>
 
+<div id="buildBar" aria-label="建造模式工具列">
+  <div class="row" id="buildTools"></div>
+  <div class="row" id="buildCatalog"></div>
+  <div class="row" id="buildActions"></div>
+  <div id="buildInfo">建造模式</div>
+</div>
 <div class="hud" id="help">拖動轉鏡頭 · 㩒佢哋打招呼 · COO 可用控制掣／server 指令</div>
 
 <aside class="hud plate" id="panel" aria-label="共享任務板同 COO 資料">
@@ -1920,6 +1935,544 @@ function updateRoutine(dt,t){
   owlHead.rotation.x+=(((actors.owl.atDesk&&!actors.owl.moving)?0.15:0)-owlHead.rotation.x)*Math.min(1,dt*5);
   owlBody.userData.head.rotation.z=Math.sin(t*0.8+1)*0.035*amp;
 }
+
+
+/* ---------- building system : full-map grid, furniture, floors, walls ----------
+   Grid 64x48 cells, 0.5m each (32x24m). The building need not fill the map;
+   unused cells stay grass for expansion. Everything is deletable (Leo's
+   rule): no protected items, at most a delete confirmation. Layout saves
+   to the optional server (/api/layout, with version history) and falls
+   back to localStorage without one. */
+var GRID_W=64,GRID_D=48,CELL=0.5;
+function cellX(gx){return -16+(gx+0.5)*CELL;}
+function cellZ(gz){return -12+(gz+0.5)*CELL;}
+function worldToCell(x,z){return{gx:Math.floor((x+16)/CELL),gz:Math.floor((z+12)/CELL)};}
+var CATALOG={
+  desk:{name:'辦公枱',cat:'工作',w:4,d:2,h:0.78,color:0xe0b57e,interact:'sit-work',effect:'工作速度+',use:'front'},
+  chair:{name:'電腦椅',cat:'工作',w:2,d:2,h:1.05,color:0x5fb8a6,interact:'sit',effect:'舒適+',use:'front'},
+  meeting:{name:'會議枱',cat:'工作',w:6,d:3,h:0.78,color:0xa9744f,interact:'meet',effect:'會議效率+',use:'around'},
+  taskboard:{name:'任務板',cat:'工作',w:4,d:1,h:1.9,color:0xfff3d6,interact:'read',effect:'跟進+',use:'front'},
+  shelf:{name:'書櫃',cat:'工作',w:3,d:1,h:1.9,color:0xa9744f,interact:'read',effect:'知識+',use:'front'},
+  whiteboard:{name:'白板',cat:'工作',w:4,d:1,h:1.8,color:0xffffff,interact:'write',effect:'腦震盪+',use:'front'},
+  sofa:{name:'梳化',cat:'休息',w:5,d:2,h:0.85,color:0x7fc8a9,interact:'sit',effect:'休息+',use:'front'},
+  coffeetable:{name:'茶几',cat:'休息',w:3,d:2,h:0.45,color:0xe0b57e,interact:'put',effect:'舒適+',use:'around'},
+  coffeemachine:{name:'咖啡機',cat:'休息',w:2,d:2,h:1.1,color:0xef6f6c,interact:'use',effect:'提神+',use:'front'},
+  beanbag:{name:'懶人椅',cat:'休息',w:2,d:2,h:0.65,color:0xf6c453,interact:'sit',effect:'休息+',use:'front'},
+  plant:{name:'植物',cat:'裝飾',w:1,d:1,h:1.1,color:0x5dbb63,interact:'look',effect:'心情+',use:'around'},
+  rug:{name:'地氈',cat:'裝飾',w:6,d:4,h:0.04,color:0xf6d7b8,interact:'walk',effect:'舒適+',use:'on',passable:true},
+  painting:{name:'掛畫',cat:'裝飾',w:3,d:1,h:1.6,color:0x8ec9e8,interact:'look',effect:'心情+',use:'front'},
+  lamp:{name:'枱燈',cat:'裝飾',w:1,d:1,h:1.5,color:0xf6c453,interact:'use',effect:'光線+',use:'around',passable:true},
+  maneki:{name:'招財貓擺設',cat:'裝飾',w:1,d:1,h:0.8,color:0xffffff,interact:'look',effect:'財運+',use:'front'},
+  tv:{name:'電視',cat:'娛樂',w:4,d:1,h:1.4,color:0x3b4a5a,interact:'watch',effect:'娛樂+',use:'front'},
+  gacha:{name:'扭蛋機',cat:'娛樂',w:2,d:2,h:1.5,color:0xef6f6c,interact:'use',effect:'娛樂+',use:'front'},
+  water:{name:'飲水機',cat:'功能',w:1,d:1,h:1.2,color:0x8ec9e8,interact:'use',effect:'健康+',use:'front'},
+  storage:{name:'儲物箱',cat:'功能',w:2,d:2,h:0.8,color:0x93a8b8,interact:'store',effect:'整齊+',use:'front'}
+};
+var FLOOR_MATS={wood:{name:'木地板',color:0xe3b87e},tile:{name:'瓷磚',color:0xdff0f2},
+  carpet:{name:'地氈地板',color:0xb8d8c8},grass:{name:'草地',color:0x8fd07a}};
+var WALL_TYPES={solid:{name:'實牆',h:2.6},glass:{name:'玻璃牆',h:2.6},half:{name:'半牆',h:1.1},
+  door:{name:'門',h:2.6},window:{name:'窗',h:2.6}};
+var layout={v:1,items:[],floors:{},walls:{}};
+var buildMode=false,buildTool='select',buildPick='desk',floorPick='wood',wallPick='solid';
+var selectedId=null,undoStack=[],redoStack=[],layoutLoadedFromServer=false;
+var buildGroup=new THREE.Group();scene.add(buildGroup);
+var itemMeshes={},floorMeshes={},wallMeshes={},roofMeshes=[];
+var gridLines=(function(){
+  var pts=[];
+  for(var i=0;i<=GRID_W;i++){pts.push(-16+i*CELL,0.03,-12,-16+i*CELL,0.03,12);}
+  for(var j=0;j<=GRID_D;j++){pts.push(-16,0.03,-12+j*CELL,16,0.03,-12+j*CELL);}
+  var geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
+  var lines=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:0.35}));
+  lines.visible=false;scene.add(lines);return lines;
+})();
+var ghostPreview=new THREE.Mesh(new THREE.BoxGeometry(1,0.5,1),
+  new THREE.MeshBasicMaterial({color:0x6fbf73,transparent:true,opacity:0.45,depthWrite:false}));
+ghostPreview.visible=false;scene.add(ghostPreview);
+var selectBox=new THREE.Mesh(new THREE.BoxGeometry(1,0.06,1),
+  new THREE.MeshBasicMaterial({color:0xf6c453,transparent:true,opacity:0.7,depthWrite:false}));
+selectBox.visible=false;scene.add(selectBox);
+
+function footprint(type,rot){var c=CATALOG[type];return rot%2?{w:c.d,d:c.w}:{w:c.w,d:c.d};}
+function itemCells(it){var f=footprint(it.type,it.rot),cells=[];
+  for(var x=0;x<f.w;x++)for(var z=0;z<f.d;z++)cells.push([it.gx+x,it.gz+z]);return cells;}
+function occupancy(exceptId){var occ={};
+  layout.items.forEach(function(it){if(it.id===exceptId)return;
+    itemCells(it).forEach(function(c){occ[c[0]+','+c[1]]=it;});});return occ;}
+function wallKey(kind,gx,gz){return kind+':'+gx+','+gz;}
+function wallBetween(ax,az,bx,bz,walls){
+  walls=walls||layout.walls;
+  var key=null;
+  if(bx===ax+1)key=wallKey('v',bx,az);else if(bx===ax-1)key=wallKey('v',ax,az);
+  else if(bz===az+1)key=wallKey('h',ax,bz);else if(bz===az-1)key=wallKey('h',ax,az);
+  if(!key)return null;return walls[key]||null;
+}
+/* BFS path over grid cells avoiding build furniture and walls (doors pass) */
+function gridPath(from,to,items,walls){
+  items=items||layout.items;walls=walls||layout.walls;
+  var blocked={};
+  items.forEach(function(it){if(CATALOG[it.type].passable)return;
+    itemCells(it).forEach(function(c){blocked[c[0]+','+c[1]]=true;});});
+  var start=from.gx+','+from.gz,goal=to.gx+','+to.gz;
+  if(start===goal)return[[from.gx,from.gz]];
+  var prev={},seen={},q=[[from.gx,from.gz]];seen[start]=true;
+  while(q.length){
+    var cur=q.shift();
+    var dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+    for(var i=0;i<dirs.length;i++){
+      var nx=cur[0]+dirs[i][0],nz=cur[1]+dirs[i][1];
+      if(nx<0||nz<0||nx>=GRID_W||nz>=GRID_D)continue;
+      var k=nx+','+nz;if(seen[k])continue;
+      var w=wallBetween(cur[0],cur[1],nx,nz,walls);
+      if(w&&w!=='door')continue;
+      if(blocked[k]&&k!==goal)continue;
+      seen[k]=true;prev[k]=cur;
+      if(k===goal){var path=[[nx,nz]],c=cur;
+        while(c){path.unshift(c);c=prev[c[0]+','+c[1]];}return path;}
+      q.push([nx,nz]);
+    }
+  }
+  return null;
+}
+window.officeBuildPath=function(x1,z1,x2,z2){
+  return gridPath(worldToCell(x1,z1),worldToCell(x2,z2));};
+var KEY_SPOTS=[[-5.4,-3.0],[-6.85,0.15],[-5.12,4.4],[4.3,-2.45]];
+function routesStillOpen(items,walls){
+  var from=worldToCell(ghost.position.x,ghost.position.z);
+  return KEY_SPOTS.every(function(s){
+    return !!gridPath(from,worldToCell(s[0],s[1]),items,walls);});
+}
+function placementValid(type,gx,gz,rot,exceptId){
+  var f=footprint(type,rot);
+  if(gx<0||gz<0||gx+f.w>GRID_W||gz+f.d>GRID_D)return false;
+  var occ=occupancy(exceptId),pass=CATALOG[type].passable;
+  for(var x=0;x<f.w;x++)for(var z=0;z<f.d;z++){
+    var other=occ[(gx+x)+','+(gz+z)];
+    if(other&&!pass&&!CATALOG[other.type].passable)return false;
+    if(other&&pass&&CATALOG[other.type].passable&&other.type===type)return false;
+  }
+  var trial=layout.items.filter(function(it){return it.id!==exceptId;})
+    .concat([{id:'trial',type:type,gx:gx,gz:gz,rot:rot}]);
+  return routesStillOpen(trial,layout.walls);
+}
+function buildItemMesh(it){
+  var c=CATALOG[it.type],f=footprint(it.type,it.rot);
+  var g=new THREE.Group();
+  g.position.set(cellX(it.gx)+(f.w-1)*CELL/2,0,cellZ(it.gz)+(f.d-1)*CELL/2);
+  g.rotation.y=(it.rot||0)*Math.PI/2;
+  var W=c.w*CELL,D=c.d*CELL;
+  function B(w,h,d,col,x,y,z,o){return box(g,w,h,d,col,x,y,z,o||{});}
+  if(it.type==='desk'||it.type==='meeting'){
+    B(W,0.08,D,c.color,0,c.h-0.04,0,{round:0.03});
+    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(s){
+      B(0.09,c.h-0.08,0.09,0x8a6d4f,s[0]*(W/2-0.12),(c.h-0.08)/2,s[1]*(D/2-0.12));});
+    if(it.type==='desk'){B(0.85,0.55,0.06,0x3b4a5a,0,c.h+0.32,-D/2+0.22);
+      B(0.7,0.04,0.3,0xffffff,0,c.h+0.03,0.08);}
+  }else if(it.type==='chair'||it.type==='beanbag'){
+    if(it.type==='chair'){B(0.6,0.1,0.58,c.color,0,0.55,0,{round:0.05});
+      B(0.58,0.75,0.1,c.color,0,1.05,0.3,{round:0.05});
+      cyl(g,0.04,0.04,0.5,0x9a7b5f,0,0.27,0);}
+    else sph(g,0.48,c.color,0,0.34,0,{sy:0.72});
+  }else if(it.type==='taskboard'||it.type==='whiteboard'||it.type==='painting'||it.type==='tv'){
+    B(W,c.h,0.09,c.color,0,c.h/2+0.15,0,{round:0.03});
+    B(W-0.25,c.h-0.35,0.04,it.type==='tv'?0x8ec9e8:0xfffaf0,0,c.h/2+0.15,0.07);
+    B(0.09,0.3,0.4,0x8a6d4f,-W/2+0.2,0.15,0);B(0.09,0.3,0.4,0x8a6d4f,W/2-0.2,0.15,0);
+  }else if(it.type==='shelf'){
+    B(W,c.h,D,c.color,0,c.h/2,0,{round:0.03});
+    for(var i=0;i<3;i++)B(W-0.2,0.07,0.06,0xfff3d6,0,0.45+i*0.55,D/2+0.02);
+  }else if(it.type==='sofa'){
+    B(W,0.45,D,c.color,0,0.35,0,{round:0.09});
+    B(W,0.65,0.28,c.color,0,0.75,-D/2+0.16,{round:0.09});
+    B(0.28,0.35,D,c.color,-W/2+0.15,0.62,0,{round:0.08});
+    B(0.28,0.35,D,c.color,W/2-0.15,0.62,0,{round:0.08});
+  }else if(it.type==='plant'){
+    cyl(g,0.2,0.26,0.42,0xc97b5a,0,0.21,0);
+    sph(g,0.42,c.color,0,0.85,0);sph(g,0.3,0x8fd07a,0.22,1.08,0.1);
+  }else if(it.type==='rug'){
+    B(W,0.035,D,c.color,0,0.035,0,{round:0.02,cast:false});
+    B(W-0.4,0.04,D-0.4,0xf2c9a4,0,0.04,0,{round:0.02,cast:false});
+  }else if(it.type==='lamp'){
+    cyl(g,0.16,0.2,0.06,0x8a6d4f,0,0.03,0);
+    cyl(g,0.035,0.035,1.25,0x8a6d4f,0,0.68,0);
+    cyl(g,0.2,0.3,0.36,c.color,0,1.42,0);
+  }else if(it.type==='maneki'){
+    sph(g,0.34,c.color,0,0.38,0,{sy:1.08});
+    sph(g,0.27,c.color,0,0.82,0);
+    cyl(g,0.02,0.13,0.24,0xef6f6c,-0.18,1.08,0);cyl(g,0.02,0.13,0.24,0xef6f6c,0.18,1.08,0);
+    cyl(g,0.17,0.17,0.05,0xf6c453,0,0.42,0.34,{rx:Math.PI/2});
+  }else if(it.type==='gacha'){
+    B(W*0.8,c.h*0.55,D*0.8,c.color,0,c.h*0.28,0,{round:0.05});
+    sph(g,0.42,0xdff4f7,0,c.h*0.78,0);
+    sph(g,0.13,0xf6c453,-0.15,c.h*0.68,0.18);sph(g,0.13,0x5fb8a6,0.16,c.h*0.72,0.14);
+  }else{
+    B(W*0.88,c.h,D*0.88,c.color,0,c.h/2,0,{round:0.05});
+    B(W*0.7,0.08,D*0.7,0xffffff,0,c.h+0.02,0,{round:0.03});
+    if(it.type==='coffeemachine')cyl(g,0.11,0.09,0.16,0xffffff,0,0.42,D/2-0.05);
+    if(it.type==='water')cyl(g,0.17,0.19,0.42,0x5fb8e8,0,c.h+0.24,0);
+  }
+  g.userData.itemId=it.id;
+  return g;
+}
+function clearGroup(gr){while(gr.children.length){var ch=gr.children.pop();gr.remove(ch);}}
+function renderLayout(){
+  clearGroup(buildGroup);itemMeshes={};floorMeshes={};wallMeshes={};roofMeshes=[];
+  Object.keys(layout.floors).forEach(function(k){
+    var p=k.split(','),gx=+p[0],gz=+p[1],m=FLOOR_MATS[layout.floors[k]];
+    if(!m)return;
+    var mesh;
+    if(layout.floors[k]==='grass'){
+      mesh=box(buildGroup,CELL,0.08,CELL,m.color,cellX(gx),-0.56,cellZ(gz),{cast:false});
+    }else{
+      mesh=box(buildGroup,CELL,0.5,CELL,m.color,cellX(gx),-0.24,cellZ(gz),{cast:false});
+    }
+    floorMeshes[k]=mesh;
+  });
+  Object.keys(layout.walls).forEach(function(k){
+    var m=k.match(/^([hv]):(\d+),(\d+)$/);if(!m)return;
+    var kind=m[1],gx=+m[2],gz=+m[3],type=layout.walls[k],wt=WALL_TYPES[type];
+    if(!wt)return;
+    var g=new THREE.Group();
+    var x=kind==='v'?-16+gx*CELL:cellX(gx);
+    var z=kind==='h'?-12+gz*CELL:cellZ(gz);
+    g.position.set(x,0,z);if(kind==='v')g.rotation.y=Math.PI/2;
+    if(type==='glass'||type==='window'){
+      var glass=new THREE.Mesh(new THREE.PlaneGeometry(CELL,wt.h-0.3),glassMat);
+      glass.position.y=wt.h/2+0.08;glass.renderOrder=4;g.add(glass);
+      box(g,CELL,0.14,0.12,0,{material:frameMat},0,wt.h-0.07,0);
+      if(type==='window')box(g,CELL,0.85,0.12,C.wall,0,0.42,0);
+      else box(g,CELL,0.14,0.12,0,{material:frameMat},0,0.07,0);
+    }else if(type==='door'){
+      box(g,0.09,wt.h,0.14,C.walnut,-CELL/2+0.05,wt.h/2,0);
+      box(g,0.09,wt.h,0.14,C.walnut,CELL/2-0.05,wt.h/2,0);
+      box(g,CELL,0.22,0.14,C.walnut,0,wt.h-0.11,0);
+    }else{
+      box(g,CELL,wt.h,0.13,type==='half'?C.wallTeal:C.wall,0,wt.h/2,0);
+      if(type==='solid')box(g,CELL,0.16,0.17,C.wallTeal,0,wt.h-0.08,0);
+    }
+    buildGroup.add(g);wallMeshes[k]=g;
+  });
+  layout.items.forEach(function(it){
+    if(!CATALOG[it.type])return;
+    var mesh=buildItemMesh(it);buildGroup.add(mesh);itemMeshes[it.id]=mesh;
+  });
+  renderRoofs();updateSelectBox();updateBuildInfo();
+}
+function enclosedRooms(){
+  var floors=layout.floors,seen={},rooms=[];
+  Object.keys(floors).forEach(function(k){
+    if(seen[k]||floors[k]==='grass')return;
+    var start=k.split(',').map(Number),q=[start],cells=[],enclosed=true;
+    seen[k]=true;
+    while(q.length){
+      var cur=q.pop();cells.push(cur);
+      [[1,0],[-1,0],[0,1],[0,-1]].forEach(function(d){
+        var nx=cur[0]+d[0],nz=cur[1]+d[1],nk=nx+','+nz;
+        var w=wallBetween(cur[0],cur[1],nx,nz);
+        if(floors[nk]&&floors[nk]!=='grass'){
+          if(w&&w!=='door'){/* wall inside floor area: still same region visually */}
+          if(!seen[nk]){seen[nk]=true;q.push([nx,nz]);}
+        }else if(!w){enclosed=false;}
+      });
+    }
+    if(enclosed&&cells.length>=4)rooms.push(cells);
+  });
+  return rooms;
+}
+function renderRoofs(){
+  roofMeshes.forEach(function(m){buildGroup.remove(m);});roofMeshes=[];
+  enclosedRooms().forEach(function(cells){
+    var xs=cells.map(function(c){return c[0];}),zs=cells.map(function(c){return c[1];});
+    var minX=Math.min.apply(null,xs),maxX=Math.max.apply(null,xs);
+    var minZ=Math.min.apply(null,zs),maxZ=Math.max.apply(null,zs);
+    var roof=new THREE.Mesh(new THREE.BoxGeometry((maxX-minX+1)*CELL,0.12,(maxZ-minZ+1)*CELL),
+      new THREE.MeshStandardMaterial({color:0xc97b5a,roughness:0.85,transparent:true,opacity:0.92}));
+    roof.position.set((cellX(minX)+cellX(maxX))/2,2.82,(cellZ(minZ)+cellZ(maxZ))/2);
+    roof.visible=!buildMode;roof.castShadow=true;
+    buildGroup.add(roof);roofMeshes.push(roof);
+  });
+}
+function updateSelectBox(){
+  var it=layout.items.find(function(x){return x.id===selectedId;});
+  if(!it||!buildMode){selectBox.visible=false;return;}
+  var f=footprint(it.type,it.rot);
+  selectBox.scale.set(f.w*CELL+0.08,1,f.d*CELL+0.08);
+  selectBox.position.set(cellX(it.gx)+(f.w-1)*CELL/2,0.06,cellZ(it.gz)+(f.d-1)*CELL/2);
+  selectBox.visible=true;
+}
+function updateBuildInfo(){
+  var el=document.getElementById('buildInfo');if(!el)return;
+  var rooms=enclosedRooms();
+  var area=rooms.reduce(function(a,r){return a+r.length;},0)*CELL*CELL;
+  el.textContent='建造模式 · 全地圖 64×48 格（32×24 米）· 傢俬 '+layout.items.length+
+    ' 件 · 地板 '+Object.keys(layout.floors).length+' 格 · 牆 '+Object.keys(layout.walls).length+
+    ' 段 · 圍封房 '+rooms.length+' 間（'+area.toFixed(1)+'㎡）· 所有嘢刪得';
+}
+function snapshot(){return JSON.stringify(layout);}
+function pushUndo(){undoStack.push(snapshot());if(undoStack.length>60)undoStack.shift();redoStack=[];}
+var saveTimer=null;
+function saveLayout(){
+  try{localStorage.setItem('officeLayout',snapshot());}catch(e){}
+  if(!apiAvailable)return;
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(function(){
+    apiFetch('/api/layout',{method:'POST',body:JSON.stringify({layout:layout})}).catch(function(){});
+  },600);
+}
+function applyLayout(data,fromServer){
+  if(!data||typeof data!=='object')return;
+  layout={v:1,items:Array.isArray(data.items)?data.items:[],
+    floors:data.floors||{},walls:data.walls||{}};
+  selectedId=null;renderLayout();
+  if(fromServer)layoutLoadedFromServer=true;
+}
+try{var savedLayout=localStorage.getItem('officeLayout');
+  if(savedLayout)applyLayout(JSON.parse(savedLayout));}catch(e){}
+renderLayout();
+var layoutLoadTries=0;
+var layoutLoadTimer=setInterval(function(){
+  layoutLoadTries++;
+  if(apiAvailable&&!layoutLoadedFromServer){
+    apiFetch('/api/layout').then(function(j){
+      if(j&&j.layout)applyLayout(j.layout,true);
+      else layoutLoadedFromServer=true;
+    }).catch(function(){layoutLoadedFromServer=true;});
+    clearInterval(layoutLoadTimer);
+  }else if(layoutLoadTries>40)clearInterval(layoutLoadTimer);
+},500);
+
+/* build bar UI */
+function buildBtn(parent,label,fn,cls){
+  var b=document.createElement('button');b.type='button';b.textContent=label;
+  if(cls)b.className=cls;b.addEventListener('click',fn);parent.appendChild(b);return b;
+}
+var toolBtns={};
+function refreshToolBtns(){
+  Object.keys(toolBtns).forEach(function(k){
+    toolBtns[k].classList.toggle('on',buildTool===k);});
+  document.querySelectorAll('#buildCatalog button').forEach(function(b){
+    b.classList.toggle('on',
+      (buildTool==='item'&&b.dataset.pick===buildPick)||
+      (buildTool==='floor'&&b.dataset.pick===floorPick)||
+      (buildTool==='wall'&&b.dataset.pick===wallPick));});
+}
+(function initBuildBar(){
+  var tools=document.getElementById('buildTools');
+  var catalog=document.getElementById('buildCatalog');
+  var actions=document.getElementById('buildActions');
+  [['select','揀選/移動'],['item','放傢俬'],['floor','油地板'],['wall','起牆'],['erase','刪除']].forEach(function(t){
+    toolBtns[t[0]]=buildBtn(tools,t[1],function(){buildTool=t[0];refreshToolBtns();});
+  });
+  Object.keys(CATALOG).forEach(function(k){
+    var b=buildBtn(catalog,CATALOG[k].cat+'·'+CATALOG[k].name,function(){
+      buildTool='item';buildPick=k;refreshToolBtns();});
+    b.dataset.pick=k;b.title=CATALOG[k].w+'×'+CATALOG[k].d+' 格 · '+CATALOG[k].interact+' · '+CATALOG[k].effect;
+  });
+  Object.keys(FLOOR_MATS).forEach(function(k){
+    var b=buildBtn(catalog,'地板·'+FLOOR_MATS[k].name,function(){
+      buildTool='floor';floorPick=k;refreshToolBtns();});
+    b.dataset.pick=k;
+  });
+  Object.keys(WALL_TYPES).forEach(function(k){
+    var b=buildBtn(catalog,'牆·'+WALL_TYPES[k].name,function(){
+      buildTool='wall';wallPick=k;refreshToolBtns();});
+    b.dataset.pick=k;
+  });
+  buildBtn(actions,'旋轉',function(){
+    var it=layout.items.find(function(x){return x.id===selectedId;});if(!it)return;
+    var nr=(it.rot+1)%4;
+    if(!placementValid(it.type,it.gx,it.gz,nr,it.id)){say('轉唔到，嗰度唔夠位或者會封死路。',ghost,2400,true);return;}
+    pushUndo();it.rot=nr;renderLayout();saveLayout();
+  });
+  buildBtn(actions,'複製',function(){
+    var it=layout.items.find(function(x){return x.id===selectedId;});if(!it)return;
+    var f=footprint(it.type,it.rot);
+    for(var r=1;r<8;r++)for(var dx=-r;dx<=r;dx++)for(var dz=-r;dz<=r;dz++){
+      if(placementValid(it.type,it.gx+dx,it.gz+dz,it.rot,null)){
+        pushUndo();
+        var copy={id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+          type:it.type,gx:it.gx+dx,gz:it.gz+dz,rot:it.rot};
+        layout.items.push(copy);selectedId=copy.id;renderLayout();saveLayout();return;
+      }
+    }
+    say('附近冇位複製。',ghost,2400,true);
+  });
+  buildBtn(actions,'刪除所選',function(){
+    var it=layout.items.find(function(x){return x.id===selectedId;});if(!it)return;
+    if(!confirm('刪除「'+CATALOG[it.type].name+'」？所有嘢都刪得，undo 可以還原。'))return;
+    pushUndo();layout.items=layout.items.filter(function(x){return x.id!==it.id;});
+    selectedId=null;renderLayout();saveLayout();
+  });
+  buildBtn(actions,'Undo',function(){
+    if(!undoStack.length)return;redoStack.push(snapshot());
+    applyLayout(JSON.parse(undoStack.pop()));saveLayout();
+  });
+  buildBtn(actions,'Redo',function(){
+    if(!redoStack.length)return;undoStack.push(snapshot());
+    applyLayout(JSON.parse(redoStack.pop()));saveLayout();
+  });
+  buildBtn(actions,'還原上一版',function(){
+    if(!apiAvailable){say('冇 server，版本還原要連 server 先得。',ghost,2600,true);return;}
+    apiFetch('/api/layout/restore',{method:'POST',body:JSON.stringify({})})
+      .then(function(j){if(j&&j.layout){pushUndo();applyLayout(j.layout,true);saveLayout();}})
+      .catch(function(){say('冇舊版本可以還原。',ghost,2400,true);});
+  });
+  refreshToolBtns();
+})();
+
+var savedCam=null;
+document.getElementById('buildToggle').addEventListener('click',function(){
+  buildMode=!buildMode;
+  document.getElementById('buildBar').style.display=buildMode?'block':'none';
+  this.textContent=buildMode?'退出建造':'建造模式';
+  gridLines.visible=buildMode;
+  roofMeshes.forEach(function(m){m.visible=!buildMode;});
+  if(buildMode){
+    savedCam={p:camera.position.clone(),t:controls.target.clone()};
+    camera.position.set(0,36,0.02);controls.target.set(0,0,0);
+    controls.enableRotate=false;camAnim=null;
+    say('建造模式：全地圖網格，building 唔使鋪滿，所有嘢刪得。',ghost,3200,true);
+  }else{
+    controls.enableRotate=true;ghostPreview.visible=false;selectBox.visible=false;
+    if(savedCam){camera.position.copy(savedCam.p);controls.target.copy(savedCam.t);}
+  }
+  updateBuildInfo();
+});
+
+/* pointer interaction on the ground plane */
+var buildRay=new THREE.Raycaster(),buildPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+var dragState=null;
+function pointerGround(e){
+  var r=renderer.domElement.getBoundingClientRect();
+  var ndc=new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);
+  buildRay.setFromCamera(ndc,camera);
+  var pt=new THREE.Vector3();
+  return buildRay.ray.intersectPlane(buildPlane,pt)?pt:null;
+}
+function nearestEdge(pt){
+  var gx=(pt.x+16)/CELL,gz=(pt.z+12)/CELL;
+  var fx=gx-Math.floor(gx),fz=gz-Math.floor(gz);
+  var opts=[
+    {kind:'v',gx:Math.floor(gx),gz:Math.floor(gz),dist:fx},
+    {kind:'v',gx:Math.floor(gx)+1,gz:Math.floor(gz),dist:1-fx},
+    {kind:'h',gx:Math.floor(gx),gz:Math.floor(gz),dist:fz},
+    {kind:'h',gx:Math.floor(gx),gz:Math.floor(gz)+1,dist:1-fz}];
+  opts.sort(function(a,b){return a.dist-b.dist;});
+  var o=opts[0];
+  if(o.kind==='v'&&(o.gx<0||o.gx>GRID_W||o.gz<0||o.gz>=GRID_D))return null;
+  if(o.kind==='h'&&(o.gz<0||o.gz>GRID_D||o.gx<0||o.gx>=GRID_W))return null;
+  return o;
+}
+function itemAtCell(gx,gz){
+  var occ=occupancy(null);return occ[gx+','+gz]||null;
+}
+function showPreview(type,gx,gz,rot,exceptId){
+  var f=footprint(type,rot),ok=placementValid(type,gx,gz,rot,exceptId);
+  ghostPreview.scale.set(f.w*CELL,1,f.d*CELL);
+  ghostPreview.position.set(cellX(gx)+(f.w-1)*CELL/2,0.28,cellZ(gz)+(f.d-1)*CELL/2);
+  ghostPreview.material.color.set(ok?0x6fbf73:0xef6f6c);
+  ghostPreview.visible=true;return ok;
+}
+renderer.domElement.addEventListener('pointermove',function(e){
+  if(!buildMode)return;
+  var pt=pointerGround(e);if(!pt)return;
+  var cell=worldToCell(pt.x,pt.z);
+  if(dragState&&dragState.kind==='move'){
+    var it=dragState.item,f=footprint(it.type,it.rot);
+    dragState.gx=cell.gx-dragState.offX;dragState.gz=cell.gz-dragState.offZ;
+    dragState.ok=showPreview(it.type,dragState.gx,dragState.gz,it.rot,it.id);
+    return;
+  }
+  if(dragState&&dragState.kind==='floor'){paintFloor(cell);return;}
+  if(dragState&&dragState.kind==='wall'){paintWall(pt);return;}
+  if(buildTool==='item'){
+    var fp=footprint(buildPick,0);
+    showPreview(buildPick,cell.gx-Math.floor(fp.w/2),cell.gz-Math.floor(fp.d/2),0,null);
+  }else ghostPreview.visible=false;
+});
+function paintFloor(cell){
+  if(cell.gx<0||cell.gz<0||cell.gx>=GRID_W||cell.gz>=GRID_D)return;
+  var k=cell.gx+','+cell.gz;
+  if(layout.floors[k]===floorPick)return;
+  layout.floors[k]=floorPick;renderLayout();
+}
+function paintWall(pt){
+  var edge=nearestEdge(pt);if(!edge)return;
+  var k=wallKey(edge.kind,edge.gx,edge.gz);
+  if(layout.walls[k]===wallPick)return;
+  var trial=Object.assign({},layout.walls);trial[k]=wallPick;
+  if(wallPick!=='door'&&!routesStillOpen(layout.items,trial)){
+    say('呢段牆會封死路，唔俾起。',ghost,2200,true);return;
+  }
+  layout.walls[k]=wallPick;renderLayout();
+}
+renderer.domElement.addEventListener('pointerdown',function(e){
+  if(!buildMode||e.button!==0)return;
+  var pt=pointerGround(e);if(!pt)return;
+  var cell=worldToCell(pt.x,pt.z);
+  controls.enabled=false;
+  if(buildTool==='item'){
+    var fp=footprint(buildPick,0);
+    var gx=cell.gx-Math.floor(fp.w/2),gz=cell.gz-Math.floor(fp.d/2);
+    if(placementValid(buildPick,gx,gz,0,null)){
+      pushUndo();
+      var it={id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+        type:buildPick,gx:gx,gz:gz,rot:0};
+      layout.items.push(it);selectedId=it.id;renderLayout();saveLayout();
+    }else say('嗰度放唔到：撞到嘢、出界，或者會封死路。',ghost,2400,true);
+  }else if(buildTool==='floor'){
+    pushUndo();dragState={kind:'floor'};paintFloor(cell);
+  }else if(buildTool==='wall'){
+    pushUndo();dragState={kind:'wall'};paintWall(pt);
+  }else if(buildTool==='erase'){
+    var edge=nearestEdge(pt),wk=edge?wallKey(edge.kind,edge.gx,edge.gz):null;
+    var it2=itemAtCell(cell.gx,cell.gz);
+    if(wk&&layout.walls[wk]&&edge.dist<0.22){
+      pushUndo();delete layout.walls[wk];renderLayout();saveLayout();
+    }else if(it2){
+      if(confirm('刪除「'+CATALOG[it2.type].name+'」？')){
+        pushUndo();layout.items=layout.items.filter(function(x){return x.id!==it2.id;});
+        if(selectedId===it2.id)selectedId=null;renderLayout();saveLayout();
+      }
+    }else if(layout.floors[cell.gx+','+cell.gz]){
+      pushUndo();delete layout.floors[cell.gx+','+cell.gz];renderLayout();saveLayout();
+    }
+  }else{ /* select / move */
+    var it3=itemAtCell(cell.gx,cell.gz);
+    selectedId=it3?it3.id:null;updateSelectBox();
+    if(it3)dragState={kind:'move',item:it3,offX:cell.gx-it3.gx,offZ:cell.gz-it3.gz,
+      gx:it3.gx,gz:it3.gz,ok:true,moved:false};
+  }
+});
+window.addEventListener('pointerup',function(){
+  if(!buildMode){controls.enabled=true;return;}
+  if(dragState&&dragState.kind==='move'){
+    var it=dragState.item;
+    if((dragState.gx!==it.gx||dragState.gz!==it.gz)&&dragState.ok){
+      pushUndo();it.gx=dragState.gx;it.gz=dragState.gz;renderLayout();saveLayout();
+    }
+    ghostPreview.visible=false;
+  }
+  if(dragState&&(dragState.kind==='floor'||dragState.kind==='wall'))saveLayout();
+  dragState=null;controls.enabled=true;
+});
+window.addEventListener('keydown',function(e){
+  if(!buildMode)return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();
+    if(undoStack.length){redoStack.push(snapshot());applyLayout(JSON.parse(undoStack.pop()));saveLayout();}}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();
+    if(redoStack.length){undoStack.push(snapshot());applyLayout(JSON.parse(redoStack.pop()));saveLayout();}}
+  if(e.key.toLowerCase()==='r'){
+    var it=layout.items.find(function(x){return x.id===selectedId;});
+    if(it&&placementValid(it.type,it.gx,it.gz,(it.rot+1)%4,it.id)){
+      pushUndo();it.rot=(it.rot+1)%4;renderLayout();saveLayout();}
+  }
+  if(e.key==='Delete'||e.key==='Backspace'){
+    var it2=layout.items.find(function(x){return x.id===selectedId;});
+    if(it2&&confirm('刪除「'+CATALOG[it2.type].name+'」？')){
+      pushUndo();layout.items=layout.items.filter(function(x){return x.id!==it2.id;});
+      selectedId=null;renderLayout();saveLayout();}
+  }
+});
 
 /* click a character to say hello (no character control) */
 var greetCat=[
