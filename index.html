@@ -668,12 +668,14 @@ plant(office,2.9,-5.15,0.9,0x63b18e);
 /* CEO sea-view private room : glass walls + door around the CEO desk,
    floor-to-ceiling windows facing the sea to the north */
 (function ceoRoom(){
-  roomRug(5.55,-3.55,4.9,3.1,0x9fd4cc,0xd8f0e8);
-  glassPartition(2.6,-1.6,8.85,-1.6,'ceo-room',0xe8a83c);
-  glassPartition(2.6,-5.85,2.6,-3.15,'ceo-room',0xe8a83c);
-  glassPartition(2.6,-2.05,2.6,-1.6,'ceo-room',0xe8a83c);
-  roomDoor(2.7,-3.15,Math.PI/2,1.1,'ceo-room'); /* open flat inside west wall */
-  roomSign('CEO 海景房','#c98a1b',5.7,-1.6,2.35);
+  /* CEO room enlarged to about 3x its former floor area:
+     was 6.25 x 4.25 = 26.6, now 12.7 x 6.27 = 79.6. */
+  roomRug(2.5,-2.72,12.2,5.8,0x9fd4cc,0xd8f0e8);
+  glassPartition(-3.85,0.42,8.85,0.42,'ceo-room',0xe8a83c);
+  glassPartition(-3.85,-5.85,-3.85,-3.15,'ceo-room',0xe8a83c);
+  glassPartition(-3.85,-2.05,-3.85,0.42,'ceo-room',0xe8a83c);
+  roomDoor(-3.75,-3.15,Math.PI/2,1.1,'ceo-room'); /* open flat inside west wall */
+  roomSign('CEO 海景房','#c98a1b',2.5,0.42,2.35);
   /* telescope by the window, pointing out to sea */
   var tg=new THREE.Group();tg.position.set(6.95,0,-5.18);tg.rotation.y=0.25;office.add(tg);
   [[-0.32,0.22],[0.32,0.22],[0,-0.38]].forEach(function(p){
@@ -1498,7 +1500,7 @@ function ceoSay(){
 /* ---------- camera zones ---------- */
 var zones={
   all:{pos:[15.5,13,17.5],tgt:[0,0.9,0.2]},
-  ceo:{pos:[-1.2,6.2,5.4],tgt:[6.0,1.0,-4.3]},
+  ceo:{pos:[-4.6,7.4,7.2],tgt:[2.5,1.0,-2.7]},
   leo:{pos:[-5.2,4.6,3.4],tgt:[-5.4,1.15,-3.6]},
   meet:{pos:[0.6,6.4,9.6],tgt:[6.3,1.1,3.2]},
   sofa:{pos:[-0.6,6.4,12.6],tgt:[-5.5,0.9,3.8]},
