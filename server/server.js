@@ -12,6 +12,23 @@ const DATA_FILE = path.join(__dirname, 'data.json');
 const PORT = process.env.PORT || 8787;
 
 let data = { tasks: [], status: {}, presence: {}, commands: {}, layout: null, layoutVersions: [] };
+/* multiplayer build-mode edit lock: one editor at a time, heartbeat-kept,
+   expires after LAYOUT_LOCK_TTL_MS (default 15s) without a heartbeat */
+const LOCK_TTL_MS = Number(process.env.LAYOUT_LOCK_TTL_MS) || 15000;
+let layoutLock = null; /* { clientId, name, expiresAt } — memory only */
+function currentLock() {
+  if (layoutLock && layoutLock.expiresAt <= Date.now()) layoutLock = null;
+  return layoutLock;
+}
+function lockView() {
+  const lock = currentLock();
+  return lock ? { locked: true, holder: { clientId: lock.clientId, name: lock.name },
+    expiresAt: new Date(lock.expiresAt).toISOString() } : { locked: false, holder: null };
+}
+function lockBlocks(clientId) {
+  const lock = currentLock();
+  return !!lock && lock.clientId !== clientId;
+}
 try { data = Object.assign(data, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch (e) {}
 function save() { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)); }
 
@@ -91,11 +108,34 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, data.commands || {});
   }
 
+  if (url.pathname === '/api/layout/lock' && req.method === 'GET')
+    return sendJson(res, 200, lockView());
+  if (url.pathname === '/api/layout/lock' && req.method === 'POST') {
+    const b = await readBody(req);
+    const clientId = String(b.clientId || '').slice(0, 64);
+    const name = String(b.name || '訪客').slice(0, 40);
+    if (!clientId) return sendJson(res, 400, { ok: false, error: 'clientId required' });
+    const lock = currentLock();
+    if (b.action === 'acquire' || b.action === 'heartbeat') {
+      if (!lock || lock.clientId === clientId) {
+        layoutLock = { clientId, name, expiresAt: Date.now() + LOCK_TTL_MS };
+        return sendJson(res, 200, Object.assign({ ok: true, mine: true }, lockView()));
+      }
+      return sendJson(res, 200, Object.assign({ ok: false, mine: false }, lockView()));
+    }
+    if (b.action === 'release') {
+      if (lock && lock.clientId === clientId) layoutLock = null;
+      return sendJson(res, 200, Object.assign({ ok: true }, lockView()));
+    }
+    return sendJson(res, 400, { ok: false, error: 'unknown action' });
+  }
   if (url.pathname === '/api/layout' && req.method === 'GET')
     return sendJson(res, 200, { layout: data.layout || null,
       versions: (data.layoutVersions || []).map((v) => v.savedAt) });
   if (url.pathname === '/api/layout' && req.method === 'POST') {
     const b = await readBody(req);
+    if (lockBlocks(String(b.clientId || '')))
+      return sendJson(res, 409, Object.assign({ ok: false, error: 'layout locked' }, lockView()));
     const layout = b.layout;
     if (layout && typeof layout === 'object' && Array.isArray(layout.items) &&
         layout.floors && typeof layout.floors === 'object' &&
@@ -115,6 +155,8 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/layout/restore' && req.method === 'POST') {
     const b = await readBody(req);
+    if (lockBlocks(String(b.clientId || '')))
+      return sendJson(res, 409, Object.assign({ ok: false, error: 'layout locked' }, lockView()));
     const versions = data.layoutVersions || [];
     if (!versions.length) return sendJson(res, 404, { ok: false, error: 'no versions' });
     let idx = versions.length - 1;

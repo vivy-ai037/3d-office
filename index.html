@@ -39,6 +39,7 @@
   #buildBar button.on{background:#5fb8a6;color:#fff}
   #buildBar button:active{transform:scale(.96)}
   #buildInfo{font-size:12px;font-weight:700;color:#8a6d3b;padding:2px 2px 0}
+  #buildBar.readonly .row{opacity:.45;pointer-events:none}
   #topBtns{display:flex;gap:8px;pointer-events:auto;flex:0 0 auto}
   #glbBtn{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;background:#5da8d8;color:#fff;box-shadow:0 4px 0 #3d7ea8}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
@@ -1811,7 +1812,11 @@ function executeCooCommand(command,id){
   var target=COO_TARGETS[command];if(!target)return;
   cooOverride={command:command,arrived:false};
   actors.owl.sitting=false;actors.owl.atDesk=false;actors.owl.faceYaw=null;
-  actors.owl.queue=target.node?cooRoute(target.node):[];
+  actors.owl.queue=[];
+  if(target.node){
+    var gridRoute=(typeof cooGridRoute==='function')?cooGridRoute(target.node):null;
+    actors.owl.queue=(gridRoute&&gridRoute.length)?gridRoute:cooRoute(target.node);
+  }
   if(!actors.owl.queue.length)finishCooCommand();
 }
 function finishCooCommand(){
@@ -1972,9 +1977,10 @@ var FLOOR_MATS={wood:{name:'木地板',color:0xe3b87e},tile:{name:'瓷磚',color
   carpet:{name:'地氈地板',color:0xb8d8c8},grass:{name:'草地',color:0x8fd07a}};
 var WALL_TYPES={solid:{name:'實牆',h:2.6},glass:{name:'玻璃牆',h:2.6},half:{name:'半牆',h:1.1},
   door:{name:'門',h:2.6},window:{name:'窗',h:2.6}};
-var layout={v:1,items:[],floors:{},walls:{}};
+var layout={v:1,items:[],floors:{},walls:{},deletedExisting:[]};
 var buildMode=false,buildTool='select',buildPick='desk',floorPick='wood',wallPick='solid';
-var selectedId=null,undoStack=[],redoStack=[],layoutLoadedFromServer=false;
+var selectedId=null,selectedExistingId=null,undoStack=[],redoStack=[],layoutLoadedFromServer=false;
+var buildReadOnly=false,buildLockHolder=null,buildLockTimer=null;
 var buildGroup=new THREE.Group();scene.add(buildGroup);
 var itemMeshes={},floorMeshes={},wallMeshes={},roofMeshes=[];
 var gridLines=(function(){
@@ -1996,6 +2002,110 @@ selectBox.visible=false;scene.add(selectBox);
 function footprint(type,rot){var c=CATALOG[type];return rot%2?{w:c.d,d:c.w}:{w:c.w,d:c.d};}
 function itemCells(it){var f=footprint(it.type,it.rot),cells=[];
   for(var x=0;x<f.w;x++)for(var z=0;z<f.d;z++)cells.push([it.gx+x,it.gz+z]);return cells;}
+
+/* Existing scene furniture as deletable grid objects: walk the office
+   scene graph and register every major furniture-sized group with a grid
+   footprint from its bounding box. Characters, floor, outer walls, signs
+   and ceiling pendants are excluded. Everything registered is deletable
+   in build mode (Leo's rule); deletions persist in layout.deletedExisting
+   and free their footprint for pathfinding. Glass partitions and outer
+   walls are registered as blocking segments so grid routing cannot walk
+   through them; door gaps in the segment list stay passable. */
+var EXISTING=[],EXISTING_BY_ID={};
+var EXISTING_WALL_SEGMENTS=[
+  /* outer walls: north windows, west solid, east glass (south stays open) */
+  [-9,-6,9,-6],[-9,-6,-9,6],[9,-6,9,6],
+  /* CEO room glass (door gap x=-3.85, z -3.15..-2.05) */
+  [-3.85,0.42,8.85,0.42],[-3.85,-5.85,-3.85,-3.15],[-3.85,-2.05,-3.85,0.42],
+  /* meeting room glass (door gap x=3.7, z 4.6..5.85) */
+  [3.7,0.7,3.7,4.6],[3.7,0.7,8.85,0.7],
+  /* coffee room glass (door gaps z=1.9 x -7.6..-6.5; x=-3.2 z 2.2..3.3) */
+  [-8.55,1.9,-7.6,1.9],[-6.5,1.9,-3.2,1.9],[-3.2,1.9,-3.2,2.2],[-3.2,3.3,-3.2,5.85],
+  /* pantry glass (door gap z=3.1 x -2.3..-1.2) */
+  [-2.9,3.1,-2.3,3.1],[-1.2,3.1,2.6,3.1],[-2.9,3.1,-2.9,5.85],[2.6,3.1,2.6,5.85]
+];
+function segIntersect(ax,az,bx,bz,cx,cz,dx,dz){
+  var r=[bx-ax,bz-az],t=[dx-cx,dz-cz];
+  var den=r[0]*t[1]-r[1]*t[0];if(Math.abs(den)<1e-9)return false;
+  var u=((cx-ax)*t[1]-(cz-az)*t[0])/den;
+  var v=((cx-ax)*r[1]-(cz-az)*r[0])/den;
+  return u>0.001&&u<0.999&&v>0.001&&v<0.999;
+}
+function wallSegmentBlocks(ax,az,bx,bz){
+  for(var i=0;i<EXISTING_WALL_SEGMENTS.length;i++){
+    var w=EXISTING_WALL_SEGMENTS[i];
+    if(segIntersect(ax,az,bx,bz,w[0],w[1],w[2],w[3]))return true;
+  }
+  return false;
+}
+(function registerExisting(){
+  var idx=0;
+  function tryRegister(obj){
+    if(obj===ghost||obj===cat||obj===floor)return false;
+    if(!obj.isGroup)return false;
+    var bb=new THREE.Box3().setFromObject(obj);
+    if(!isFinite(bb.min.x))return false;
+    var sx=bb.max.x-bb.min.x,sz=bb.max.z-bb.min.z,sy=bb.max.y-bb.min.y;
+    if(bb.min.y>1.2)return false;              /* pendants / signs up high */
+    if(sx>4.4&&sz>2.2)return false;             /* room-sized group: descend */
+    if(sx<0.35||sz<0.3){
+      /* thin wall boards (task board / whiteboard) still register;
+         glass partitions and doors do not (segment list handles them,
+         and a door footprint must never block its own doorway) */
+      var isBoard=false;
+      obj.traverse(function(n){if(n.userData&&(n.userData.action==='board'||
+        n.userData.action==='whiteboard'))isBoard=true;});
+      if(!isBoard)return false;
+    }
+    if(sy<0.12)return false;                    /* rugs and flat decals */
+    var gx0=Math.max(0,Math.floor((bb.min.x+16)/CELL));
+    var gz0=Math.max(0,Math.floor((bb.min.z+12)/CELL));
+    var gx1=Math.min(GRID_W-1,Math.floor((bb.max.x+16)/CELL));
+    var gz1=Math.min(GRID_D-1,Math.floor((bb.max.z+12)/CELL));
+    if(gx1<gx0||gz1<gz0)return false;
+    var id='existing-'+(idx++)+'-'+Math.round(bb.min.x*2)+'_'+Math.round(bb.min.z*2);
+    var entry={id:id,obj:obj,gx:gx0,gz:gz0,w:gx1-gx0+1,d:gz1-gz0+1,
+      name:'原有傢俬（'+((bb.min.x+bb.max.x)/2).toFixed(1)+','+((bb.min.z+bb.max.z)/2).toFixed(1)+'）'};
+    EXISTING.push(entry);EXISTING_BY_ID[id]=entry;
+    return true;
+  }
+  function walk(obj){
+    obj.children.slice().forEach(function(ch){
+      if(ch===ghost||ch===cat)return;
+      if(tryRegister(ch))return;
+      if(ch.isGroup)walk(ch);
+    });
+  }
+  walk(office);
+})();
+function existingDeleted(id){return (layout.deletedExisting||[]).indexOf(id)>=0;}
+function applyExistingVisibility(){
+  EXISTING.forEach(function(e){e.obj.visible=!existingDeleted(e.id);});
+}
+function existingCells(e){var cells=[];
+  for(var x=0;x<e.w;x++)for(var z=0;z<e.d;z++)cells.push([e.gx+x,e.gz+z]);return cells;}
+function existingAtCell(gx,gz){
+  for(var i=0;i<EXISTING.length;i++){var e=EXISTING[i];
+    if(existingDeleted(e.id))continue;
+    if(gx>=e.gx&&gx<e.gx+e.w&&gz>=e.gz&&gz<e.gz+e.d)return e;}
+  return null;
+}
+function existingBlockedCells(){
+  var blocked={};
+  EXISTING.forEach(function(e){if(existingDeleted(e.id))return;
+    existingCells(e).forEach(function(c){blocked[c[0]+','+c[1]]=true;});});
+  return blocked;
+}
+function deleteExisting(e){
+  if(!e||existingDeleted(e.id))return;
+  if(!confirm('刪除「'+e.name+'」？所有嘢都刪得，undo 可以還原。'))return;
+  pushUndo();
+  layout.deletedExisting=(layout.deletedExisting||[]).concat([e.id]);
+  if(selectedExistingId===e.id)selectedExistingId=null;
+  applyExistingVisibility();renderLayout();saveLayout();
+  say('刪咗原有傢俬，嗰格空返出嚟。',ghost,2400,true);
+}
+
 function occupancy(exceptId){var occ={};
   layout.items.forEach(function(it){if(it.id===exceptId)return;
     itemCells(it).forEach(function(c){occ[c[0]+','+c[1]]=it;});});return occ;}
@@ -2010,7 +2120,7 @@ function wallBetween(ax,az,bx,bz,walls){
 /* BFS path over grid cells avoiding build furniture and walls (doors pass) */
 function gridPath(from,to,items,walls){
   items=items||layout.items;walls=walls||layout.walls;
-  var blocked={};
+  var blocked=existingBlockedCells();
   items.forEach(function(it){if(CATALOG[it.type].passable)return;
     itemCells(it).forEach(function(c){blocked[c[0]+','+c[1]]=true;});});
   var start=from.gx+','+from.gz,goal=to.gx+','+to.gz;
@@ -2025,6 +2135,7 @@ function gridPath(from,to,items,walls){
       var k=nx+','+nz;if(seen[k])continue;
       var w=wallBetween(cur[0],cur[1],nx,nz,walls);
       if(w&&w!=='door')continue;
+      if(wallSegmentBlocks(cellX(cur[0]),cellZ(cur[1]),cellX(nx),cellZ(nz)))continue;
       if(blocked[k]&&k!==goal)continue;
       seen[k]=true;prev[k]=cur;
       if(k===goal){var path=[[nx,nz]],c=cur;
@@ -2036,6 +2147,49 @@ function gridPath(from,to,items,walls){
 }
 window.officeBuildPath=function(x1,z1,x2,z2){
   return gridPath(worldToCell(x1,z1),worldToCell(x2,z2));};
+
+/* COO command routing on the build grid: BFS avoiding build furniture,
+   build walls, existing-scene footprints and glass partitions, then
+   line-of-sight shortcut smoothing so movement looks natural. Returns
+   null when no grid path exists; the caller falls back to waypoints. */
+function gridLineClear(x1,z1,x2,z2){
+  var dist=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(dist/0.1));
+  var blocked=existingBlockedCells();
+  layout.items.forEach(function(it){if(CATALOG[it.type].passable)return;
+    itemCells(it).forEach(function(c){blocked[c[0]+','+c[1]]=true;});});
+  if(wallSegmentBlocks(x1,z1,x2,z2))return false;
+  var prevCell=null;
+  for(var i=1;i<steps;i++){
+    var x=x1+(x2-x1)*i/steps,z=z1+(z2-z1)*i/steps;
+    var cell=worldToCell(x,z),k=cell.gx+','+cell.gz;
+    if(blocked[k])return false;
+    if(prevCell&&(prevCell.gx!==cell.gx||prevCell.gz!==cell.gz)){
+      if(Math.abs(prevCell.gx-cell.gx)+Math.abs(prevCell.gz-cell.gz)>1)return false;
+      var w=wallBetween(prevCell.gx,prevCell.gz,cell.gx,cell.gz);
+      if(w&&w!=='door')return false;
+    }
+    prevCell=cell;
+  }
+  return true;
+}
+function cooGridRoute(targetNode){
+  var target=COO_NODES[targetNode];if(!target)return null;
+  var from=worldToCell(ghost.position.x,ghost.position.z);
+  var to=worldToCell(target[0],target[1]);
+  var cells=gridPath(from,to);
+  if(!cells||!cells.length)return null;
+  var pts=cells.map(function(c){return[cellX(c[0]),cellZ(c[1])];});
+  pts.push(target.slice());
+  var smooth=[],anchor=[ghost.position.x,ghost.position.z],i=0;
+  while(i<pts.length){
+    var j=pts.length-1;
+    while(j>i&&!gridLineClear(anchor[0],anchor[1],pts[j][0],pts[j][1]))j--;
+    smooth.push(pts[j]);anchor=pts[j];i=j+1;
+  }
+  return smooth.filter(function(pt){
+    return Math.hypot(pt[0]-ghost.position.x,pt[1]-ghost.position.z)>0.05;});
+}
+window.officeCooGridRoute=function(node){return cooGridRoute(node);};
 var KEY_SPOTS=[[-5.4,-3.0],[-6.85,0.15],[-5.12,4.4],[4.3,-2.45]];
 function routesStillOpen(items,walls){
   var from=worldToCell(ghost.position.x,ghost.position.z);
@@ -2046,7 +2200,9 @@ function placementValid(type,gx,gz,rot,exceptId){
   var f=footprint(type,rot);
   if(gx<0||gz<0||gx+f.w>GRID_W||gz+f.d>GRID_D)return false;
   var occ=occupancy(exceptId),pass=CATALOG[type].passable;
+  var existOcc=existingBlockedCells();
   for(var x=0;x<f.w;x++)for(var z=0;z<f.d;z++){
+    if(!pass&&existOcc[(gx+x)+','+(gz+z)])return false;
     var other=occ[(gx+x)+','+(gz+z)];
     if(other&&!pass&&!CATALOG[other.type].passable)return false;
     if(other&&pass&&CATALOG[other.type].passable&&other.type===type)return false;
@@ -2180,18 +2336,36 @@ function enclosedRooms(){
 }
 function renderRoofs(){
   roofMeshes.forEach(function(m){buildGroup.remove(m);});roofMeshes=[];
+  var roofMat=new THREE.MeshStandardMaterial({color:0xc97b5a,roughness:0.85,transparent:true,opacity:0.92});
   enclosedRooms().forEach(function(cells){
-    var xs=cells.map(function(c){return c[0];}),zs=cells.map(function(c){return c[1];});
-    var minX=Math.min.apply(null,xs),maxX=Math.max.apply(null,xs);
-    var minZ=Math.min.apply(null,zs),maxZ=Math.max.apply(null,zs);
-    var roof=new THREE.Mesh(new THREE.BoxGeometry((maxX-minX+1)*CELL,0.12,(maxZ-minZ+1)*CELL),
-      new THREE.MeshStandardMaterial({color:0xc97b5a,roughness:0.85,transparent:true,opacity:0.92}));
-    roof.position.set((cellX(minX)+cellX(maxX))/2,2.82,(cellZ(minZ)+cellZ(maxZ))/2);
-    roof.visible=!buildMode;roof.castShadow=true;
-    buildGroup.add(roof);roofMeshes.push(roof);
+    /* exact per-cell coverage: merge contiguous cells in each row into
+       one box, so L-shaped / irregular rooms get an L-shaped roof */
+    var rows={};
+    cells.forEach(function(c){(rows[c[1]]=rows[c[1]]||[]).push(c[0]);});
+    Object.keys(rows).forEach(function(gzKey){
+      var gz=+gzKey,xs=rows[gzKey].sort(function(a,b){return a-b;});
+      var runStart=xs[0],prev=xs[0];
+      function emit(a,b){
+        var roof=new THREE.Mesh(new THREE.BoxGeometry((b-a+1)*CELL,0.12,CELL),roofMat);
+        roof.position.set((cellX(a)+cellX(b))/2,2.82,cellZ(gz));
+        roof.visible=!buildMode;roof.castShadow=true;
+        buildGroup.add(roof);roofMeshes.push(roof);
+      }
+      for(var i=1;i<xs.length;i++){
+        if(xs[i]===prev+1){prev=xs[i];continue;}
+        emit(runStart,prev);runStart=prev=xs[i];
+      }
+      emit(runStart,prev);
+    });
   });
 }
 function updateSelectBox(){
+  if(buildMode&&selectedExistingId&&EXISTING_BY_ID[selectedExistingId]){
+    var e=EXISTING_BY_ID[selectedExistingId];
+    selectBox.scale.set(e.w*CELL+0.08,1,e.d*CELL+0.08);
+    selectBox.position.set(cellX(e.gx)+(e.w-1)*CELL/2,0.06,cellZ(e.gz)+(e.d-1)*CELL/2);
+    selectBox.visible=true;return;
+  }
   var it=layout.items.find(function(x){return x.id===selectedId;});
   if(!it||!buildMode){selectBox.visible=false;return;}
   var f=footprint(it.type,it.rot);
@@ -2204,8 +2378,10 @@ function updateBuildInfo(){
   var rooms=enclosedRooms();
   var area=rooms.reduce(function(a,r){return a+r.length;},0)*CELL*CELL;
   el.textContent='建造模式 · 全地圖 64×48 格（32×24 米）· 傢俬 '+layout.items.length+
+    ' 件 · 原有傢俬 '+(EXISTING.length-(layout.deletedExisting||[]).length)+'/'+EXISTING.length+
     ' 件 · 地板 '+Object.keys(layout.floors).length+' 格 · 牆 '+Object.keys(layout.walls).length+
-    ' 段 · 圍封房 '+rooms.length+' 間（'+area.toFixed(1)+'㎡）· 所有嘢刪得';
+    ' 段 · 圍封房 '+rooms.length+' 間（'+area.toFixed(1)+'㎡）· 所有嘢刪得'+
+    (buildReadOnly?' · 🔒 '+(buildLockHolder||'其他人')+' 改緊，你只可以睇':'');
 }
 function snapshot(){return JSON.stringify(layout);}
 function pushUndo(){undoStack.push(snapshot());if(undoStack.length>60)undoStack.shift();redoStack=[];}
@@ -2215,14 +2391,21 @@ function saveLayout(){
   if(!apiAvailable)return;
   clearTimeout(saveTimer);
   saveTimer=setTimeout(function(){
-    apiFetch('/api/layout',{method:'POST',body:JSON.stringify({layout:layout})}).catch(function(){});
+    apiFetch('/api/layout',{method:'POST',
+      body:JSON.stringify({layout:layout,clientId:visitorId})})
+      .catch(function(err){
+        if(String(err&&err.message)==='409')
+          say('佈局俾其他人鎖住改緊，今次儲存唔到。',ghost,2800,true);
+      });
   },600);
 }
 function applyLayout(data,fromServer){
   if(!data||typeof data!=='object')return;
   layout={v:1,items:Array.isArray(data.items)?data.items:[],
-    floors:data.floors||{},walls:data.walls||{}};
-  selectedId=null;renderLayout();
+    floors:data.floors||{},walls:data.walls||{},
+    deletedExisting:Array.isArray(data.deletedExisting)?data.deletedExisting:[]};
+  selectedId=null;selectedExistingId=null;
+  applyExistingVisibility();renderLayout();
   if(fromServer)layoutLoadedFromServer=true;
 }
 try{var savedLayout=localStorage.getItem('officeLayout');
@@ -2297,6 +2480,7 @@ function refreshToolBtns(){
     say('附近冇位複製。',ghost,2400,true);
   });
   buildBtn(actions,'刪除所選',function(){
+    if(selectedExistingId){deleteExisting(EXISTING_BY_ID[selectedExistingId]);return;}
     var it=layout.items.find(function(x){return x.id===selectedId;});if(!it)return;
     if(!confirm('刪除「'+CATALOG[it.type].name+'」？所有嘢都刪得，undo 可以還原。'))return;
     pushUndo();layout.items=layout.items.filter(function(x){return x.id!==it.id;});
@@ -2312,7 +2496,7 @@ function refreshToolBtns(){
   });
   buildBtn(actions,'還原上一版',function(){
     if(!apiAvailable){say('冇 server，版本還原要連 server 先得。',ghost,2600,true);return;}
-    apiFetch('/api/layout/restore',{method:'POST',body:JSON.stringify({})})
+    apiFetch('/api/layout/restore',{method:'POST',body:JSON.stringify({clientId:visitorId})})
       .then(function(j){if(j&&j.layout){pushUndo();applyLayout(j.layout,true);saveLayout();}})
       .catch(function(){say('冇舊版本可以還原。',ghost,2400,true);});
   });
@@ -2320,6 +2504,48 @@ function refreshToolBtns(){
 })();
 
 var savedCam=null;
+function setBuildReadOnly(ro,holder){
+  buildReadOnly=ro;buildLockHolder=holder||null;
+  document.getElementById('buildBar').classList.toggle('readonly',ro);
+  updateBuildInfo();
+}
+function lockRequest(action){
+  return apiFetch('/api/layout/lock',{method:'POST',
+    body:JSON.stringify({action:action,clientId:visitorId,name:visitorName})});
+}
+function acquireBuildLock(){
+  if(!apiAvailable){setBuildReadOnly(false);return;}
+  lockRequest('acquire').then(function(j){
+    if(j&&j.locked&&j.holder&&j.holder.clientId!==visitorId){
+      setBuildReadOnly(true,j.holder.name||'其他人');
+      say((j.holder.name||'其他人')+' 改緊佈局，你入咗只讀模式，唔改得住。',ghost,3600,true);
+    }else{
+      setBuildReadOnly(false);
+      clearInterval(buildLockTimer);
+      buildLockTimer=setInterval(function(){
+        lockRequest('heartbeat').then(function(j2){
+          if(j2&&j2.locked&&j2.holder&&j2.holder.clientId!==visitorId){
+            clearInterval(buildLockTimer);
+            setBuildReadOnly(true,j2.holder.name||'其他人');
+            say('編輯鎖俾其他人接手咗，你變返只讀。',ghost,3200,true);
+          }
+        }).catch(function(){});
+      },5000);
+    }
+  }).catch(function(){setBuildReadOnly(false);});
+}
+function releaseBuildLock(){
+  clearInterval(buildLockTimer);buildLockTimer=null;
+  if(apiAvailable&&!buildReadOnly)lockRequest('release').catch(function(){});
+  setBuildReadOnly(false);
+}
+window.addEventListener('beforeunload',function(){
+  if(buildMode&&apiAvailable&&!buildReadOnly&&navigator.sendBeacon){
+    navigator.sendBeacon(API_BASE+'/api/layout/lock',
+      new Blob([JSON.stringify({action:'release',clientId:visitorId})],
+        {type:'application/json'}));
+  }
+});
 document.getElementById('buildToggle').addEventListener('click',function(){
   buildMode=!buildMode;
   document.getElementById('buildBar').style.display=buildMode?'block':'none';
@@ -2330,9 +2556,11 @@ document.getElementById('buildToggle').addEventListener('click',function(){
     savedCam={p:camera.position.clone(),t:controls.target.clone()};
     camera.position.set(0,36,0.02);controls.target.set(0,0,0);
     controls.enableRotate=false;camAnim=null;
+    acquireBuildLock();
     say('建造模式：全地圖網格，building 唔使鋪滿，所有嘢刪得。',ghost,3200,true);
   }else{
     controls.enableRotate=true;ghostPreview.visible=false;selectBox.visible=false;
+    releaseBuildLock();
     if(savedCam){camera.position.copy(savedCam.p);controls.target.copy(savedCam.t);}
   }
   updateBuildInfo();
@@ -2373,7 +2601,7 @@ function showPreview(type,gx,gz,rot,exceptId){
   ghostPreview.visible=true;return ok;
 }
 renderer.domElement.addEventListener('pointermove',function(e){
-  if(!buildMode)return;
+  if(!buildMode||buildReadOnly)return;
   var pt=pointerGround(e);if(!pt)return;
   var cell=worldToCell(pt.x,pt.z);
   if(dragState&&dragState.kind==='move'){
@@ -2407,6 +2635,10 @@ function paintWall(pt){
 }
 renderer.domElement.addEventListener('pointerdown',function(e){
   if(!buildMode||e.button!==0)return;
+  if(buildReadOnly){
+    say((buildLockHolder||'其他人')+' 改緊佈局，只讀模式唔改得。',ghost,2800,true);
+    return;
+  }
   var pt=pointerGround(e);if(!pt)return;
   var cell=worldToCell(pt.x,pt.z);
   controls.enabled=false;
@@ -2433,12 +2665,18 @@ renderer.domElement.addEventListener('pointerdown',function(e){
         pushUndo();layout.items=layout.items.filter(function(x){return x.id!==it2.id;});
         if(selectedId===it2.id)selectedId=null;renderLayout();saveLayout();
       }
+    }else if(existingAtCell(cell.gx,cell.gz)){
+      deleteExisting(existingAtCell(cell.gx,cell.gz));
     }else if(layout.floors[cell.gx+','+cell.gz]){
       pushUndo();delete layout.floors[cell.gx+','+cell.gz];renderLayout();saveLayout();
     }
   }else{ /* select / move */
     var it3=itemAtCell(cell.gx,cell.gz);
-    selectedId=it3?it3.id:null;updateSelectBox();
+    var ex3=it3?null:existingAtCell(cell.gx,cell.gz);
+    selectedId=it3?it3.id:null;
+    selectedExistingId=ex3?ex3.id:null;
+    updateSelectBox();
+    if(ex3)say('揀咗原有傢俬，㩒「刪除所選」或者 Delete 就可以刪，undo 還原到。',ghost,3000,true);
     if(it3)dragState={kind:'move',item:it3,offX:cell.gx-it3.gx,offZ:cell.gz-it3.gz,
       gx:it3.gx,gz:it3.gz,ok:true,moved:false};
   }
@@ -2456,7 +2694,7 @@ window.addEventListener('pointerup',function(){
   dragState=null;controls.enabled=true;
 });
 window.addEventListener('keydown',function(e){
-  if(!buildMode)return;
+  if(!buildMode||buildReadOnly)return;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();
     if(undoStack.length){redoStack.push(snapshot());applyLayout(JSON.parse(undoStack.pop()));saveLayout();}}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();
@@ -2467,6 +2705,7 @@ window.addEventListener('keydown',function(e){
       pushUndo();it.rot=(it.rot+1)%4;renderLayout();saveLayout();}
   }
   if(e.key==='Delete'||e.key==='Backspace'){
+    if(selectedExistingId){deleteExisting(EXISTING_BY_ID[selectedExistingId]);return;}
     var it2=layout.items.find(function(x){return x.id===selectedId;});
     if(it2&&confirm('刪除「'+CATALOG[it2.type].name+'」？')){
       pushUndo();layout.items=layout.items.filter(function(x){return x.id!==it2.id;});

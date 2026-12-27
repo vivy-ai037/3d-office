@@ -11,7 +11,8 @@ static page:
    every 3 seconds and the COO character walks to the commanded place
 5. Building-system layout (`GET/POST /api/layout`,
    `POST /api/layout/restore`) — furniture, floors and walls on the full
-   64x48 grid, with the last 20 versions kept for restore
+   64x48 grid, with the last 20 versions kept for restore, plus a
+   multiplayer edit lock (`GET/POST /api/layout/lock`)
 
 ## Run
 
@@ -48,6 +49,11 @@ routine). A new command overrides the previous one. The page also has COO
 control buttons, and without a server a `cooCommand` entry in `status.json`
 (`{"command":"desk","id":"unique-id"}`) works the same way.
 
+Movement commands route on the 64x48 build grid (BFS avoiding build
+furniture, build walls, existing-scene furniture footprints and glass
+partitions; doors passable), with line-of-sight smoothing. The old
+waypoint graph is only a fallback when no grid path exists.
+
 ## Building mode and layout
 
 Open the page and press 「建造模式」. The camera locks top-down and the
@@ -68,8 +74,16 @@ is free.
   along edges to build. Door/window replace a wall segment; doors are
   passable, glass/solid/half/window block movement. Delete walls segment
   by segment with the 刪除 tool.
+- Existing scene furniture (desks, chairs, sofa, coffee counter, meeting
+  table, task board, whiteboard, shelves, plants, pantry counter/fridge,
+  etc.) is registered as deletable grid objects: click one in build mode
+  to select it, delete it with 刪除所選 / Delete / the 刪除 tool, undo
+  brings it back. Deletions persist in the layout as `deletedExisting`
+  and free the footprint for pathfinding and placement.
 - Enclosed floor regions are auto-detected as rooms (area shown in the
-  build bar) with a simple roof that hides in build mode.
+  build bar) with a roof covering exactly the enclosed cells (merged
+  row runs, so L-shaped rooms get L-shaped roofs) that hides in build
+  mode.
 - Undo/Redo buttons or Ctrl+Z / Ctrl+Y. 還原上一版 restores the previous
   server layout version.
 
@@ -84,3 +98,11 @@ curl -X POST localhost:8787/api/layout/restore -H 'Content-Type: application/jso
 
 The page loads the server layout on start and saves changes debounced.
 Without a server the layout falls back to localStorage.
+
+Multiplayer edit lock: entering build mode acquires the lock
+(`POST /api/layout/lock` with `{"action":"acquire","clientId":...,"name":...}`),
+heartbeats every 5 seconds, and releases on exit. While someone else holds
+it, other clients enter build mode read-only and see who is editing;
+layout saves/restores from non-holders are rejected with 409. The lock
+expires after 15 seconds without a heartbeat (`LAYOUT_LOCK_TTL_MS` env
+var overrides, mainly for tests).
