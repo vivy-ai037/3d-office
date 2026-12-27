@@ -49,7 +49,7 @@ routine). A new command overrides the previous one. The page also has COO
 control buttons, and without a server a `cooCommand` entry in `status.json`
 (`{"command":"desk","id":"unique-id"}`) works the same way.
 
-Movement commands route on the 64x48 build grid (BFS avoiding build
+Movement commands route on the full-map build grid (A* avoiding build
 furniture, build walls, existing-scene furniture footprints and glass
 partitions; doors passable), with line-of-sight smoothing. The old
 waypoint graph is only a fallback when no grid path exists.
@@ -57,9 +57,18 @@ waypoint graph is only a fallback when no grid path exists.
 ## Building mode and layout
 
 Open the page and press 「建造模式」. The camera locks top-down and the
-full-map grid appears: 64x48 cells at 0.5m (32x24m). The building does not
-need to fill the map; unused cells stay grass for expansion, and expansion
-is free.
+full-map grid appears: 280x280 cells at 0.5m (140x140m), covering the
+entire visible ground (the scene ground is a circle of radius 70m; grid
+lines are clipped to that circle, and placement/pathfinding stay on it).
+Zoom right out or pan in build mode to reach the edges. The building
+does not need to fill the map; unused cells stay grass/sea for
+expansion, and expansion is free.
+
+Grid coordinates did not move when the grid expanded: `cellX`/`cellZ`
+are unchanged from the old 64x48 grid, so saved layouts keep their exact
+world positions with no migration. The expansion west/north of the old
+grid uses negative `gx`/`gz` (down to -108/-116); east/south runs to
+`gx=171`/`gz=163`.
 
 - 放傢俬: pick from the 19-item catalog (work/rest/decor/entertainment/
   functional), green preview = valid, red = blocked/out of bounds/would

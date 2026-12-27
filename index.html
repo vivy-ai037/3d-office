@@ -1899,8 +1899,8 @@ function finishCommand(who){
   var isCeo=who==='ceo';
   var override=isCeo?ceoOverride:cooOverride;
   if(!override||override.arrived)return;
-  var target=COMMAND_TARGETS[who][override.command];if(!target)return;
   var actor=isCeo?actors.cat:actors.owl;
+  var target=COMMAND_TARGETS[who][override.command];if(!target)return;
   var other=isCeo?actors.owl:actors.cat;
   override.arrived=true;
   actor.sitting=target.sitting;actor.atDesk=target.atDesk;
@@ -2063,15 +2063,41 @@ function updateRoutine(dt,t){
 
 
 /* ---------- building system : full-map grid, furniture, floors, walls ----------
-   Grid 64x48 cells, 0.5m each (32x24m). The building need not fill the map;
-   unused cells stay grass for expansion. Everything is deletable (Leo's
-   rule): no protected items, at most a delete confirmation. Layout saves
-   to the optional server (/api/layout, with version history) and falls
-   back to localStorage without one. */
-var GRID_W=64,GRID_D=48,CELL=0.5;
+   Grid covers the ENTIRE visible ground: the scene ground is a circle
+   of radius 70m, so the grid is 280x280 cells at 0.5m (140x140m, the
+   circle's bounding square) and grid lines are clipped to the circle.
+   Leo chose expanding the grid to the whole visible map over shrinking
+   the ground. The building need not fill the map; unused cells stay
+   grass/sea for expansion. Everything is deletable (Leo's rule): no
+   protected items, at most a delete confirmation. Layout saves to the
+   optional server (/api/layout, with version history) and falls back
+   to localStorage without one.
+   Coordinate stability: cellX/cellZ/worldToCell are unchanged from the
+   old 64x48 grid, so every saved layout item/floor/wall keeps its exact
+   world position with no migration. The expansion west/north of the old
+   grid simply uses negative gx/gz; east/south runs to gx=171/gz=163. */
+var CELL=0.5,MAP_RADIUS=70;
+var GRID_W=280,GRID_D=280;
+var GRID_MIN_GX=-108,GRID_MIN_GZ=-116;
+var GRID_MAX_GX=GRID_MIN_GX+GRID_W-1,GRID_MAX_GZ=GRID_MIN_GZ+GRID_D-1;
 function cellX(gx){return -16+(gx+0.5)*CELL;}
 function cellZ(gz){return -12+(gz+0.5)*CELL;}
 function worldToCell(x,z){return{gx:Math.floor((x+16)/CELL),gz:Math.floor((z+12)/CELL)};}
+function cellInGrid(gx,gz){
+  return gx>=GRID_MIN_GX&&gx<=GRID_MAX_GX&&gz>=GRID_MIN_GZ&&gz<=GRID_MAX_GZ;}
+function cellOnMap(gx,gz){
+  if(!cellInGrid(gx,gz))return false;
+  var x=cellX(gx),z=cellZ(gz);
+  return x*x+z*z<=MAP_RADIUS*MAP_RADIUS;}
+function clampPointToMap(x,z){
+  var r=Math.hypot(x,z),max=MAP_RADIUS-0.75;
+  if(r>max){x=x/r*max;z=z/r*max;}
+  return[x,z];}
+window.officeGridInfo={GRID_W:GRID_W,GRID_D:GRID_D,CELL:CELL,
+  GRID_MIN_GX:GRID_MIN_GX,GRID_MIN_GZ:GRID_MIN_GZ,
+  GRID_MAX_GX:GRID_MAX_GX,GRID_MAX_GZ:GRID_MAX_GZ,MAP_RADIUS:MAP_RADIUS,
+  cellX:cellX,cellZ:cellZ,worldToCell:worldToCell,
+  cellInGrid:cellInGrid,cellOnMap:cellOnMap,clampPointToMap:clampPointToMap};
 var CATALOG={
   desk:{name:'辦公枱',cat:'工作',w:4,d:2,h:0.78,color:0xe0b57e,interact:'sit-work',effect:'工作速度+',use:'front'},
   chair:{name:'電腦椅',cat:'工作',w:2,d:2,h:1.05,color:0x5fb8a6,interact:'sit',effect:'舒適+',use:'front'},
@@ -2104,12 +2130,25 @@ var buildReadOnly=false,buildLockHolder=null,buildLockTimer=null;
 var buildGroup=new THREE.Group();scene.add(buildGroup);
 var itemMeshes={},floorMeshes={},wallMeshes={},roofMeshes=[];
 var gridLines=(function(){
+  /* lines span the whole visible ground circle (r=70), clipped to it
+     so no line floats past the ground edge in the square's corners */
   var pts=[];
-  for(var i=0;i<=GRID_W;i++){pts.push(-16+i*CELL,0.03,-12,-16+i*CELL,0.03,12);}
-  for(var j=0;j<=GRID_D;j++){pts.push(-16,0.03,-12+j*CELL,16,0.03,-12+j*CELL);}
+  for(var gx=GRID_MIN_GX;gx<=GRID_MAX_GX+1;gx++){
+    var x=-16+gx*CELL;
+    if(Math.abs(x)>=MAP_RADIUS)continue;
+    var ze=Math.sqrt(MAP_RADIUS*MAP_RADIUS-x*x);
+    pts.push(x,0.03,-ze,x,0.03,ze);
+  }
+  for(var gz=GRID_MIN_GZ;gz<=GRID_MAX_GZ+1;gz++){
+    var z=-12+gz*CELL;
+    if(Math.abs(z)>=MAP_RADIUS)continue;
+    var xe=Math.sqrt(MAP_RADIUS*MAP_RADIUS-z*z);
+    pts.push(-xe,0.03,z,xe,0.03,z);
+  }
   var geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
-  var lines=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:0.35}));
+  var lines=new THREE.LineSegments(geo,new THREE.LineBasicMaterial(
+    {color:0xffffff,transparent:true,opacity:0.35,fog:false}));
   lines.visible=false;scene.add(lines);return lines;
 })();
 var ghostPreview=new THREE.Mesh(new THREE.BoxGeometry(1,0.5,1),
@@ -2178,10 +2217,10 @@ function wallSegmentBlocks(ax,az,bx,bz){
       if(!isBoard)return false;
     }
     if(sy<0.12)return false;                    /* rugs and flat decals */
-    var gx0=Math.max(0,Math.floor((bb.min.x+16)/CELL));
-    var gz0=Math.max(0,Math.floor((bb.min.z+12)/CELL));
-    var gx1=Math.min(GRID_W-1,Math.floor((bb.max.x+16)/CELL));
-    var gz1=Math.min(GRID_D-1,Math.floor((bb.max.z+12)/CELL));
+    var gx0=Math.max(GRID_MIN_GX,Math.floor((bb.min.x+16)/CELL));
+    var gz0=Math.max(GRID_MIN_GZ,Math.floor((bb.min.z+12)/CELL));
+    var gx1=Math.min(GRID_MAX_GX,Math.floor((bb.max.x+16)/CELL));
+    var gz1=Math.min(GRID_MAX_GZ,Math.floor((bb.max.z+12)/CELL));
     if(gx1<gx0||gz1<gz0)return false;
     var id='existing-'+(idx++)+'-'+Math.round(bb.min.x*2)+'_'+Math.round(bb.min.z*2);
     var entry={id:id,obj:obj,gx:gx0,gz:gz0,w:gx1-gx0+1,d:gz1-gz0+1,
@@ -2237,30 +2276,68 @@ function wallBetween(ax,az,bx,bz,walls){
   else if(bz===az+1)key=wallKey('h',ax,bz);else if(bz===az-1)key=wallKey('h',ax,az);
   if(!key)return null;return walls[key]||null;
 }
-/* BFS path over grid cells avoiding build furniture and walls (doors pass) */
+function blockedCellSet(items){
+  items=items||layout.items;
+  var blocked=existingBlockedCells();
+  items.forEach(function(it){if(!CATALOG[it.type]||CATALOG[it.type].passable)return;
+    itemCells(it).forEach(function(c){blocked[c[0]+','+c[1]]=true;});});
+  return blocked;
+}
+/* A* path over grid cells avoiding build furniture and walls (doors
+   pass). A* (not plain BFS) because the full-map grid is 280x280:
+   the Manhattan heuristic keeps searches near the route instead of
+   flooding the whole map on every placement preview. The goal cell
+   may itself be blocked (e.g. a desk node inside the desk footprint);
+   every other blocked cell is avoided. Cells off the ground circle
+   are never entered. */
 function gridPath(from,to,items,walls){
   items=items||layout.items;walls=walls||layout.walls;
-  var blocked=existingBlockedCells();
-  items.forEach(function(it){if(CATALOG[it.type].passable)return;
-    itemCells(it).forEach(function(c){blocked[c[0]+','+c[1]]=true;});});
+  if(!cellOnMap(to.gx,to.gz))return null;
+  var blocked=blockedCellSet(items);
   var start=from.gx+','+from.gz,goal=to.gx+','+to.gz;
   if(start===goal)return[[from.gx,from.gz]];
-  var prev={},seen={},q=[[from.gx,from.gz]];seen[start]=true;
-  while(q.length){
-    var cur=q.shift();
-    var dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+  function heuristic(gx,gz){return Math.abs(gx-to.gx)+Math.abs(gz-to.gz);}
+  var prev={},gScore={},closed={};
+  gScore[start]=0;
+  /* binary heap of [fScore,gx,gz] */
+  var heap=[[heuristic(from.gx,from.gz),from.gx,from.gz]];
+  function heapPush(node){
+    heap.push(node);var i=heap.length-1;
+    while(i>0){var p=(i-1)>>1;if(heap[p][0]<=heap[i][0])break;
+      var tmp=heap[p];heap[p]=heap[i];heap[i]=tmp;i=p;}
+  }
+  function heapPop(){
+    var top=heap[0],last=heap.pop();
+    if(heap.length){heap[0]=last;var i=0;
+      for(;;){var l=i*2+1,r=l+1,m=i;
+        if(l<heap.length&&heap[l][0]<heap[m][0])m=l;
+        if(r<heap.length&&heap[r][0]<heap[m][0])m=r;
+        if(m===i)break;var tmp=heap[m];heap[m]=heap[i];heap[i]=tmp;i=m;}}
+    return top;
+  }
+  var dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+  while(heap.length){
+    var curNode=heapPop(),cur=[curNode[1],curNode[2]];
+    var curKey=cur[0]+','+cur[1];
+    if(closed[curKey])continue;
+    closed[curKey]=true;
+    if(curKey===goal){
+      var path=[cur],c=prev[curKey];
+      while(c){path.unshift(c);c=prev[c[0]+','+c[1]];}
+      return path;
+    }
     for(var i=0;i<dirs.length;i++){
       var nx=cur[0]+dirs[i][0],nz=cur[1]+dirs[i][1];
-      if(nx<0||nz<0||nx>=GRID_W||nz>=GRID_D)continue;
-      var k=nx+','+nz;if(seen[k])continue;
+      if(!cellOnMap(nx,nz))continue;
+      var k=nx+','+nz;if(closed[k])continue;
       var w=wallBetween(cur[0],cur[1],nx,nz,walls);
       if(w&&w!=='door')continue;
       if(wallSegmentBlocks(cellX(cur[0]),cellZ(cur[1]),cellX(nx),cellZ(nz)))continue;
       if(blocked[k]&&k!==goal)continue;
-      seen[k]=true;prev[k]=cur;
-      if(k===goal){var path=[[nx,nz]],c=cur;
-        while(c){path.unshift(c);c=prev[c[0]+','+c[1]];}return path;}
-      q.push([nx,nz]);
+      var tentative=(gScore[curKey]||0)+1;
+      if(gScore[k]!==undefined&&tentative>=gScore[k])continue;
+      gScore[k]=tentative;prev[k]=cur;
+      heapPush([tentative+heuristic(nx,nz),nx,nz]);
     }
   }
   return null;
@@ -2268,15 +2345,14 @@ function gridPath(from,to,items,walls){
 window.officeBuildPath=function(x1,z1,x2,z2){
   return gridPath(worldToCell(x1,z1),worldToCell(x2,z2));};
 
-/* COO command routing on the build grid: BFS avoiding build furniture,
+/* Command routing on the build grid: A* avoiding build furniture,
    build walls, existing-scene footprints and glass partitions, then
    line-of-sight shortcut smoothing so movement looks natural. Returns
-   null when no grid path exists; the caller falls back to waypoints. */
-function gridLineClear(x1,z1,x2,z2){
+   null when no grid path exists; semantic commands then fall back to
+   the old waypoint graph. */
+function gridLineClear(x1,z1,x2,z2,blocked){
   var dist=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(dist/0.1));
-  var blocked=existingBlockedCells();
-  layout.items.forEach(function(it){if(CATALOG[it.type].passable)return;
-    itemCells(it).forEach(function(c){blocked[c[0]+','+c[1]]=true;});});
+  blocked=blocked||blockedCellSet();
   if(wallSegmentBlocks(x1,z1,x2,z2))return false;
   var prevCell=null;
   for(var i=1;i<steps;i++){
@@ -2299,10 +2375,11 @@ function actorGridRouteTo(actor,target){
   if(!cells||!cells.length)return null;
   var pts=cells.map(function(c){return[cellX(c[0]),cellZ(c[1])];});
   pts.push(target.slice());
+  var blocked=blockedCellSet();
   var smooth=[],anchor=[actor.g.position.x,actor.g.position.z],i=0;
   while(i<pts.length){
     var j=pts.length-1;
-    while(j>i&&!gridLineClear(anchor[0],anchor[1],pts[j][0],pts[j][1]))j--;
+    while(j>i&&!gridLineClear(anchor[0],anchor[1],pts[j][0],pts[j][1],blocked))j--;
     smooth.push(pts[j]);anchor=pts[j];i=j+1;
   }
   return smooth.filter(function(pt){
@@ -2312,9 +2389,6 @@ function actorGridRoute(actor,targetNode){
   var target=COO_NODES[targetNode];if(!target)return null;
   return actorGridRouteTo(actor,target);
 }
-function cooGridRoute(targetNode){return actorGridRoute(actors.owl,targetNode);}
-window.officeCooGridRoute=function(node){return cooGridRoute(node);};
-
 /* ---------- characters truly use placed furniture ----------
    Routine furniture steps pick a placed build item, walk grid routing to
    its use-side cell, face it, sit/stand and do its simple action, with an
@@ -2363,7 +2437,7 @@ function pickFurnitureUse(items,fromCell,pathFn,excludeId){
     var it=usable[k],cells=furnitureUseCells(it);
     for(var m=0;m<cells.length;m++){
       var cell=cells[m];
-      if(cell[0]<0||cell[1]<0||cell[0]>=GRID_W||cell[1]>=GRID_D)continue;
+      if(!cellOnMap(cell[0],cell[1]))continue;
       var path=pathFn(fromCell,{gx:cell[0],gz:cell[1]});
       if(path&&path.length)return{item:it,useCell:cell,path:path};
     }
@@ -2433,7 +2507,9 @@ function routesStillOpen(items,walls){
 }
 function placementValid(type,gx,gz,rot,exceptId){
   var f=footprint(type,rot);
-  if(gx<0||gz<0||gx+f.w>GRID_W||gz+f.d>GRID_D)return false;
+  if(gx<GRID_MIN_GX||gz<GRID_MIN_GZ||gx+f.w-1>GRID_MAX_GX||gz+f.d-1>GRID_MAX_GZ)return false;
+  for(var mx=0;mx<f.w;mx++)for(var mz=0;mz<f.d;mz++)
+    if(!cellOnMap(gx+mx,gz+mz))return false;
   var occ=occupancy(exceptId),pass=CATALOG[type].passable;
   var existOcc=existingBlockedCells();
   for(var x=0;x<f.w;x++)for(var z=0;z<f.d;z++){
@@ -2519,7 +2595,7 @@ function renderLayout(){
     floorMeshes[k]=mesh;
   });
   Object.keys(layout.walls).forEach(function(k){
-    var m=k.match(/^([hv]):(\d+),(\d+)$/);if(!m)return;
+    var m=k.match(/^([hv]):(-?\d+),(-?\d+)$/);if(!m)return;
     var kind=m[1],gx=+m[2],gz=+m[3],type=layout.walls[k],wt=WALL_TYPES[type];
     if(!wt)return;
     var g=new THREE.Group();
@@ -2612,7 +2688,7 @@ function updateBuildInfo(){
   var el=document.getElementById('buildInfo');if(!el)return;
   var rooms=enclosedRooms();
   var area=rooms.reduce(function(a,r){return a+r.length;},0)*CELL*CELL;
-  el.textContent='建造模式 · 全地圖 64×48 格（32×24 米）· 傢俬 '+layout.items.length+
+  el.textContent='建造模式 · 全地圖 280×280 格（140×140 米，成個可見地面）· 傢俬 '+layout.items.length+
     ' 件 · 原有傢俬 '+(EXISTING.length-(layout.deletedExisting||[]).length)+'/'+EXISTING.length+
     ' 件 · 地板 '+Object.keys(layout.floors).length+' 格 · 牆 '+Object.keys(layout.walls).length+
     ' 段 · 圍封房 '+rooms.length+' 間（'+area.toFixed(1)+'㎡）· 所有嘢刪得'+
@@ -2791,10 +2867,14 @@ document.getElementById('buildToggle').addEventListener('click',function(){
     savedCam={p:camera.position.clone(),t:controls.target.clone()};
     camera.position.set(0,36,0.02);controls.target.set(0,0,0);
     controls.enableRotate=false;camAnim=null;
+    /* full-map grid is 140m across: allow zooming right out / panning
+       to the edges in build mode, restore normal limits on exit */
+    controls.maxDistance=190;
     acquireBuildLock();
-    say('建造模式：全地圖網格，building 唔使鋪滿，所有嘢刪得。',ghost,3200,true);
+    say('建造模式：網格鋪滿成個可見地面，building 唔使鋪滿，所有嘢刪得。',ghost,3200,true);
   }else{
-    controls.enableRotate=true;ghostPreview.visible=false;selectBox.visible=false;
+    controls.enableRotate=true;controls.maxDistance=38;
+    ghostPreview.visible=false;selectBox.visible=false;
     releaseBuildLock();
     if(savedCam){camera.position.copy(savedCam.p);controls.target.copy(savedCam.t);}
   }
@@ -2821,8 +2901,10 @@ function nearestEdge(pt){
     {kind:'h',gx:Math.floor(gx),gz:Math.floor(gz)+1,dist:1-fz}];
   opts.sort(function(a,b){return a.dist-b.dist;});
   var o=opts[0];
-  if(o.kind==='v'&&(o.gx<0||o.gx>GRID_W||o.gz<0||o.gz>=GRID_D))return null;
-  if(o.kind==='h'&&(o.gz<0||o.gz>GRID_D||o.gx<0||o.gx>=GRID_W))return null;
+  if(o.kind==='v'&&(o.gx<GRID_MIN_GX||o.gx>GRID_MAX_GX+1||
+     o.gz<GRID_MIN_GZ||o.gz>GRID_MAX_GZ||!cellOnMap(o.gx,o.gz)&&!cellOnMap(o.gx-1,o.gz)))return null;
+  if(o.kind==='h'&&(o.gz<GRID_MIN_GZ||o.gz>GRID_MAX_GZ+1||
+     o.gx<GRID_MIN_GX||o.gx>GRID_MAX_GX||!cellOnMap(o.gx,o.gz)&&!cellOnMap(o.gx,o.gz-1)))return null;
   return o;
 }
 function itemAtCell(gx,gz){
@@ -2853,7 +2935,7 @@ renderer.domElement.addEventListener('pointermove',function(e){
   }else ghostPreview.visible=false;
 });
 function paintFloor(cell){
-  if(cell.gx<0||cell.gz<0||cell.gx>=GRID_W||cell.gz>=GRID_D)return;
+  if(!cellOnMap(cell.gx,cell.gz))return;
   var k=cell.gx+','+cell.gz;
   if(layout.floors[k]===floorPick)return;
   layout.floors[k]=floorPick;renderLayout();
