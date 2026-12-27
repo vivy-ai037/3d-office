@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:,">
 <title>3D Office</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;height:100%;overflow:hidden;background:#a8dff2;font-family:ui-rounded,"PingFang HK","PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;color:#5b4636}
@@ -25,6 +26,7 @@
   #weatherCard{margin-top:8px;background:rgba(255,255,255,.72);border:2px solid #cfe6ef;border-radius:16px;padding:7px 10px;font-size:12.5px;line-height:1.5;color:#4d6575;font-weight:700}
   #weatherCard b{color:#35617d} #weatherWarn{color:#b3542e}
   #topBtns{display:flex;gap:8px;pointer-events:auto;flex:0 0 auto}
+  #glbBtn{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;background:#5da8d8;color:#fff;box-shadow:0 4px 0 #3d7ea8}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
   #boardToggle{background:#f6c453;color:#6b4a08}
   #zones{left:50%;transform:translateX(-50%);bottom:calc(12px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));display:flex;gap:6px;padding:6px;border-radius:999px;max-width:calc(100vw - 16px);overflow-x:auto;scrollbar-width:none}
@@ -82,7 +84,7 @@
     <div class="status"><span class="ceo">高速ババア · CEO</span><span class="leo">Leo 嘅 Muse · COO</span></div>
     <div id="weatherCard">香港天文台天氣載入中…</div>
   </div>
-  <div id="topBtns"><button id="boardToggle" type="button">任務板</button></div>
+  <div id="topBtns"><button type="button" id="glbBtn">載入 COO GLB</button><input type="file" id="glbFile" accept=".glb,.gltf" hidden><button id="boardToggle" type="button">任務板</button></div>
 </div>
 
 <div class="hud" id="help">拖動轉鏡頭 · 㩒佢哋打招呼</div>
@@ -1845,6 +1847,80 @@ renderer.domElement.addEventListener('pointerup',function(e){
 });
 
 
+
+/* ---------- COO GLB replacement (test / bring-your-own model) ----------
+   Drop a .glb anywhere on the page, use the 載入 COO GLB button, or open
+   the page with ?cooGlb=<url>. The model replaces the owl at full human
+   height (not chibi); quota bar and nameplate stay. No model file is
+   bundled with the repo. */
+var cooMixer=null,cooActions={},cooCurrentAction=null,cooModel=null;
+function setCooAction(name){
+  if(!cooActions[name]||cooCurrentAction===name)return;
+  var next=cooActions[name];
+  if(cooCurrentAction&&cooActions[cooCurrentAction])cooActions[cooCurrentAction].fadeOut(0.25);
+  next.reset().fadeIn(0.25).play();cooCurrentAction=name;
+}
+function applyCooGlb(gltf){
+  if(cooModel)owlBody.remove(cooModel);
+  cooModel=gltf.scene;
+  var box3=new THREE.Box3().setFromObject(cooModel);
+  var size=new THREE.Vector3();box3.getSize(size);
+  var targetH=1.75,scale=size.y>0?targetH/size.y:1;
+  cooModel.scale.setScalar(scale);
+  box3.setFromObject(cooModel);
+  var center=new THREE.Vector3();box3.getCenter(center);
+  cooModel.position.x-=center.x;cooModel.position.z-=center.z;
+  cooModel.position.y-=box3.min.y;
+  cooModel.traverse(function(n){
+    if(n.isMesh){n.castShadow=true;n.receiveShadow=true;
+      n.userData.action='leo';clickables.push(n);}
+  });
+  owlBody.children.slice().forEach(function(ch){
+    if(ch!==leoQuota&&ch!==cooModel)ch.visible=false;
+  });
+  owlBody.add(cooModel);
+  leoQuota.position.y=2.15;
+  actors.owl.sitY=0.28;
+  cooMixer=null;cooActions={};cooCurrentAction=null;
+  if(gltf.animations&&gltf.animations.length){
+    cooMixer=new THREE.AnimationMixer(cooModel);
+    gltf.animations.forEach(function(clip){
+      var n=clip.name.toLowerCase();
+      var key=/walk|run|move/.test(n)?'walk':(/idle|stand|breath/.test(n)?'idle':null);
+      if(key&&!cooActions[key])cooActions[key]=cooMixer.clipAction(clip);
+    });
+    if(!cooActions.idle&&gltf.animations[0])
+      cooActions.idle=cooMixer.clipAction(gltf.animations[0]);
+    setCooAction('idle');
+  }
+  say('COO 換咗 GLB 造型，唔係 chibi，係正常身高比例。',ghost,3600,true);
+}
+function loadCooGlb(source){
+  import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js')
+    .then(function(mod){
+      var loader=new mod.GLTFLoader();
+      var done=function(gltf){applyCooGlb(gltf);};
+      var fail=function(e){showErr('GLB 載入唔到：'+(e&&e.message||e));};
+      if(typeof source==='string')loader.load(source,done,undefined,fail);
+      else source.arrayBuffer().then(function(buf){loader.parse(buf,'',done,fail);});
+    })
+    .catch(function(e){showErr('GLTFLoader 載入唔到：'+(e&&e.message||e));});
+}
+document.getElementById('glbBtn').addEventListener('click',function(){
+  document.getElementById('glbFile').click();
+});
+document.getElementById('glbFile').addEventListener('change',function(e){
+  if(e.target.files&&e.target.files[0])loadCooGlb(e.target.files[0]);
+});
+window.addEventListener('dragover',function(e){e.preventDefault();});
+window.addEventListener('drop',function(e){
+  e.preventDefault();
+  var f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
+  if(f&&/\.(glb|gltf)$/i.test(f.name))loadCooGlb(f);
+});
+var cooGlbParam=new URLSearchParams(location.search).get('cooGlb');
+if(cooGlbParam)loadCooGlb(cooGlbParam);
+
 /* ---------- Hong Kong weather + real-time sunlight ----------
    Weather: Hong Kong Observatory open data (rhrread), refreshed every
    10 minutes. Sunlight: solar position for Hong Kong (22.32N, 114.17E)
@@ -2037,6 +2113,8 @@ function animate(){
     var amp=reduced?0.3:1;
     updateRoutine(dt,t);
     updateWeatherFx(dt,t);
+    if(cooMixer){cooMixer.update(dt);
+      setCooAction(actors.owl.moving&&cooActions.walk?'walk':'idle');}
 
     /* plants sway, signs bob */
     plantList.forEach(function(p,i){
