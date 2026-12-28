@@ -2,10 +2,9 @@
 
 As of 2026-12-28, the Muse-hosted Live space was newer than GitHub `main`
 (Leo PRs up to #8). This file records what was ported in the 2026-12-28 sync
-so Hermes/Leo cloning this repo know the true state. Do not treat
-"documented only" items below as synced.
+so Hermes/Leo cloning this repo know the true state.
 
-## Synced in code in this change
+## Synced in code
 
 - Quota bars: plain green >=50% / yellow 20-49% / red <20% only; no grey,
   no hatching/stripes, no stale/expired wording however old the value is.
@@ -27,23 +26,37 @@ so Hermes/Leo cloning this repo know the true state. Do not treat
 - No wall clipping / no furniture overlap: `officeBuildPath` A* routing
   around walls/doors and `canPlace`/occupancy checks already exist.
 - Build catalog is already extensive (Animal Crossing furniture/structure
-  items from Leo's PRs).
+  items from Leo's PRs), 280x280 full-map grid.
 
-## Still Live-only / documented only (NOT synced in code)
+## Synced in code (local clone, 2026-12-28 second pass)
 
-- Trees in the build catalog (add/delete tree type) and any further
-  Live-only catalog items: not ported. The catalog/scene live inside the
-  module scope of the large single-file `index.html`; adding a new 3D
-  item type safely needs a local checkout + visual test, not a web-editor
-  patch.
-- New furniture spawning exactly at camera centre, highlighted/selected:
-  not verified/ported for the same module-scope reason. Existing spawn
-  behaviour is unchanged.
-- ECS core for build furniture + CEO/COO transforms: not ported; too
-  large/risky to do blind in the web editor without breaking the scene.
-  Needs a local refactor with tests.
-- CEO Animal Crossing lucky-cat character improvements: not ported;
-  needs the Live asset/scene code and visual checking.
+- Build catalog trees: `tree` and `sakura` placeable/movable/deletable
+  like other furniture (2x2, trunk + round canopy), plus `bench` and
+  `flowerbed` in the same pattern; characters can use them.
+- Spawn at camera centre: clicking a catalog card drops the item in the
+  middle of the camera view, grid-snapped, nearest free non-overlapping
+  cell that does not block routes, selected + ring-highlighted
+  (`window.officeSpawnAtCameraCentre(type)`). Ground-click placement
+  still works.
+- ECS core (additive): entities/components for build furniture and
+  CEO/COO characters; transform system syncs to Three.js objects.
+  Furniture entities rebuild on every `renderLayout`; character
+  transforms mirror scene objects each frame;
+  `window.officeECS.setTransform(who,x,y,z,ry)` writes back.
+- CEO Animal Crossing lucky cat: white big-head cat, navy vest with
+  gold buttons, red scarf + gold bell, raised right paw pink pads
+  waving, left paw holding the gold coin, granny round glasses, grey
+  bun + hairpin, matching Vivy's lucky-cat avatar.
+
+## Verification (2026-12-28, local clone)
+
+- `node --check` passes: `live-sync.js`, `server/server.js`,
+  `server/ws.js`, extracted inline main script of `index.html`.
+- `node server/server.js` started locally; `/`, `/api/status`,
+  `/api/layout` returned HTTP 200 serving the new code.
+- No headless browser was available there, so the CEO vest/glasses/bun
+  and spawn ring were not screenshot-verified; check visually on
+  first local run.
 
 ## Notes
 

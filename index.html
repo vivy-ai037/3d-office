@@ -1487,6 +1487,32 @@ var catBody=new THREE.Group();cat.add(catBody);
     sph(armR,0.052,0,0.18+dx,0.96,0.25,{material:pink,sz:0.35,cast:false});
   });
   armR.rotation.z=-0.3;
+  /* navy vest (Live CEO): side/back shell, belly + coin stay visible */
+  var navy=mat(0x27355e,0.62),navyDk=mat(0x1d294a,0.66);
+  sph(catBody,0.58,0,0,0.62,-0.16,{material:navy,sx:1.04,sy:1.02,sz:0.82});
+  sph(catBody,0.42,0,0,0.54,0.27,{material:white,sx:0.82,sy:1.0,sz:0.55}); /* belly re-front */
+  [-1,1].forEach(function(sd){
+    var panel=box(catBody,0.2,0.72,0.1,0,{material:navyDk},sd*0.43,0.72,0.34,{round:0.05});
+    panel.rotation.z=sd*0.18;panel.rotation.y=-sd*0.35;
+    sph(catBody,0.045,0,sd*0.34,0.82,0.5,{material:goldM,sz:0.4,cast:false});
+    sph(catBody,0.045,0,sd*0.38,0.6,0.5,{material:goldM,sz:0.4,cast:false});
+  });
+  /* grey granny bun + hairpin on top-back of head */
+  var grey=mat(0xb9b4ac,0.8);
+  sph(head,0.3,0,0,0.62,-0.3,{material:grey,sy:0.82});
+  sph(head,0.2,0,0,0.78,-0.34,{material:grey,sy:0.8});
+  var pin=cyl(head,0.025,0.025,0.62,0xd63a34,0.18,0.82,-0.3,{rz:1.15,rough:0.4});
+  sph(head,0.07,0,0.46,0.94,-0.3,{material:goldM});
+  sph(head,0.055,0,-0.12,0.68,-0.3,{material:red});
+  /* round granny glasses in front of the face plane */
+  var frameM=mat(0x6b4a2f,0.35,0.35);
+  [-1,1].forEach(function(sd){
+    var ring=new THREE.Mesh(new THREE.TorusGeometry(0.21,0.022,10,36),frameM);
+    ring.position.set(sd*0.27,0.02,0.62);ring.castShadow=false;head.add(ring);
+    var temple=box(head,0.34,0.03,0.03,0,{material:frameM},sd*0.58,0.1,0.42,{});
+    temple.rotation.y=sd*0.7;
+  });
+  box(head,0.16,0.03,0.03,0,{material:frameM},0,0.08,0.62,{});
   catBody.userData.armR=armR;catBody.userData.armL=armL;
 })();
 
@@ -2163,7 +2189,11 @@ var CATALOG={
   tv:{name:'電視',cat:'娛樂',w:4,d:1,h:1.4,color:0x3b4a5a,interact:'watch',effect:'娛樂+',use:'front'},
   gacha:{name:'扭蛋機',cat:'娛樂',w:2,d:2,h:1.5,color:0xef6f6c,interact:'use',effect:'娛樂+',use:'front'},
   water:{name:'飲水機',cat:'功能',w:1,d:1,h:1.2,color:0x8ec9e8,interact:'use',effect:'健康+',use:'front'},
-  storage:{name:'儲物箱',cat:'功能',w:2,d:2,h:0.8,color:0x93a8b8,interact:'store',effect:'整齊+',use:'front'}
+  storage:{name:'儲物箱',cat:'功能',w:2,d:2,h:0.8,color:0x93a8b8,interact:'store',effect:'整齊+',use:'front'},
+  tree:{name:'樹',cat:'裝飾',w:2,d:2,h:2.7,color:0x5dbb63,interact:'look',effect:'心情+',use:'around'},
+  sakura:{name:'櫻花樹',cat:'裝飾',w:2,d:2,h:2.7,color:0xf2a7c3,interact:'look',effect:'心情+',use:'around'},
+  bench:{name:'長椅',cat:'休息',w:4,d:1,h:0.75,color:0xa9744f,interact:'sit',effect:'休息+',use:'front'},
+  flowerbed:{name:'花圃',cat:'裝飾',w:3,d:2,h:0.45,color:0xef8fb5,interact:'look',effect:'心情+',use:'around'}
 };
 var FLOOR_MATS={wood:{name:'木地板',color:0xe3b87e},tile:{name:'瓷磚',color:0xdff0f2},
   carpet:{name:'地氈地板',color:0xb8d8c8},grass:{name:'草地',color:0x8fd07a}};
@@ -2175,6 +2205,78 @@ var selectedId=null,selectedExistingId=null,undoStack=[],redoStack=[],layoutLoad
 var buildReadOnly=false,buildLockHolder=null,buildLockTimer=null;
 var buildGroup=new THREE.Group();scene.add(buildGroup);
 var itemMeshes={},floorMeshes={},wallMeshes={},roofMeshes=[];
+/* ---------- ECS core (Live sync, additive) ----------
+   Entities hold components; systems sync Transform components to
+   Three.js objects. Build furniture entities are rebuilt from the
+   layout on every renderLayout; CEO/COO character entities mirror
+   their scene objects each frame, and setTransform() writes back.
+   Existing movement/build/save code is untouched. */
+var ECS=(function(){
+  var nextId=1,entities={};
+  function createEntity(kind,ref){
+    var e={id:nextId++,kind:kind,ref:ref||null,components:{}};
+    entities[e.id]=e;return e;
+  }
+  function addComponent(e,name,data){e.components[name]=data;return data;}
+  function removeEntity(e){if(e)delete entities[e.id];}
+  function query(kind,comp){
+    return Object.keys(entities).map(function(k){return entities[k];})
+      .filter(function(e){return(!kind||e.kind===kind)&&(!comp||e.components[comp]);});
+  }
+  function transformFromObject(obj){
+    return{x:obj.position.x,y:obj.position.y,z:obj.position.z,
+      ry:obj.rotation.y,dirty:false};
+  }
+  function syncSystem(){
+    query(null,'transform').forEach(function(e){
+      var t=e.components.transform,obj=e.components.object3d;
+      if(!obj)return;
+      if(t.dirty){
+        obj.position.set(t.x,t.y,t.z);obj.rotation.y=t.ry;t.dirty=false;
+      }else if(e.kind==='character'){
+        t.x=obj.position.x;t.y=obj.position.y;t.z=obj.position.z;
+        t.ry=obj.rotation.y;
+      }
+    });
+  }
+  return{entities:entities,createEntity:createEntity,
+    addComponent:addComponent,removeEntity:removeEntity,query:query,
+    transformFromObject:transformFromObject,syncSystem:syncSystem};
+})();
+var ecsFurnitureEntities={},ecsCharacterEntities={};
+function ecsSyncFurniture(){
+  Object.keys(ecsFurnitureEntities).forEach(function(id){
+    ECS.removeEntity(ecsFurnitureEntities[id]);});
+  ecsFurnitureEntities={};
+  layout.items.forEach(function(it){
+    var mesh=itemMeshes[it.id];if(!mesh)return;
+    var e=ECS.createEntity('furniture',it.id);
+    ECS.addComponent(e,'item',{type:it.type,gx:it.gx,gz:it.gz,rot:it.rot});
+    ECS.addComponent(e,'object3d',mesh);
+    ECS.addComponent(e,'transform',ECS.transformFromObject(mesh));
+    ecsFurnitureEntities[it.id]=e;
+  });
+  ECS.syncSystem();
+  if(window.officeECS)window.officeECS.furniture=ecsFurnitureEntities;
+}
+function ecsInitCharacters(){
+  [['ceo',cat],['coo',ghost]].forEach(function(pair){
+    var e=ECS.createEntity('character',pair[0]);
+    ECS.addComponent(e,'object3d',pair[1]);
+    ECS.addComponent(e,'transform',ECS.transformFromObject(pair[1]));
+    ecsCharacterEntities[pair[0]]=e;
+  });
+}
+ecsInitCharacters();
+window.officeECS={ECS:ECS,furniture:ecsFurnitureEntities,
+  characters:ecsCharacterEntities,
+  sync:function(){ecsSyncFurniture();ECS.syncSystem();},
+  setTransform:function(who,x,y,z,ry){
+    var e=ecsCharacterEntities[who];if(!e)return false;
+    var t=e.components.transform;
+    t.x=x;t.y=y;t.z=z;if(ry!==undefined)t.ry=ry;t.dirty=true;
+    ECS.syncSystem();return true;
+  }};
 var gridLines=(function(){
   /* lines span the whole visible ground circle (r=70), clipped to it
      so no line floats past the ground edge in the square's corners */
@@ -2445,7 +2547,7 @@ function actorGridRoute(actor,targetNode){
 var FURNITURE_ACTIVITY={
   desk:'工作中',chair:'休息中',meeting:'開會中',taskboard:'睇任務板',
   shelf:'睇書中',whiteboard:'寫白板中',sofa:'休息中',coffeetable:'休息中',
-  coffeemachine:'沖咖啡中',beanbag:'休息中',plant:'賞植物中',painting:'賞畫中',
+  coffeemachine:'沖咖啡中',beanbag:'休息中',plant:'賞植物中',painting:'賞畫中',tree:'賞樹中',sakura:'賞櫻中',bench:'坐長椅休息中',flowerbed:'賞花中',
   maneki:'招財中',tv:'睇電視中',gacha:'玩扭蛋中',water:'飲水中',storage:'整理中'
 };
 function furnitureUseCells(it){
@@ -2516,7 +2618,7 @@ function arriveFurnitureUse(actor){
   use.phase='use';use.useStartedAt=performance.now();
   actor.sitting=use.sitting;actor.atDesk=use.atDesk;actor.faceYaw=use.faceYaw;
   actor.activityText=FURNITURE_ACTIVITY[use.type]||'使用中';
-  if(['coffeemachine','gacha','tv','plant','maneki'].indexOf(use.type)>=0)
+  if(['coffeemachine','gacha','tv','plant','maneki','tree','sakura','flowerbed'].indexOf(use.type)>=0)
     burst(use.centre[0],1.6,use.centre[1],10);
   if(use.type==='coffeemachine')coffeeMug.visible=true;
 }
@@ -2598,6 +2700,27 @@ function buildItemMesh(it){
     B(W,0.65,0.28,c.color,0,0.75,-D/2+0.16,{round:0.09});
     B(0.28,0.35,D,c.color,-W/2+0.15,0.62,0,{round:0.08});
     B(0.28,0.35,D,c.color,W/2-0.15,0.62,0,{round:0.08});
+  }else if(it.type==='tree'||it.type==='sakura'){
+    var leaf=it.type==='sakura'?0xf2a7c3:c.color;
+    var leaf2=it.type==='sakura'?0xf8c8da:0x74c96e;
+    cyl(g,0.13,0.2,1.35,0x9a6b4a,0,0.67,0,{rough:0.9});
+    cyl(g,0.06,0.09,0.7,0x9a6b4a,0.28,1.35,0.05,{rz:-0.6,rough:0.9});
+    sph(g,0.72,leaf,0,2.0,0,{rough:0.9});
+    sph(g,0.52,leaf2,-0.48,1.68,0.16,{rough:0.9});
+    sph(g,0.5,leaf2,0.48,1.72,-0.12,{rough:0.9});
+    sph(g,0.07,it.type==='sakura'?0xffffff:0xef6f6c,0.3,2.25,0.55,{cast:false});
+    sph(g,0.07,0xf6c453,-0.42,1.95,0.5,{cast:false});
+  }else if(it.type==='bench'){
+    B(W,0.1,D*0.9,c.color,0,0.48,0,{round:0.04});
+    B(W,0.42,0.09,c.color,0,0.78,-D/2+0.08,{round:0.04});
+    B(0.1,0.48,0.42,0x6b5138,-W/2+0.22,0.24,0);
+    B(0.1,0.48,0.42,0x6b5138,W/2-0.22,0.24,0);
+  }else if(it.type==='flowerbed'){
+    B(W,0.28,D,0x8a6d4f,0,0.14,0,{round:0.04});
+    B(W-0.16,0.1,D-0.16,0x5da86e,0,0.32,0,{round:0.04});
+    [-0.55,-0.18,0.2,0.56].forEach(function(fx,i){
+      sph(g,0.13,[0xef8fb5,0xffffff,0xf6c453,0xef6f6c][i],fx*W*0.72,0.46,(i%2?0.18:-0.16),{sy:0.75,cast:false});
+    });
   }else if(it.type==='plant'){
     cyl(g,0.2,0.26,0.42,0xc97b5a,0,0.21,0);
     sph(g,0.42,c.color,0,0.85,0);sph(g,0.3,0x8fd07a,0.22,1.08,0.1);
@@ -2668,7 +2791,7 @@ function renderLayout(){
     if(!CATALOG[it.type])return;
     var mesh=buildItemMesh(it);buildGroup.add(mesh);itemMeshes[it.id]=mesh;
   });
-  renderRoofs();updateSelectBox();updateBuildInfo();
+  renderRoofs();updateSelectBox();updateBuildInfo();ecsSyncFurniture();
 }
 function enclosedRooms(){
   var floors=layout.floors,seen={},rooms=[];
@@ -2779,6 +2902,63 @@ var layoutLoadTimer=setInterval(function(){
     clearInterval(layoutLoadTimer);
   }else if(layoutLoadTries>40)clearInterval(layoutLoadTimer);
 },500);
+
+/* spawn-at-camera-centre (Live sync): clicking a catalog card drops
+   the item in the middle of what the camera is looking at, snapped
+   to the grid, nearest free non-overlapping cell, selected and
+   ring-highlighted so the user sees where it went. Ground-click
+   placement with the item tool still works as before. */
+var spawnRing=new THREE.Mesh(new THREE.RingGeometry(0.42,0.55,40),
+  new THREE.MeshBasicMaterial({color:0xffd34d,transparent:true,opacity:0,
+    side:THREE.DoubleSide,depthWrite:false}));
+spawnRing.rotation.x=-Math.PI/2;spawnRing.position.y=0.07;
+spawnRing.renderOrder=8;spawnRing.visible=false;scene.add(spawnRing);
+var spawnRingUntil=0;
+function cameraCentreCell(){
+  var ray=new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(0,0),camera);
+  var plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+  var pt=new THREE.Vector3();
+  if(ray.ray.intersectPlane(plane,pt)){
+    var clamped=clampPointToMap(pt.x,pt.z);
+    return worldToCell(clamped[0],clamped[1]);
+  }
+  return worldToCell(controls.target.x,controls.target.z);
+}
+function spawnAtCameraCentre(type){
+  if(buildReadOnly){
+    say((buildLockHolder||'其他人')+' 改緊佈局，只讀模式唔改得。',ghost,2800,true);
+    return null;
+  }
+  var c=cameraCentreCell(),f=footprint(type,0);
+  var baseGx=c.gx-Math.floor(f.w/2),baseGz=c.gz-Math.floor(f.d/2);
+  for(var r=0;r<24;r++){
+    for(var dx=-r;dx<=r;dx++)for(var dz=-r;dz<=r;dz++){
+      if(Math.max(Math.abs(dx),Math.abs(dz))!==r)continue;
+      var gx=baseGx+dx,gz=baseGz+dz;
+      if(!placementValid(type,gx,gz,0,null))continue;
+      pushUndo();
+      var it={id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+        type:type,gx:gx,gz:gz,rot:0};
+      layout.items.push(it);selectedId=it.id;selectedExistingId=null;
+      renderLayout();saveLayout();
+      var mesh=itemMeshes[it.id];
+      if(mesh){
+        spawnRing.position.x=mesh.position.x;
+        spawnRing.position.z=mesh.position.z;
+        var s=Math.max(f.w,f.d)*CELL*0.85;
+        spawnRing.scale.set(s,s,1);spawnRing.userData.baseScale=s;
+      }
+      spawnRing.visible=true;spawnRing.material.opacity=0.95;
+      spawnRingUntil=performance.now()+2600;
+      say('已放「'+CATALOG[type].name+'」喺鏡頭中心，揀選咗，可以拖去第二度。',ghost,2600,true);
+      return it;
+    }
+  }
+  say('鏡頭中心附近冇位放「'+CATALOG[type].name+'」，移一移鏡頭再試。',ghost,2800,true);
+  return null;
+}
+window.officeSpawnAtCameraCentre=spawnAtCameraCentre;
 
 /* build bar UI: Animal-Crossing style bottom catalog.
    Category tabs + preview cards; furniture thumbnails are runtime
@@ -2930,7 +3110,7 @@ function makeCard(parent,kind,key,cat,name,badge,thumbHTML,title,fn){
     makeCard(catalog,'item',k,c.cat,c.name,c.w+'×'+c.d,
       '<img data-thumb="'+k+'" alt="" style="display:none;background:'+tint+'">',
       c.name+' · '+c.w+'×'+c.d+' 格 · '+c.interact+' · '+c.effect,
-      function(){buildTool='item';buildPick=k;refreshToolBtns();});
+      function(){buildTool='item';buildPick=k;refreshToolBtns();spawnAtCameraCentre(k);});
   });
   Object.keys(FLOOR_MATS).forEach(function(k){
     makeCard(catalog,'floor',k,'地板',FLOOR_MATS[k].name,'1×1',
@@ -3521,6 +3701,17 @@ function animate(){
 
     var amp=reduced?0.3:1;
     updateRoutine(dt,t);
+    ECS.syncSystem(); /* character transforms mirror scene objects */
+    if(spawnRing.visible){
+      var remain=spawnRingUntil-performance.now();
+      if(remain<=0){spawnRing.visible=false;spawnRing.material.opacity=0;}
+      else{
+        spawnRing.material.opacity=Math.min(0.95,remain/900);
+        var pulse=1+Math.sin(t*7)*0.08;
+        var bs=(spawnRing.userData.baseScale||1)*pulse;
+        spawnRing.scale.set(bs,bs,1);
+      }
+    }
     updateWeatherFx(dt,t);
     if(cooMixer){cooMixer.update(dt);
       setCooAction(actors.owl.moving&&cooActions.walk?'walk':'idle');}
