@@ -12,6 +12,21 @@ const DATA_FILE = path.join(__dirname, 'data.json');
 const PORT = process.env.PORT || 8787;
 
 let data = { tasks: [], status: {}, presence: {}, commands: {}, speech: {}, layout: null, layoutVersions: [] };
+/* Live alignment seed (2026-12-28): only fills empty state, never
+   overwrites Hermes/user data. Token auth/Tailscale/backup live in
+   Hermes local commits; this seed does not change the API shape. */
+try {
+  const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'live-seed.json'), 'utf8'));
+  if (!data.tasks.length && Array.isArray(seed.tasks)) data.tasks = seed.tasks;
+  if (!Object.keys(data.status).length && seed.status) {
+    const now = new Date().toISOString();
+    Object.keys(seed.status).forEach((who) => {
+      data.status[who] = { quota: seed.status[who].quota, working: !!seed.status[who].working,
+        quotaUpdated: now, heartbeat: now, updated: now };
+    });
+  }
+  if (!data.layout && seed.layout) data.layout = seed.layout;
+} catch (e) {}
 /* multiplayer build-mode edit lock: one editor at a time, heartbeat-kept,
    expires after LAYOUT_LOCK_TTL_MS (default 15s) without a heartbeat */
 const LOCK_TTL_MS = Number(process.env.LAYOUT_LOCK_TTL_MS) || 15000;
@@ -30,6 +45,18 @@ function lockBlocks(clientId) {
   return !!lock && lock.clientId !== clientId;
 }
 try { data = Object.assign(data, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch (e) {}
+/* re-apply Live seed to any still-empty fields after loading data.json */
+try {
+  const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'live-seed.json'), 'utf8'));
+  if (!data.tasks.length && Array.isArray(seed.tasks)) data.tasks = seed.tasks;
+  if (!data.layout && seed.layout) data.layout = seed.layout;
+  if (!Object.keys(data.status || {}).length && seed.status) {
+    const now = new Date().toISOString(); data.status = {};
+    Object.keys(seed.status).forEach((who) => { data.status[who] = {
+      quota: seed.status[who].quota, working: !!seed.status[who].working,
+      quotaUpdated: now, heartbeat: now, updated: now }; });
+  }
+} catch (e) {}
 function save() { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)); }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript',
