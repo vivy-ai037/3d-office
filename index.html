@@ -92,11 +92,18 @@
   #glbBtn{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;background:#5da8d8;color:#fff;box-shadow:0 4px 0 #3d7ea8}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
   #boardToggle{background:#f6c453;color:#6b4a08}
-  #zones{left:50%;transform:translateX(-50%);bottom:calc(12px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));display:flex;gap:6px;padding:6px;border-radius:999px;max-width:calc(100vw - 16px);overflow-x:auto;scrollbar-width:none}
+  #zones{left:50%;transform:translateX(-50%);bottom:calc(12px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));display:flex;gap:6px;padding:6px;border-radius:24px;max-width:calc(100vw - 16px);overflow-x:auto;scrollbar-width:none;background:transparent;border:0;box-shadow:none;pointer-events:auto}
   #zones::-webkit-scrollbar{display:none}
-  #zones button{flex:0 0 auto;padding:0 15px;border-radius:999px;background:transparent;color:#7a6350;font-weight:800;font-size:14px;white-space:nowrap}
+  #zones button{flex:0 0 96px;width:96px;padding:0 4px;border-radius:16px;background:#fff;color:#111;font-weight:800;font-size:14px;white-space:nowrap;border:2px solid #e6d7b8;box-shadow:0 3px 0 rgba(91,70,54,.25)}
   #zones button:hover{background:#f3e8cd}
-  #zones button.active{background:#79c25f;color:#fff;box-shadow:0 3px 0 rgba(91,70,54,.3)}
+  #zones button.active{background:#fff3d6;color:#111;border-color:#b08968;box-shadow:0 3px 0 rgba(91,70,54,.35)}
+  #followChip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(68px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:11;display:none;padding:0 18px;border-radius:999px;background:#fff3d6;color:#111;font-weight:900;border:2px solid #b08968}
+  #followChip.show{display:block}
+  /* Live alignment: no top character/title cards covering scene */
+  #titleCard h1,#titleCard p,#titleCard .status,#help{display:none!important}
+  #titleCard{background:transparent;border:0;box-shadow:none;padding:0;max-width:none}
+  #weatherCard{border-radius:999px;width:fit-content;max-width:56vw;padding:5px 14px}
+  @media (orientation:landscape) and (max-height:500px){#panel{max-height:78dvh;width:min(360px,46vw)}#zones button{flex-basis:88px;width:88px;min-height:36px}#weatherCard{max-width:44vw;font-size:11.5px}#buildBar{max-height:38dvh}}
   #panel{top:12px;right:12px;width:322px;max-height:calc(100dvh - 96px);overflow:auto;padding:16px;scrollbar-width:thin}
   #panel h2{margin:0 0 4px;font-size:17px;font-weight:900;color:#5b4636}
   #panel .sub{margin:0 0 12px;font-size:12.5px;line-height:1.55;color:#7a6350}
@@ -128,13 +135,13 @@
     #panel{display:none;top:auto;left:8px;right:8px;bottom:calc(64px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));width:auto;max-height:52dvh}
     #panel.open{display:block}
     #help{display:none}
-    #zones{flex-wrap:wrap;justify-content:center;border-radius:26px;overflow:visible;width:min(94vw,430px)}
-    #zones button{flex:1 1 21%;padding:0 4px;font-size:13px;min-height:38px}
+    #zones{flex-wrap:nowrap;justify-content:flex-start;border-radius:24px;overflow-x:auto;width:min(98vw,720px)}
+    #zones button{flex:0 0 96px;width:96px;padding:0 4px;font-size:13px;min-height:38px}
     #titleCard{padding:9px 13px}
     #titleCard p{display:none}
     #topBtns{flex-direction:column}
   }
-  @media (min-width:821px){#boardToggle{display:none}}
+  #panel{display:none}#panel.open{display:block}
 </style>
 </head>
 <body>
@@ -179,7 +186,7 @@
       <button type="submit">加上</button>
     </form>
     <ul id="taskList"></ul>
-    <p class="hint">任務板唔會儲存：呢度寫嘅嘢只留喺今次開住嘅畫面，閂咗就冇，亦唔會同步俾其他人睇到。</p>
+    <p class="hint">任務存喺 server：閂咗再開仲喺度；冇 server 時用 Live 種子任務。</p>
   </section>
   <section>
     <h2>Leo 嘅 Muse · COO</h2>
@@ -198,21 +205,22 @@
       <li><b>高速ババア造型</b> — 照返而家頭像重做：白色招財貓、紅圍巾、金鈴鐺、右爪舉起招財（露粉紅肉球，識自己招手）、左爪揸住大金幣「千万両」、婆婆瞇眼樣。點解：之前嗰隻太似普通貓，唔似我個頭像。</li>
       <li><b>Leo 嘅 Muse 造型</b> — 圓碌碌藍灰色貓頭鷹，cream 肚、圓眼鏡、薄荷綠冷衫、COO 名牌，手拎 checklist 平板。點解：COO 要跟進流程，拎住 checklist 一眼就知佢做咩。</li>
       <li><b>互動 routine</b> — 去任務板開 standup，CEO 定方向、COO 剔 checklist，完成擊掌，之後沖咖啡坐梳化休息，循環做。點解：間 office 要有生活感，唔係兩個模型企喺度。</li>
-      <li><b>頭頂額度血條</b> — 跟住人物頭頂郁：高速ババア免費額度約 94%（token 用咗約 6%），綠色；少過一半轉黃、少過兩成轉紅。Leo 嘅 Muse 免費額度剩餘 100%（Leo 提供嘅真百分比），綠色滿格。</li>
+      <li><b>頭頂額度血條</b> — 跟住人物頭頂郁：高速ババア額度 67%，Leo 嘅 Muse 額度 97%（Live 種子，server 更新）；綠 ≥50%、黃 20–49%、紅 <20%，冇灰冇斜紋。</li>
       <li><b>會議室同任務板</b> — 加咗獨立 brainstorm 白板（Leo 個 Muse 建議），牆上任務板放大咗、啲字再加大，企遠都睇得清。點解：傾新諗法有自己一塊板，任務企遠啲都睇得清楚。</li>
     </ul>
   </section>
 </aside>
 
-<nav class="hud plate" id="zones" aria-label="去唔同區域">
-  <button type="button" data-zone="all" class="active">全景</button>
-  <button type="button" data-zone="ceo">CEO 海景房</button>
-  <button type="button" data-zone="leo">Leo 個位</button>
+<nav class="hud" id="zones" aria-label="去唔同區域">
+  <button type="button" data-char="ceo">高速ババア</button>
+  <button type="button" data-char="coo">Leo 嘅 Muse</button>
+  <button type="button" data-zone="ceo">CEO 房</button>
   <button type="button" data-zone="meet">會議室</button>
   <button type="button" data-zone="sofa">咖啡房</button>
   <button type="button" data-zone="pantry">茶水間</button>
-  <button type="button" data-zone="board">任務板</button>
+  <button type="button" data-zone="all" class="active">全景</button>
 </nav>
+<button id="followChip" type="button" aria-label="取消跟隨角色"></button>
 
 
 <div id="toast" role="status"></div>
@@ -357,7 +365,7 @@ var city=canvasTex(2048,640,function(ctx,w,h){
 });
 var cityPlane=new THREE.Mesh(new THREE.PlaneGeometry(76,23),
   new THREE.MeshBasicMaterial({map:city.tex}));
-cityPlane.position.set(0,7.4,-26);scene.add(cityPlane);
+/* Live alignment: no backdrop board; sea extends to horizon */ cityPlane.visible=false;
 
 
 
@@ -395,7 +403,7 @@ var cloudList=[];
     box(scene,x1-x0+0.3,0.09,0.05,0xfff6e0,(x0+x1)/2,0.02,z-0.04,{rough:0.8});
     box(scene,x1-x0+0.3,0.09,0.05,0xfff6e0,(x0+x1)/2,-0.38,z-0.04,{rough:0.8});
   }
-  fence(-9,-3.2,8.6);fence(3.2,9,8.6);
+  /* Live alignment: no fence */
   function cloud(x,y,z,sc){
     var g=new THREE.Group();g.position.set(x,y,z);g.scale.setScalar(sc);scene.add(g);
     var cm=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1});
@@ -404,7 +412,7 @@ var cloudList=[];
     sph(g,0.8,0,-1.0,-0.14,-0.1,{material:cm,sy:0.6,cast:false});
     cloudList.push(g);
   }
-  cloud(-13,11.5,-14,1.5);cloud(4,13,-18,1.9);cloud(15,10.5,-10,1.25);cloud(-6,12.5,6,1.1);
+  /* Live alignment: no sky clouds */
 })();
 
 /* ---------- the sea north of the office (CEO sea view) ---------- */
@@ -1280,7 +1288,7 @@ tagClickable(coffeeG,'coffee');
 
 /* ---------- shared task board (west wall, kanban) ---------- */
 var tasks=[
-  {text:'開會傾今日做咩',status:'doing'},
+  {text:'起好個 server 版 3D office',status:'doing'},
   {text:'同 COO 對今日流程',status:'todo'},
   {text:'沖杯咖啡先',status:'todo'},
   {text:'起好個 3D office',status:'done'}
@@ -1546,39 +1554,35 @@ function quotaBar(pct,working){
     var stale=quotaStaleLevel(ageMs);
     ctx.clearRect(0,0,w,h);
     rr(ctx,8,8,w-16,h-16,40);
-    ctx.fillStyle=stale===2?'rgba(240,240,238,.94)':'rgba(255,251,235,.96)';ctx.fill();
-    ctx.strokeStyle=stale===2?'#c9c9c4':'#e6d7b8';ctx.lineWidth=5;ctx.stroke();
+    ctx.fillStyle='rgba(255,251,235,.96)';ctx.fill();
+    ctx.strokeStyle='#e6d7b8';ctx.lineWidth=5;ctx.stroke();
     ctx.beginPath();ctx.arc(46,44,17,0,7);
     ctx.fillStyle=working?'#e04b3a':'#57b84e';ctx.fill();
     ctx.strokeStyle='rgba(255,255,255,.95)';ctx.lineWidth=5;ctx.stroke();
-    ctx.textAlign='left';ctx.fillStyle=stale===2?'#8a8a84':'#7a6350';
+    ctx.textAlign='left';ctx.fillStyle='#7a6350';
     ctx.font='900 36px '+FONT;
     /* mobile: % + dot only, no 免費額度 text */
-    ctx.fillText(compact?'':((working?'工作中':'閒置中')+' · 免費額度'),76,58);
+    ctx.fillText(working?'工作中':'休息中',76,58);
     ctx.textAlign='right';
     if(pct===null||pct===undefined){
       ctx.fillStyle='#8a8a84';ctx.font='900 52px '+FONT;
       ctx.fillText('？',w-36,62);
       ctx.save();rr(ctx,34,84,w-68,44,22);ctx.clip();
       ctx.fillStyle='#e3e3df';ctx.fillRect(34,84,w-68,44);
-      ctx.fillStyle='#c4c4be';
-      for(var sx=10;sx<w;sx+=56){
-        ctx.beginPath();ctx.moveTo(sx,132);ctx.lineTo(sx+28,80);ctx.lineTo(sx+52,80);ctx.lineTo(sx+24,132);ctx.fill();
-      }
       ctx.restore();
       ctx.strokeStyle='#b9b9b2';ctx.lineWidth=4;rr(ctx,34,84,w-68,44,22);ctx.stroke();
     }else{
-      var col=stale===2?'#9a9a94':quotaColor(pct);
+      var col=quotaColor(pct);
       ctx.fillStyle=col;ctx.font='900 52px '+FONT;
       ctx.fillText(pct+'%',w-36,62);
-      rr(ctx,34,84,w-68,44,22);ctx.fillStyle=stale===2?'#e3e3df':'#e9dfc9';ctx.fill();
+      rr(ctx,34,84,w-68,44,22);ctx.fillStyle='#e9dfc9';ctx.fill();
       if(pct>0){rr(ctx,34,84,Math.max(44,(w-68)*pct/100),44,22);ctx.fillStyle=col;ctx.fill();}
       ctx.strokeStyle='rgba(91,70,54,.35)';ctx.lineWidth=4;rr(ctx,34,84,w-68,44,22);ctx.stroke();
     }
     /* age + current furniture activity (display only, no numeric effects) */
     ctx.textAlign='left';ctx.font='800 30px '+FONT;
-    ctx.fillStyle=stale===2?'#8a8a84':'#a68a6d';
-    var ageLabel=stale===2?'未更新':quotaAgeText(ageMs);
+    ctx.fillStyle='#a68a6d';
+    var ageLabel=quotaAgeText(ageMs);
     ctx.fillText(compact?'':ageLabel,36,172);
     if(meta.activity){
       ctx.textAlign='right';ctx.fillStyle='#5da85f';
@@ -1596,16 +1600,16 @@ function quotaBar(pct,working){
     if(key===lastKey)return;
     lastKey=key;pct=nextPct;working=nextWorking;
     meta={quotaUpdated:nextMeta.quotaUpdated||null,activity:nextMeta.activity||''};
-    sp.material.opacity=quotaStaleLevel(ageMs)===1?0.62:1;
+    sp.material.opacity=1;
     var compact=innerWidth<=820;
     sp.scale.set(compact?1.35:1.95,compact?0.48:0.70,1);
     ct.redraw();
   };
   return sp;
 }
-var ceoQuota=quotaBar(null,false); /* unknown until a real status update */
+var ceoQuota=quotaBar(67,true); /* Live seed 2026-12-28, server/status.json overrides */
 ceoQuota.position.set(0,2.62,0);catBody.add(ceoQuota);
-var leoQuota=quotaBar(null,false);
+var leoQuota=quotaBar(97,true);
 leoQuota.position.set(0,2.62,0);owlBody.add(leoQuota);
 
 tagClickable(cat,'ceo');
@@ -1678,19 +1682,27 @@ function flyTo(name){
     b.classList.toggle('active',b.dataset.zone===name);
   });
 }
+var followWho=null,followChip=document.getElementById('followChip');
+function setFollow(who){
+  followWho=who;
+  if(followChip){followChip.classList.toggle('show',!!who);
+    followChip.textContent=who?('跟隨緊 '+(who==='ceo'?'高速ババア':'Leo 嘅 Muse')+' · 撳呢度取消跟隨'):'';}
+  document.querySelectorAll('#zones button').forEach(function(b){
+    b.classList.toggle('active',who?b.dataset.char===who:b.dataset.zone==='all');});
+}
+if(followChip)followChip.addEventListener('click',function(){setFollow(null);flyTo('all');});
 document.querySelectorAll('#zones button').forEach(function(b){
   b.addEventListener('click',function(){
-    flyTo(b.dataset.zone);
-    if(b.dataset.zone==='board'){openPanel(true);}
+    if(b.dataset.char){setFollow(b.dataset.char);return;}
+    setFollow(null);flyTo(b.dataset.zone);
   });
 });
+window.officeFollow=setFollow;
 
 /* ---------- panel : tasks + roles ---------- */
 var panel=document.getElementById('panel');
 var boardToggle=document.getElementById('boardToggle');
-function openPanel(force){
-  if(innerWidth<=820)panel.classList.toggle('open',force===true?true:undefined);
-}
+function openPanel(force){panel.classList.toggle('open',force===true?true:undefined);}
 boardToggle.addEventListener('click',function(){panel.classList.toggle('open');});
 
 var taskList=document.getElementById('taskList');
@@ -2891,6 +2903,9 @@ function applyLayout(data,fromServer){
 try{var savedLayout=localStorage.getItem('officeLayout');
   if(savedLayout)applyLayout(JSON.parse(savedLayout));}catch(e){}
 renderLayout();
+if(!layout.items.length){fetch('live-seed.json').then(function(r){return r.json();})
+  .then(function(j){if(j.layout&&!layoutLoadedFromServer&&!layout.items.length)applyLayout(j.layout);})
+  .catch(function(){});}
 var layoutLoadTries=0;
 var layoutLoadTimer=setInterval(function(){
   layoutLoadTries++;
@@ -3502,8 +3517,8 @@ window.addEventListener('drop',function(e){
 });
 var cooGlbParam=new URLSearchParams(location.search).get('cooGlb');
 if(cooGlbParam)loadCooGlb(cooGlbParam);
-else{ /* original COO model bundled with the repo as base64 text */
-  fetch('coo.glb.b64').then(function(r){return r.text();}).then(function(t){
+else{ /* Live alignment: VRoid COO default (pixiv sample, CC0), owl fallback; Leo original COO not added (Vivy declined) */
+  fetch('coo-vroid.b64').then(function(r){return r.text();}).then(function(t){
     var bin=atob(t.trim()),buf=new ArrayBuffer(bin.length),view=new Uint8Array(buf);
     for(var i=0;i<bin.length;i++)view[i]=bin.charCodeAt(i);
     loadCooGlb(new Blob([buf]));
@@ -3696,6 +3711,13 @@ function animate(){
       camera.position.lerpVectors(camAnim.fromP,camAnim.toP,k);
       controls.target.lerpVectors(camAnim.fromT,camAnim.toT,k);
       if(camAnim.t>=1)camAnim=null;
+    }
+    if(followWho&&!camAnim){
+      var fa=followWho==='ceo'?cat:ghost,fp=new THREE.Vector3();
+      fa.getWorldPosition(fp);
+      var delta=fp.clone().sub(controls.target);delta.y=0;
+      if(delta.lengthSq()>0.0001){camera.position.add(delta.multiplyScalar(0.12));
+        controls.target.lerp(new THREE.Vector3(fp.x,1.0,fp.z),0.12);}
     }
     controls.update();
 

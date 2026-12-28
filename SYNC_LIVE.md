@@ -62,3 +62,38 @@ so Hermes/Leo cloning this repo know the true state.
 
 - Small scoped additive edits only; Leo's merged work is preserved.
 - Public repo: no secrets, tokens, keys or `.env` were added.
+
+## Live alignment pass (2026-12-28, local clone)
+
+Aligned to Live spec in code:
+- Bottom bar Live order 高速ババア / Leo 嘅 Muse / CEO 房 / 會議室 /
+  咖啡房 / 茶水間 / 全景, fixed 96px white items, black text, no emoji,
+  transparent container; character buttons follow-camera with
+  「跟隨緊 … · 撳呢度取消跟隨」 chip; zone buttons fly camera and
+  cancel follow. Load panorama.
+- No top title/character cards covering scene, no sky clouds, no fence,
+  no backdrop board (sea to horizon), no 免費額度 text on quota bars.
+- Quota overhead plain green >=50 / yellow 20-49 / red <20, status
+  dot + 工作中/休息中, no grey/hatching/expired however stale.
+- Mobile landscape CSS, weather pill (HKO rhrread, honest failure
+  text), task board toggle on all sizes.
+- COO default VRoid (`coo-vroid.b64`, pixiv sample CC0 from Live),
+  owl fallback on load failure. Leo original COO third choice NOT
+  added (Vivy declined 2026-12-27).
+- Live seed `live-seed.json`: CEO quota 67 working, COO 97 working,
+  4 Live tasks, default layout (desks/chairs/sofas/tables south
+  expansion, trees tree1-10, 新房間 glass room). Server seeds only
+  empty fields, never overwrites existing Hermes/user data; client
+  falls back to seed layout when no saved/server layout. Rooms
+  CEO海景房/會議室/咖啡房/茶水間 are built-in scene rooms locally,
+  not duplicated as layout items. Hidden Live trees omitted.
+  Exact Live item coordinates were not in the export summary, so
+  seed positions approximate the described zones (z 7.5-14 etc.).
+
+Remaining differences vs Live (honest):
+- Scene geometry/materials are Leo GitHub scene, not Live scene.ts;
+  layout seed approximates Live placement, not pixel-identical.
+- CEO cat / VRoid / follow camera / spawn ring not screenshot-
+  verified in this environment (no headless browser).
+- Hermes token-auth/Tailscale/backup commits are Hermes-local and
+  not in this clone; API shape unchanged so they should merge.
