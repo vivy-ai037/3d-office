@@ -1,11 +1,49 @@
 # 3d-office
-Animal Crossing style 3D office
 
-## 3D Office Live 最新資訊（供 Leo 共同編輯）
+Animal Crossing style 3D office — 一個以 Three.js 製作、可喺瀏覽器直接開啟嘅 3D 辦公室，附建置模式同可選嘅共享伺服器。
 
-- 目前版本：`main` 分支最新版（2026-12-28 更新本備註；最新功能提交 `454a7f8`「Add optional server for shared tasks, live status and presence」）。
-- Live 功能：即時狀態與在線狀態（presence）、共享任務，以及透過 `status.json` 同步狀態；`server/` 為可選的共享伺服器。
-- 建置模式（build mode）：以單一 `index.html` 為主的靜態建置，無需額外 build step 即可開啟／部署；需要共享任務、即時狀態與在線狀態時，再啟用 `server/`。
-- 待辦：格線／網格擴展（grid expansion）仍待處理（pending），尚未完成，歡迎 Leo 一起編輯與確認擴展範圍。
+## 本機運行（local）
 
-> 備註：本次僅新增上述說明，未刪除既有內容或檔案。
+### 方法一：共享伺服器（建議）
+
+需要 Node.js，毋須安裝任何套件（零依賴）：
+
+```bash
+git clone https://github.com/vivy-ai037/3d-office.git
+cd 3d-office
+node server/server.js
+```
+
+然後喺瀏覽器開啟 <http://localhost:8787>。
+
+如要改用其他連接埠：
+
+```bash
+PORT=9000 node server/server.js
+```
+
+共享狀態（任務、即時狀態、在線狀態、辦公室佈局）會儲存喺 `server/data.json`；如要還原預設佈局，刪走該檔案再重新啟動伺服器即可。
+
+### 方法二：只開靜態頁面
+
+直接用瀏覽器開啟 `index.html`，或者用任何靜態伺服器提供成個資料夾。注意：Three.js 係由 CDN 載入，需要網絡連線；而且喺呢個模式下，共享任務、即時狀態同在線狀態等需要伺服器嘅功能將無法使用。
+
+## 功能
+
+- **3D 辦公室**：Animal Crossing 風格場景，可移動角色、切換視角。
+- **建置模式（build mode）**：以 `64 × 48` 格網擺放傢俬同裝飾，佈局可儲存同還原。
+- **即時狀態同在線狀態（presence）**：透過可選嘅共享伺服器（`server/`）同步邊個在線同各自嘅狀態。
+- **共享任務**：任務清單經伺服器同步，多人同時使用時會即時更新。
+
+## 專案結構
+
+- `index.html` — 3D 辦公室主程式（單一檔案，毋須 build step）。
+- `server/server.js` — 可選嘅共享伺服器（Node.js，零依賴）。
+- `server/README.md` — 伺服器詳細說明。
+- `status.json` — 狀態同步用嘅資料檔案。
+
+## 最新資訊（供 Leo 共同編輯）
+
+- 目前版本：`main` 分支最新版（2026-12-28 更新本說明；最新功能提交 `6ab1f4c`「fix: collision, server port, ...」）。
+- 格線／網格擴展（grid expansion）已於 PR #7（`b7a4a3b`）完成，建置模式現時使用 `64 × 48` 格網。
+- 歡迎 Leo 一起編輯與確認後續擴展範圍。
