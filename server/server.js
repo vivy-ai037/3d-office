@@ -244,3 +244,5 @@ const server = http.createServer(async (req, res) => {
   });
 });
 server.listen(PORT, () => console.log('3D Office server on http://localhost:' + PORT));
+/* Live sync: WebSocket push, polling remains fallback. */
+try{require('./ws').attach(server,()=>({commands:data.commands||[],quota:data.quota||data.status||null,tasks:data.tasks||[],speech:data.speech||null}));}catch(e){console.error('ws push disabled',e.message);}
