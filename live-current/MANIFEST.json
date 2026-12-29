@@ -1,0 +1,204 @@
+{
+  "exportedAt": "2026-12-29T11:00:37Z",
+  "source": "3d-office-live (Live)",
+  "activeScene": "U形中庭辦公室",
+  "activeSceneVisibleItems": 96,
+  "catalogueKinds": 64,
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 142,
+      "sha256": "44de679d6e708149fc0bf0048f14700368b6f23a241b8250188f8f1ef5e66063"
+    },
+    {
+      "path": "AGENTS.md",
+      "bytes": 1068,
+      "sha256": "91dcc9f60559d38057b72738fa0e666e8a43f96b522bc50c21065813b32fd194"
+    },
+    {
+      "path": "EXPORT-REPORT.md",
+      "bytes": 5939,
+      "sha256": "b944a0374e5d9cda6df479571e0f4b8a21aae902aeefbe587f2558b338be5a0d"
+    },
+    {
+      "path": "README.md",
+      "bytes": 5302,
+      "sha256": "8521e42134c54b4e11ba1d5c08fa065af54ab3e3b885332fec9c880238dec27b"
+    },
+    {
+      "path": "bunfig.toml",
+      "bytes": 497,
+      "sha256": "77c99038fe2cbbdb274e3b324fc20cd0a02a3d3c1db2674d8703e0d2c8b7145e"
+    },
+    {
+      "path": "client/build.mjs",
+      "bytes": 361,
+      "sha256": "e828666e5d505cbc481c7ddddd0d16000832fc26faf4177f3e312db2fdf1c4cc"
+    },
+    {
+      "path": "client/index.html",
+      "bytes": 600,
+      "sha256": "241a08924f2ea79533897fe0c4ddec5491fa686fe3cb9b8d1eb279d4fe3ba88d"
+    },
+    {
+      "path": "client/src/App.tsx",
+      "bytes": 11508,
+      "sha256": "236814b7a99bbc02971af1844591e66069f9b97e3977b894fed8ae4906821537"
+    },
+    {
+      "path": "client/src/api.ts",
+      "bytes": 935,
+      "sha256": "b37eff4d0ae161ae983d7fe49eab48f352dd64b832deb93d6298d7e689885f69"
+    },
+    {
+      "path": "client/src/assets/ceo-rigged.glb",
+      "bytes": 3305692,
+      "sha256": "aa35b7481dbf589d15f9891ad7f958d9311518ddda0a061eca33f4e6fad79cd7"
+    },
+    {
+      "path": "client/src/assets/coo-rigged.glb",
+      "bytes": 3311340,
+      "sha256": "da926ed447bc36184b5553a7b99aed675831b56237c9a1d80cab3c37989362da"
+    },
+    {
+      "path": "client/src/globals.d.ts",
+      "bytes": 94,
+      "sha256": "19739695db8dc476ccf1c771aa8737ed0545d7e7b215b95e958af23d866c33cb"
+    },
+    {
+      "path": "client/src/main.tsx",
+      "bytes": 1151,
+      "sha256": "300d8cb852036ce595743f0941fe91a34f16714730d40718ff6712e6d9253b2a"
+    },
+    {
+      "path": "client/src/office/coo-vroid-data.ts",
+      "bytes": 3466537,
+      "sha256": "47892cba02a3e6b65b043f3422ff1f5dcd01da13f2ffae2b5d1c437ef24c963b"
+    },
+    {
+      "path": "client/src/office/markup.ts",
+      "bytes": 13663,
+      "sha256": "b3475435f5ac68b44a93e08319f832559d31debaa1ea16b42a87d0b861c36ae2"
+    },
+    {
+      "path": "client/src/office/office.css",
+      "bytes": 62316,
+      "sha256": "4c40dd659a15195288cf63b145aa650ba7ec8f5702b6fca0c97068431410b87c"
+    },
+    {
+      "path": "client/src/office/scene.ts",
+      "bytes": 349964,
+      "sha256": "e5ba30a0dbb72d8859939c65032c8af03708954fd51076e40ed420d9a25b7ea0"
+    },
+    {
+      "path": "client/src/theme.css",
+      "bytes": 1750,
+      "sha256": "6c2188d7ad6e2a67350cdd779e1df30e703ed1a97673ce4c526de2275b1c84d4"
+    },
+    {
+      "path": "client/tsconfig.json",
+      "bytes": 430,
+      "sha256": "d9cc6609a832013b9cdb0d81c0c997a426e20b94c93fee3fa1472916bb42c971"
+    },
+    {
+      "path": "drizzle/0001_initial.sql",
+      "bytes": 265,
+      "sha256": "9d0ce3a4104592ad945fa542a9a987544fd27f214e2214f15af1b9d1c38ea8f4"
+    },
+    {
+      "path": "drizzle/0002_office_server_state.sql",
+      "bytes": 585,
+      "sha256": "4d29ff0db230304f9079407a8405dea68e70776531ff6ccc631968b2d9d397eb"
+    },
+    {
+      "path": "drizzle/0003_add_layout_table.sql",
+      "bytes": 103,
+      "sha256": "943c9e088bf92dc79c9a9f8eabd2327a5adc80e1606ecaa1649dee003db0bba7"
+    },
+    {
+      "path": "drizzle/0004_add_coo_command_table.sql",
+      "bytes": 140,
+      "sha256": "6d436fb3fe8d41d050347a8f4ab72cfdb86dbed52663dcf238088519e5bc7d05"
+    },
+    {
+      "path": "drizzle/0005_char_commands_and_speech.sql",
+      "bytes": 319,
+      "sha256": "363752a6600f4b41b28b41dd9127e14ab9f397e05f6f3eb8449a38b2df1368cb"
+    },
+    {
+      "path": "drizzle/0006_char_command_coordinates.sql",
+      "bytes": 115,
+      "sha256": "93d6e73835cca313a24acf54becddd4ba15ec4599729ff543390bf70628a43b6"
+    },
+    {
+      "path": "drizzle/0007_add_scenes_table.sql",
+      "bytes": 316,
+      "sha256": "e584cc77f9e37715ddbdfba9038c0783c790d7a3c0ce41e708567e565c9cf639"
+    },
+    {
+      "path": "drizzle/0008_add_emoji_events_table.sql",
+      "bytes": 145,
+      "sha256": "a2e5ff02e4b25b6479a9c4f4a999c2816e5efbfe6ab03f5c8e0f865600dc1386"
+    },
+    {
+      "path": "drizzle/meta/_journal.json",
+      "bytes": 1236,
+      "sha256": "a51946558acb11251ed5badb139aebf34ab483094a6644c2f1ba4690c520a323"
+    },
+    {
+      "path": "icon.webp",
+      "bytes": 24952,
+      "sha256": "f6136882d4f0c6beca8d822b55adc8b515a96cf084259eed1858b85682b134f8"
+    },
+    {
+      "path": "package.github.json",
+      "bytes": 1201,
+      "sha256": "e84c55ca3b265f2ea69f773445895046919310f45945aeb7e49f89c9ccd4c93d"
+    },
+    {
+      "path": "package.json",
+      "bytes": 2214,
+      "sha256": "29322924fe43ea52675e13c0183293bedf057159d2de0345a74c5f2d795af709"
+    },
+    {
+      "path": "scripts/check-catalog-consistency.mjs",
+      "bytes": 3554,
+      "sha256": "647c7fd20259999090090cf1bad89f8e60373e29a1d916a55504269b864c75d9"
+    },
+    {
+      "path": "seed/seed.json",
+      "bytes": 121657,
+      "sha256": "61736739cb75184a878d3702d7dc7b5dcafe48eb7970afa67f262f31c0eef9e0"
+    },
+    {
+      "path": "seed/seed.sql",
+      "bytes": 69367,
+      "sha256": "b9d3a02e7218a560b6d320efd90bf8188a51ba54ac01d91ffd7b9dacfc2becce"
+    },
+    {
+      "path": "server/src/actions.ts",
+      "bytes": 62512,
+      "sha256": "8846ab7740a06c0ef8a8b4e33960dfe6a91b63849b8148f7f7711505104c87c5"
+    },
+    {
+      "path": "server/src/schema.ts",
+      "bytes": 5210,
+      "sha256": "eee8f408f15adaa04135c583c8f2095704ded293e6f9b4ec2934aa7cb1bb9dab"
+    },
+    {
+      "path": "server/tsconfig.json",
+      "bytes": 343,
+      "sha256": "5698f6c130a85287640ab69e8ea859d49aba21266333a68494afc52e92c335a5"
+    },
+    {
+      "path": "space.json",
+      "bytes": 233,
+      "sha256": "254d43551e3b758e32a007113fbc0a7f2ed9cef3e94e42fccff3047aeb20c086"
+    },
+    {
+      "path": "tsconfig.base.json",
+      "bytes": 635,
+      "sha256": "1000b5fb48cee172a53a1ad37c821330b3f48b227f4fc580070b393e1d80ba1f"
+    }
+  ]
+}
