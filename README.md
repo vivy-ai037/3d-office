@@ -1,5 +1,9 @@
 # 3d-office
 
+## 現行 Live 完整版（2026-12-29）
+
+`live-current/` 係由現行 3D Office Live 原封不動 export 嘅完整程式、資產同場景種子，係目前 source of truth；`3d-office-live-current.zip` 係同一份 package 嘅壓縮檔。還原同限制見 `live-current/README.md` 同 `live-current/EXPORT-REPORT.md`。Repo 根目錄舊 `index.html`／`server/` 係舊靜態版，唔好當現行 Live。
+
 Animal Crossing style 3D office — 一個以 Three.js 製作、可喺瀏覽器直接開啟嘅 3D 辦公室，附建置模式同可選嘅共享伺服器。
 
 ## 本機運行（local）
