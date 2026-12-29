@@ -2205,7 +2205,11 @@ var CATALOG={
   tree:{name:'樹',cat:'裝飾',w:2,d:2,h:2.7,color:0x5dbb63,interact:'look',effect:'心情+',use:'around'},
   sakura:{name:'櫻花樹',cat:'裝飾',w:2,d:2,h:2.7,color:0xf2a7c3,interact:'look',effect:'心情+',use:'around'},
   bench:{name:'長椅',cat:'休息',w:4,d:1,h:0.75,color:0xa9744f,interact:'sit',effect:'休息+',use:'front'},
-  flowerbed:{name:'花圃',cat:'裝飾',w:3,d:2,h:0.45,color:0xef8fb5,interact:'look',effect:'心情+',use:'around'}
+  flowerbed:{name:'花圃',cat:'裝飾',w:3,d:2,h:0.45,color:0xef8fb5,interact:'look',effect:'心情+',use:'around'},
+  pooltable:{name:'撞球枱',cat:'娛樂',w:6,d:3,h:0.85,color:0x2e8b6e,interact:'play',effect:'娛樂+',use:'around'},
+  smallbed:{name:'細床',cat:'休息',w:2,d:4,h:0.55,color:0x8ec9e8,interact:'sleep',effect:'休息+',use:'front'},
+  fridge:{name:'雪櫃',cat:'功能',w:2,d:2,h:1.8,color:0xdff0f2,interact:'use',effect:'食物+',use:'front'},
+  printer:{name:'打印機',cat:'工作',w:2,d:2,h:1.0,color:0x93a8b8,interact:'use',effect:'文件+',use:'front'}
 };
 var FLOOR_MATS={wood:{name:'木地板',color:0xe3b87e},tile:{name:'瓷磚',color:0xdff0f2},
   carpet:{name:'地氈地板',color:0xb8d8c8},grass:{name:'草地',color:0x8fd07a}};
@@ -2560,7 +2564,8 @@ var FURNITURE_ACTIVITY={
   desk:'工作中',chair:'休息中',meeting:'開會中',taskboard:'睇任務板',
   shelf:'睇書中',whiteboard:'寫白板中',sofa:'休息中',coffeetable:'休息中',
   coffeemachine:'沖咖啡中',beanbag:'休息中',plant:'賞植物中',painting:'賞畫中',tree:'賞樹中',sakura:'賞櫻中',bench:'坐長椅休息中',flowerbed:'賞花中',
-  maneki:'招財中',tv:'睇電視中',gacha:'玩扭蛋中',water:'飲水中',storage:'整理中'
+  maneki:'招財中',tv:'睇電視中',gacha:'玩扭蛋中',water:'飲水中',storage:'整理中',
+  pooltable:'打撞球中',smallbed:'瞓覺休息中',fridge:'拎嘢飲中',printer:'打印文件中'
 };
 function furnitureUseCells(it){
   var c=CATALOG[it.type];if(!c)return[];
@@ -2752,6 +2757,32 @@ function buildItemMesh(it){
     B(W*0.8,c.h*0.55,D*0.8,c.color,0,c.h*0.28,0,{round:0.05});
     sph(g,0.42,0xdff4f7,0,c.h*0.78,0);
     sph(g,0.13,0xf6c453,-0.15,c.h*0.68,0.18);sph(g,0.13,0x5fb8a6,0.16,c.h*0.72,0.14);
+  }else if(it.type==='pooltable'){
+    B(W,0.14,D,0x6b5138,0,c.h-0.07,0,{round:0.04});
+    B(W-0.24,0.06,D-0.24,c.color,0,c.h+0.01,0,{round:0.02});
+    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(s){
+      B(0.14,c.h-0.14,0.14,0x543e2a,s[0]*(W/2-0.18),(c.h-0.14)/2,s[1]*(D/2-0.18));});
+    [[-0.9,0xffffff],[-0.45,0xf6c453],[0,0xef6f6c],[0.45,0x3b4a5a],[0.9,0x5fb8a6]].forEach(function(b,i){
+      sph(g,0.07,b[1],b[0],c.h+0.1,(i%2?0.18:-0.15),{cast:false});});
+  }else if(it.type==='smallbed'){
+    B(W,0.28,D,0xa9744f,0,0.2,0,{round:0.04});
+    B(W-0.12,0.2,D-0.12,0xffffff,0,0.42,0,{round:0.05});
+    B(W-0.12,0.1,D*0.58,c.color,0,0.5,D*0.18,{round:0.04});
+    B(W*0.72,0.14,0.42,0xfff3d6,0,0.55,-D/2+0.34,{round:0.06});
+    B(W,0.85,0.1,0xa9744f,0,0.62,-D/2+0.05,{round:0.04});
+  }else if(it.type==='fridge'){
+    B(W*0.88,c.h,D*0.88,c.color,0,c.h/2,0,{round:0.05});
+    B(W*0.8,0.05,0.04,0x93a8b8,0,c.h*0.66,D*0.45);
+    B(0.05,0.55,0.05,0x5f7382,W*0.34,c.h*0.52,D*0.47);
+    B(0.05,0.34,0.05,0x5f7382,W*0.34,c.h*0.8,D*0.47);
+    B(0.3,0.4,0.03,0xf6c453,-W*0.18,c.h*0.78,D*0.45,{cast:false});
+  }else if(it.type==='printer'){
+    B(W*0.9,c.h*0.72,D*0.85,c.color,0,c.h*0.42,0,{round:0.05});
+    B(W*0.78,0.1,D*0.7,0x5f7382,0,c.h*0.83,-0.04,{round:0.03});
+    B(0.62,0.03,0.8,0xffffff,0,c.h*0.9,0.18,{cast:false});
+    B(W*0.7,0.16,0.06,0x3b4a5a,0,c.h*0.58,D*0.44);
+    B(0.34,0.1,0.03,0x8ec9e8,-W*0.16,c.h*0.58,D*0.48,{cast:false});
+    sph(g,0.045,0x5dbb63,W*0.24,c.h*0.58,D*0.48,{cast:false});
   }else{
     B(W*0.88,c.h,D*0.88,c.color,0,c.h/2,0,{round:0.05});
     B(W*0.7,0.08,D*0.7,0xffffff,0,c.h+0.02,0,{round:0.03});
