@@ -99,7 +99,8 @@ type LayoutItem = {
     | "plant" | "bookshelf" | "rug" | "lamp" | "tv" | "whiteboard"
     | "fridge" | "counter" | "tree" | "decor"
     | "glasswall" | "door" | "pillar" | "stairs" | "railing" | "curtain" | "bed" | "wardrobe" | "armchair" | "piano" | "sink" | "toilet" | "bathtub" | "aquarium" | "fireplace" | "vending" | "screen" | "painting" | "mirror" | "clock"
-    | "pooltable" | "smallbed" | "printer" | "cat_chair";
+    | "pooltable" | "smallbed" | "printer" | "cat_chair"
+    | "nook_lamp" | "nook_coffee" | "nook_planter" | "nook_journal";
   label: string;
   x: number;
   z: number;

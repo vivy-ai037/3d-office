@@ -113,8 +113,8 @@ check("context menu prevented on canvas",
 check("wheel handler non-passive + preventDefault (no page scroll)",
   src.includes("{capture:true,passive:false}")
   && /addEventListener\('wheel'[\s\S]{0,400}e\.preventDefault\(\)/.test(src));
-check("mouse-only layer (touch untouched)",
-  src.includes("e.pointerType!=='mouse'"));
+check("mouse+pen layer (touch untouched)",
+  src.includes("e.pointerType!=='mouse'&&e.pointerType!=='pen'"));
 check("touch handled only by touchCamera",
   src.includes("controls.touches={ONE:null,TWO:null}") && src.includes("touch.start(e,") && src.includes("touch.move(e)"));
 check("mouseButtons pan fallback mapping",

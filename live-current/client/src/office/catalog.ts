@@ -7,7 +7,7 @@
 // changing it here requires the matching server BM_CATALOG_SIZE edit
 // plus a consistency-check run, or the two sides drift.
 //
-// Contract kept by scripts/check-catalog-consistency.mjs: the 64
+// Contract kept by scripts/check-catalog-consistency.mjs: the 68
 // kind ids (in order), categories and w/d footprints must match the
 // server enum / BM_CATALOG / BM_CATALOG_SIZE size lock in
 // server/src/actions.ts and the bmBuildAdded builders in scene.ts.
@@ -97,14 +97,27 @@ export const BM_KINDS: Record<string, BuildKindSpec> = {
   painting:{label:'畫',w:1.5,d:0.5,cat:'佈置'},
   mirror:{label:'鏡',w:1,d:0.5,cat:'佈置'},
   clock:{label:'掛鐘',w:1,d:0.5,cat:'佈置'},
-  telescope:{label:'望遠鏡',w:1,d:1,cat:'佈置'}
+  telescope:{label:'望遠鏡',w:1,d:1,cat:'佈置'},
+  nook_lamp:{label:'蘑菇枱燈',w:0.5,d:0.5,cat:'佈置'},
+  nook_coffee:{label:'咖啡杯',w:0.5,d:0.5,cat:'佈置'},
+  nook_planter:{label:'盆栽',w:0.5,d:0.5,cat:'佈置'},
+  nook_journal:{label:'記事簿',w:0.5,d:0.5,cat:'佈置'}
 };
 
 /* kinds with no floor collision: underlays and wall decor can sit
    under / against other pieces; everything else is solid and build
    mode will not let it overlap another solid piece or a wall */
-export const BM_NONSOLID: Record<string, 1> ={floor:1,floor_oak:1,floor_dark:1,floor_white:1,floor_marble:1,floor_tatami:1,floor_stone:1,floor_grass:1,floor_sand:1,floor_concrete:1,floor_carpet:1,rug:1,curtain:1,painting:1,mirror:1,clock:1,pendant_light:1,sign:1,decor:1};
+export const BM_NONSOLID: Record<string, 1> ={floor:1,floor_oak:1,floor_dark:1,floor_white:1,floor_marble:1,floor_tatami:1,floor_stone:1,floor_grass:1,floor_sand:1,floor_concrete:1,floor_carpet:1,rug:1,curtain:1,painting:1,mirror:1,clock:1,pendant_light:1,sign:1,decor:1,
+  nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
 export const BM_FLOOR_KIND: Record<string, 1> ={floor:1,floor_oak:1,floor_dark:1,floor_white:1,floor_marble:1,floor_tatami:1,floor_stone:1,floor_grass:1,floor_sand:1,floor_concrete:1,floor_carpet:1};
+
+/* Desk-nook props (2026-12-31): small GLB ornaments that sit ON a
+   desk / table / counter surface (height derived from the host
+   piece under them, never stored) or on the floor. Nonsolid so
+   they may overlap their host; fine 0.25m snap so several can
+   share one desktop. Footprint is one build cell (0.5x0.5,
+   size-locked); the GLB itself renders at its authored size. */
+export const BM_DESK_PROP: Record<string, 1> ={nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
 
 /* Kinds that snap on the fine half-cell lattice (thin pieces whose
    centre lands on a .25 offset at wall corners). */

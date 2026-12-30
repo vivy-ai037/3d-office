@@ -66,8 +66,43 @@ export function touchCamera(T, canvas, camera, controls, interrupt) {
   return {start,move,end,reset,get mode(){return mode},get moved(){return moved}}
 }
 
-// Only an intentional edit should consume the camera gesture.
-export function editDrag(pick,selected,isFloor,alt) {
+// Ground layers cover the indoor floor: floor tiles, the big
+// 'room' plate and rugs. Pressing one must rotate the camera even
+// when it is the selected piece (2026-12-30: indoors the selected
+// room plate swallowed every drag, so the view would not turn);
+// Alt+drag is the deliberate move for a ground layer.
+export function isGroundKind(kind) {
+  return kind==='room'||kind==='rug'||/^floor(_|$)/.test(kind||'')
+}
+
+// Only an intentional edit should consume the camera gesture:
+// a resize handle, or dragging the already-selected non-ground
+// piece. Everything else (empty ground, floor/room/rug, an
+// unselected piece) is a camera rotate; a short click selects.
+export function editDrag(pick,selected,isGround,alt) {
   if(!pick?.item)return false
-  return !!pick.handle || (selected===pick.item.id && (!isFloor(pick.item.kind)||alt))
+  return !!pick.handle || (selected===pick.item.id && (!isGround(pick.item.kind)||alt))
+}
+
+// Single pointer-routing decision for mouse / pen / touch, normal
+// and build mode. Returns who owns the drag:
+//   'pan'            right/middle/Shift+left (mouse & pen)
+//   'rotate-pending' drag past the threshold rotates; a short
+//                    click keeps its pick/select/confirm meaning
+//   'piece'          build drag moves/resizes the selected piece
+//   'ghost-drag'     touch drag moves the placement ghost
+//   'ghost-pending'  desktop ghost: short click confirms/aims,
+//                    drag rotates (press must not place at once)
+//   'rotate'         touch orbit (threshold inside touchCamera)
+export function pointerRoute(o) {
+  const {build,ghost,ghostHit,pick,selected,alt,button,shift,pointerType}=o
+  if(pointerType!=='touch'&&(button===1||button===2||(button===0&&shift)))
+    return 'pan'
+  if(!build)return pointerType==='touch'?'rotate':'rotate-pending'
+  if(ghost){
+    if(pointerType==='touch')return ghostHit?'ghost-drag':'rotate'
+    return 'ghost-pending'
+  }
+  return editDrag(pick,selected,isGroundKind,alt)?'piece'
+    :(pointerType==='touch'?'rotate':'rotate-pending')
 }

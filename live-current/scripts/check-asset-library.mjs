@@ -12,7 +12,10 @@ for(const a of C){
  const payload=JSON.parse(readFileSync(new URL('../server/src/assets/furniture/'+a.id+'.ts',import.meta.url),'utf8').match(/payload = (.*);/)[1])
  assert.deepEqual(gunzipSync(Buffer.from(payload.chunk,'base64')),buf)
  const j=JSON.parse(buf.subarray(20,20+buf.readUInt32LE(12)))
- assert(j.materials.every(m=>m.pbrMetallicRoughness.baseColorFactor))
+ // Colour comes from baseColorFactor or COLOR_0 vertex colours
+ // (desk-nook props); a material with neither would render plain.
+ assert(j.materials.every(m=>m.pbrMetallicRoughness.baseColorFactor||
+   j.meshes.every(mesh=>mesh.primitives.every(pr=>pr.attributes.COLOR_0!==undefined))))
  assert(j.accessors.every(a=>a.count>0))
  assert(assetFits(a,{kind:a.kind,w:a.w,d:a.d}))
  assert(!assetFits(a,{kind:a.kind,w:a.w+.5,d:a.d}))

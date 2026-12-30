@@ -36,7 +36,7 @@ import { CEO_AVATAR, COO_AVATAR, CCO_VIVY_AVATAR } from "../assets/avatars-data"
 import { OFFICE_PALETTE as C, SKY_STOPS as skyStops } from "./palette";
 import {
   BM_KINDS, BM_NONSOLID, BM_FLOOR_KIND, BM_TABS,
-  BM_FINE, BM_FLOOR_REQ
+  BM_FINE, BM_FLOOR_REQ, BM_DESK_PROP
 } from "./catalog";
 import { ACTOR_DEFS } from "./actors";
 import { DEFAULT_LAYOUT_ITEMS } from "./default-layout";
@@ -59,14 +59,14 @@ const VIVY_GLB_SHA256 =
 
 const THREE = { ...THREE_NS, OrbitControls, GLTFLoader, RoundedBoxGeometry };
 
-import {ensureBaseMaps} from './baseMaps.js';
-import {touchCamera,editDrag} from './camera.js';
-import {dashboard, quotaColor as selectedColor} from './dashboard.js';
-import {guestLayer} from './guests.js';
-import {wardrobe} from './wardrobe.js';
-import {assetLibrary} from './assetLibrary.js';
-import {floorBatches} from './floorBatches.js';
-import {fitAvatar} from './autoRig.js';
+import { ensureBaseMaps } from './baseMaps.js';
+import { touchCamera, isGroundKind, pointerRoute } from './camera.js';
+import { dashboard, quotaColor as selectedColor } from './dashboard.js';
+import { guestLayer } from './guests.js';
+import { wardrobe } from './wardrobe.js';
+import { assetLibrary } from './assetLibrary.js';
+import { floorBatches } from './floorBatches.js';
+import { fitAvatar } from './autoRig.js';
 export function initOffice(api) {
 const looks=wardrobe({});
 
@@ -383,15 +383,31 @@ container.addEventListener('contextmenu',function(e){
      the scene (build mode already prevented it; now everywhere) */
   if(e.target===renderer.domElement)e.preventDefault();
 },true);
+/* Start a rotate-pending gesture from the build handlers too:
+   build empty/floor/room/rug drags and desktop ghost drags rotate
+   through this same layer instead of relying on OrbitControls
+   (whose enabled flag a piece drag can leave false). A short
+   click (never crossed the threshold) runs shortClick instead:
+   select the tapped piece, or confirm/aim the ghost. */
+function camStartRotate(e,build,shortClick){
+  camGesture={mode:'rotate-pending',pointerId:e.pointerId,
+    button:e.button,startX:e.clientX,startY:e.clientY,
+    lastX:e.clientX,lastY:e.clientY,
+    t0:performance.now(),build:!!build,moved:false,
+    shortClick:shortClick||null};
+  e.stopPropagation();
+}
 container.addEventListener('pointerdown',function(e){
-  if(e.pointerType!=='mouse'||e.target!==renderer.domElement)return;
+  if((e.pointerType!=='mouse'&&e.pointerType!=='pen')
+    ||e.target!==renderer.domElement)return;
   var build=typeof bmOpen!=='undefined'&&!!bmOpen;
   var mode=camGestureMode(e.button,e.shiftKey,build);
-  if(!mode)return; /* build left-drag: existing handlers own it */
+  if(!mode)return; /* build left-drag: build handler routes it
+     (piece drag, or camStartRotate for empty/floor/ghost) */
   camGesture={mode:mode,pointerId:e.pointerId,button:e.button,
     startX:e.clientX,startY:e.clientY,
     lastX:e.clientX,lastY:e.clientY,
-    t0:performance.now(),build:build,moved:false};
+    t0:performance.now(),build:build,moved:false,shortClick:null};
   if(mode==='pan'){
     camAnim=null;
     e.preventDefault();e.stopPropagation();
@@ -428,6 +444,14 @@ function camGestureEnd(e){
   var g=camGesture;
   if(!g||e.pointerId!==g.pointerId)return;
   camGesture=null;
+  /* short click in build mode: select / confirm / aim, no rotate */
+  if(g.shortClick&&!g.moved)g.shortClick(e);
+  /* self-heal: a piece/ghost drag that ended off-window must not
+     leave OrbitControls disabled for the next empty-ground drag */
+  if(typeof bmDrag==='undefined'||!bmDrag){
+    if(typeof bmGhostDrag==='undefined'||!bmGhostDrag)
+      controls.enabled=true;
+  }
   /* build mode short right-click still cancels/deselects, exactly
      as before right-drag became pan */
   if(g.build&&g.button===2&&!g.moved
@@ -488,6 +512,9 @@ window.__officeCameraDebug=function(){
       right:controls.mouseButtons.RIGHT},
     touches:{one:controls.touches.ONE,two:controls.touches.TWO},
     gesture:camGesture?camGesture.mode:null,
+    controlsEnabled:controls.enabled,
+    selectedId:typeof bmSelectedId!=='undefined'?bmSelectedId:null,
+    ghost:typeof bmGhost!=='undefined'&&!!bmGhost,
     buildOpen:typeof bmOpen!=='undefined'&&!!bmOpen};
 };
 var lastLayout='';
@@ -3370,9 +3397,33 @@ function previewCeo(announce,instant){ /* announce kept for callers; no canned s
 document.querySelectorAll('#charDock .charItem').forEach(function(item){
   var b=item.querySelector('button[data-char]');
   if(!b)return;
-  /* one handler for the whole item: avatar button clicks bubble up,
-     and the name label below is pointer-events:auto (office.css) */
+  /* Avatar + name label are one tap target (2026-12-31 Leo: Vivy
+     icon click had no reaction). A pointer tap handler runs beside
+     the click handler so the focus still fires if the synthetic
+     click is swallowed (pointer capture left on the canvas by a
+     camera drag, an overlay eating the click, touch quirks); the
+     click that follows a handled tap is suppressed so focus runs
+     exactly once, and keyboard Enter/Space still goes through
+     click. A press that travels >10px or lasts >600ms is a drag,
+     never a focus tap. */
+  var tap=null,suppressClickUntil=0;
+  item.addEventListener('pointerdown',function(e){
+    tap={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};
+    e.stopPropagation();
+  });
+  item.addEventListener('pointerup',function(e){
+    if(!tap||e.pointerId!==tap.id)return;
+    var dx=e.clientX-tap.x,dy=e.clientY-tap.y;
+    var quick=performance.now()-tap.t<=600;
+    tap=null;
+    if(dx*dx+dy*dy>100||!quick)return;
+    suppressClickUntil=performance.now()+700;
+    panel.classList.remove('open');
+    focusChar(b.dataset.char);
+  });
+  item.addEventListener('pointercancel',function(){tap=null;});
   item.addEventListener('click',function(){
+    if(performance.now()<suppressClickUntil)return;
     panel.classList.remove('open');
     focusChar(b.dataset.char);
   });
@@ -3528,7 +3579,7 @@ function ecsSyncBuildItem(item,group,base){
     ecsBuildIds[item.id]=id;
   }
   ecsWorld.addComponent(id,'Transform',
-    {x:item.x,y:(base?base.baseY:0)+bmGroundY(item.x,item.z),
+    {x:item.x,y:(base?base.baseY:0)+bmItemY(item),
      z:item.z,rot:item.rot});
   ecsWorld.addComponent(id,'Footprint',{w:item.w,d:item.d});
   ecsWorld.addComponent(id,'Kind',item.kind);
@@ -3579,6 +3630,10 @@ window.__officeECS=function(){
    scripts/check-catalog-consistency.mjs fails if the lists drift. */
 /* BM_KINDS / BM_NONSOLID / BM_FLOOR_KIND: data in catalog.ts */
 function bmIsFloorKind(k){return !!BM_FLOOR_KIND[k];}
+/* Ground for pointer routing: floor tiles + room plate + rug.
+   Dragging ground rotates the camera (Alt+drag moves it); see
+   isGroundKind/pointerRoute in camera.js. */
+function bmIsGroundKind(k){return isGroundKind(k);}
 /* A grass tile is outdoor ground, not an indoor floor: indoor pieces
    may not stand on it (they still need a real floor / room / plate). */
 function bmIsSupportFloor(o){
@@ -3710,10 +3765,38 @@ function bmSnapFor(item,v){
   var k=item&&item.kind;
   /* floor tiles snap on their own 2m lattice so they tile edge to edge */
   if(bmIsFloorKind(k)){var fs=item.w||2;return Math.round(v/fs)*fs;}
-  var step=BM_FINE[k]?BM_CELL/2:BM_CELL;
+  var step=(BM_FINE[k]||BM_DESK_PROP[k])?BM_CELL/2:BM_CELL;
   return Math.round(v/step)*step;
 }
 function bmClamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+/* Desk-nook props (2026-12-31): a prop's height is derived, never
+   stored — the highest desk/table/counter top under its centre, or
+   the floor. Save/reload therefore keeps the exact height, moving
+   the host desk re-seats the prop, and standard/lite switching
+   cannot shift a placed prop. Heights are the builders' top
+   surfaces (desk/workstation slab 0.82+0.05, table 0.8+0.045,
+   counter 1.0+0.04, reception 1.07+0.045, bookshelf 2.0,
+   wardrobe 2.155, fridge 1.9) plus the built-in pieces' authored
+   tops (CEO desk 1.045, COO desk 1.01, collab table 0.97,
+   coffee table 0.555, coffee counter 1.1). */
+var BM_SURFACE_Y={desk:0.87,workstation:0.87,table:0.845,counter:1.04,
+  reception_counter:1.115,bookshelf:2.0,wardrobe:2.155,fridge:1.9};
+var BM_SURFACE_EXIST_Y={ceoDesk:1.045,leoDesk:1.01,collabTable:0.97,
+  coffeeTable:0.555,coffeeCounter:1.1};
+function bmSurfaceY(item){
+  var best=0;
+  for(var i=0;i<bmItems.length;i++){
+    var o=bmItems[i];
+    if(o===item||o.hidden||o.id===item.id)continue;
+    var y=o.exist?BM_SURFACE_EXIST_Y[o.exist]:BM_SURFACE_Y[o.kind];
+    if(y===undefined||y<=best)continue;
+    if(bmPointInRect(item.x,item.z,o,-0.02))best=y;
+  }
+  return best;
+}
+function bmItemY(item){
+  return bmGroundY(item.x,item.z)+(BM_DESK_PROP[item.kind]?bmSurfaceY(item):0);
+}
 
 /* --- build an added piece in 3D from kind + size ---
    opts.preview (catalogue thumbnail / placement ghost) builds the
@@ -3723,6 +3806,10 @@ function bmBuildAdded(item,opts){
   var g=new THREE.Group(),w=item.w,d=item.d;
   // Shared GLB geometry is never given to thumbnail/ghost disposal.
   if(!preview){
+    /* desk-nook props render through the InstancedMesh batch
+       (bmSyncPropBatches); the per-item group stays empty so
+       selection/drag still have a transform to drive */
+    if(library.meshFor(item))return g;
     const model=library.model(item);
     if(model){g.add(model);return g;}
   }
@@ -4504,6 +4591,37 @@ function bmBuildAdded(item,opts){
     box(g,w,0.035,d,0xf2c4a0,0,0.02,0,{cast:false,rough:0.95});
     box(g,Math.max(0.2,w-0.5),0.04,Math.max(0.2,d-0.5),0xfbe3cb,0,0.025,0,
       {cast:false,rough:0.95});
+  }else if(item.kind==='nook_lamp'){
+    /* procedural fallback at the GLB's authored size (0.25x0.306x0.25)
+       for the catalogue thumbnail, placement ghost, and any moment
+       the GLB is still loading or failed — the scene never breaks */
+    cyl(g,0.085,0.1,0.03,0xf2e3c8,0,0.015,0,{rough:0.6});
+    cyl(g,0.028,0.04,0.13,0xf7ead2,0,0.095,0,{rough:0.6});
+    sph(g,0.125,0xe56a6a,0,0.21,0,{sy:0.78,rough:0.5});
+    sph(g,0.03,0xfff3d6,0.05,0.27,0.08,{cast:false});
+    sph(g,0.022,0xfff3d6,-0.07,0.24,0.06,{cast:false});
+  }else if(item.kind==='nook_coffee'){
+    cyl(g,0.072,0.072,0.012,0xd8b98a,0,0.006,0,{rough:0.7});
+    cyl(g,0.052,0.04,0.075,0xfff8ee,0,0.05,0,{rough:0.35});
+    cyl(g,0.046,0.046,0.008,0x6b4232,0,0.088,0,{cast:false,rough:0.4});
+    var ear=new THREE.Mesh(new THREE.TorusGeometry(0.032,0.009,10,20),
+      mat(0xfff8ee,0.35));
+    ear.position.set(0.062,0.055,0);ear.castShadow=true;g.add(ear);
+  }else if(item.kind==='nook_planter'){
+    cyl(g,0.075,0.058,0.11,0xe08a6d,0,0.055,0,{rough:0.8});
+    cyl(g,0.08,0.08,0.025,0xc96f52,0,0.115,0,{rough:0.8});
+    for(var pi2=0;pi2<7;pi2++){var pa=pi2/7*Math.PI*2;
+      var leaf2=sph(g,0.045,pi2%2?0x5dbb63:0x74c96e,
+        Math.sin(pa)*0.045,0.17,Math.cos(pa)*0.045,
+        {sx:0.55,sy:1.25,sz:0.55,rough:0.85});
+      leaf2.rotation.set(Math.cos(pa)*0.55,pa,-Math.sin(pa)*0.55);}
+    sph(g,0.042,0x8fd07a,0,0.215,0,{sy:1.3,rough:0.85});
+  }else if(item.kind==='nook_journal'){
+    box(g,0.243,0.026,0.198,0x5da8d8,0,0.013,0,{round:0.008,rough:0.65});
+    box(g,0.225,0.012,0.182,0xfff8ee,0.004,0.026,0,{round:0.005,rough:0.9});
+    var pencil=cyl(g,0.007,0.007,0.17,0xf6c453,0.02,0.04,0.02,
+      {rz:Math.PI/2,rough:0.6});
+    pencil.rotation.y=0.5;
   }
   return g;
 }
@@ -5182,7 +5300,8 @@ window.__officeReachTest=function(who,v){
 var CONTACT_SHADOW_CAP=220,CONTACT_SHADOW_OPACITY=0.2;
 var CONTACT_SHADOW_SKIP={room:1,wall:1,doorwall:1,glasswall:1,door:1,
   pillar:1,stairs:1,railing:1,curtain:1,rug:1,pendant_light:1,
-  painting:1,mirror:1,clock:1,sign:1,decor:1};
+  painting:1,mirror:1,clock:1,sign:1,decor:1,
+  nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
 var contactShadowGroup=new THREE.Group();
 contactShadowGroup.name='contactShadows';office.add(contactShadowGroup);
 var contactShadowPool=[];
@@ -5227,6 +5346,71 @@ window.__officeContactShadowDebug=function(){
   return{cap:CONTACT_SHADOW_CAP,opacity:CONTACT_SHADOW_OPACITY,
     active:contactShadowGroup.userData.active||0,
     pool:contactShadowPool.length};
+};
+/* Desk-nook InstancedMesh batches: one draw call per prop kind
+   (per variant), however many are placed. Geometry/material are
+   the cached GLB's own (vertex colours untouched, authored size —
+   matrices carry translation + Y rotation only, never scale).
+   Batches are pooled and only their instance matrices/count are
+   rewritten on layout changes and drags; a kind whose GLB has not
+   loaded (or failed) simply has no batch and its items render the
+   procedural fallback group instead. */
+var propBatchGroup=new THREE.Group();propBatchGroup.name='deskNookBatches';
+office.add(propBatchGroup);
+var propBatches={}; /* assetId -> {mesh,capacity} */
+var propBatchStats={batches:0,instances:0};
+var _propM=new THREE.Matrix4(),_propQ=new THREE.Quaternion(),
+    _propE=new THREE.Euler(),_propV=new THREE.Vector3(),
+    _propS=new THREE.Vector3(1,1,1);
+function bmSyncPropBatches(){
+  var byAsset={};
+  bmItems.forEach(function(item){
+    if(item.hidden||item.exist||!BM_DESK_PROP[item.kind])return;
+    var m=library.meshFor(item);
+    if(!m)return;
+    (byAsset[m.id]=byAsset[m.id]||{mesh:m,items:[]}).items.push(item);
+  });
+  var batches=0,instances=0;
+  Object.keys(byAsset).forEach(function(id){
+    var entry=byAsset[id],items=entry.items;
+    var batch=propBatches[id];
+    if(!batch||batch.capacity<items.length||
+       batch.mesh.geometry!==entry.mesh.geometry){
+      if(batch){propBatchGroup.remove(batch.mesh);batch.mesh.dispose();}
+      var capacity=Math.max(16,items.length);
+      var im=new THREE.InstancedMesh(entry.mesh.geometry,
+        entry.mesh.material,capacity);
+      im.castShadow=true;im.receiveShadow=true;
+      im.name='deskNook:'+id;
+      im.raycast=function(){}; /* build picks go through hit planes */
+      propBatchGroup.add(im);
+      batch=propBatches[id]={mesh:im,capacity:capacity};
+    }
+    items.forEach(function(item,i){
+      _propE.set(0,item.rot*Math.PI/180,0);
+      _propQ.setFromEuler(_propE);
+      _propV.set(item.x,bmItemY(item),item.z);
+      _propM.compose(_propV,_propQ,_propS);
+      batch.mesh.setMatrixAt(i,_propM);
+    });
+    batch.mesh.count=items.length;
+    batch.mesh.visible=items.length>0;
+    batch.mesh.instanceMatrix.needsUpdate=true;
+    batch.mesh.computeBoundingSphere();
+    batches++;instances+=items.length;
+  });
+  Object.keys(propBatches).forEach(function(id){
+    if(!byAsset[id]){propBatches[id].mesh.count=0;
+      propBatches[id].mesh.visible=false;}
+  });
+  propBatchStats={batches:batches,instances:instances};
+}
+window.__officePropDebug=function(){
+  return{batches:propBatchStats.batches,
+    instances:propBatchStats.instances,variant:library.variant,
+    items:bmItems.filter(function(i){return BM_DESK_PROP[i.kind]&&!i.hidden;})
+      .map(function(i){return{id:i.id,kind:i.kind,x:i.x,z:i.z,rot:i.rot,
+        y:bmItemY(i),surface:bmSurfaceY(i),asset:library.key(i)};})};
 };
 function bmApplyToScene(){
   instanceFloors.clear();
@@ -5290,6 +5474,7 @@ function bmApplyToScene(){
     if(!seen[id]){office.remove(bmAddedGroups[id].group);delete bmAddedGroups[id];}
   });
   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!bmOpen);
+  bmSyncPropBatches();
   library.refresh(bmItems);
   doorSyncFromLayout();
   bmSyncContactShadows();
@@ -5403,7 +5588,7 @@ function bmSyncHitPlanes(){
       plane.userData.bmItemId=item.id;
       bmHitPlanes[item.id]=plane;bmHitGroup.add(plane);
     }
-    plane.position.set(item.x,0.045+bmGroundY(item.x,item.z),item.z);
+    plane.position.set(item.x,0.045+bmItemY(item),item.z);
     plane.rotation.y=item.rot*Math.PI/180;
     plane.scale.set(item.w,1,item.d);
   });
@@ -5430,7 +5615,7 @@ function bmSyncSelection(){
   var item=bmOpen?bmSelected():null;
   bmSelGroup.visible=!!item;
   if(!item)return;
-  bmSelGroup.position.set(item.x,bmGroundY(item.x,item.z),item.z);
+  bmSelGroup.position.set(item.x,bmItemY(item),item.z);
   bmSelGroup.rotation.y=item.rot*Math.PI/180;
   var fill=new THREE.Mesh(bmUnitPlane,bmFillMat);
   fill.scale.set(item.w,1,item.d);fill.position.y=0.075;fill.renderOrder=4;
@@ -6967,7 +7152,7 @@ function bmGhostRefresh(){
     g.reason=bmPlacementReason(t);
     g.ok=!g.reason;
   }
-  g.group.position.set(g.x,bmGroundY(g.x,g.z),g.z);
+  g.group.position.set(g.x,bmItemY(t),g.z);
   g.group.rotation.y=g.rot*Math.PI/180;
   g.mats.forEach(function(m){if(m.color)m.color.setHex(g.ok?m.userData.orig:0xff8080);});
   if(g.outlineMat){g.outlineMat.color.setHex(g.ok?0x2e7d4f:0xc0392b);
@@ -7183,7 +7368,14 @@ function bmPick(e){
     while(node&&!node.userData.bmItemId)node=node.parent;
     if(!node)continue;
     var item=bmItems.find(function(it){return it.id===node.userData.bmItemId;});
-    if(item&&!item.hidden)return{item:item};
+    if(!item||item.hidden)continue;
+    /* a faded near-wall is see-through indoors: it must not
+       swallow the press meant for the floor behind it */
+    if((item.kind==='wall'||item.kind==='doorwall'
+        ||item.kind==='glasswall')
+      &&nearWallUnits.some(function(u){
+        return u.id===item.id&&u.cur<0.5;}))continue;
+    return{item:item};
   }
   return null;
 }
@@ -7266,22 +7458,31 @@ container.addEventListener('pointerdown',function(e){
     return;
   }
   if(bmGhost){
-    if(bmIsDesktop()&&e.pointerType==='mouse'){
-      /* LifeAfter-style: ghost follows the cursor, left click
-         confirms placement (door: click a wall to aim, click
-         again / E to install) */
-      e.preventDefault();e.stopPropagation();
-      if(bmGhost.kind==='door'){
-        var pk0=bmPick(e);
-        var wall0=pk0&&pk0.item
-          &&(pk0.item.kind==='wall'||pk0.item.kind==='doorwall')
-          ?pk0.item:null;
-        if(wall0&&bmGhost.doorWall!==wall0){
-          bmGhost.doorWall=wall0;bmGhostRefresh();return;
+    if(e.pointerType==='mouse'||e.pointerType==='pen'){
+      /* LifeAfter-style: ghost follows the cursor, a short left
+         click confirms placement (door: click a wall to aim,
+         click again / E to install). The press itself must not
+         place: dragging past the threshold rotates the camera
+         with the ghost untouched (2026-12-30 indoor report). */
+      e.preventDefault();
+      camAnim=null;
+      camStartRotate(e,true,function(up){
+        if(!bmGhost)return;
+        if(bmGhost.kind==='door'){
+          var pk0=bmPick(up);
+          var wall0=pk0&&pk0.item
+            &&(pk0.item.kind==='wall'||pk0.item.kind==='doorwall')
+            ?pk0.item:null;
+          if(wall0&&bmGhost.doorWall!==wall0){
+            bmGhost.doorWall=wall0;bmGhostRefresh();return;
+          }
+          if(!wall0&&!bmGhost.doorWall){bmGhostRefresh();return;}
+        }else{
+          var gf0=bmFloorPoint(up);
+          if(gf0)bmGhostMoveAt(gf0.x,gf0.z);
         }
-        if(!wall0&&!bmGhost.doorWall){bmGhostRefresh();return;}
-      }
-      bmGhostConfirm();
+        bmGhostConfirm();
+      });
       return;
     }
     if(bmGhostDrag){ /* second finger: hand both to the camera —
@@ -7323,11 +7524,27 @@ container.addEventListener('pointerdown',function(e){
   if(bmDrag){bmEndDrag();return;} /* second finger: hand both to
      the camera (pan/pinch), piece stays where it is */
   var pick=bmPick(e);
-  if(!editDrag(pick,bmSelectedId,bmIsFloorKind,e.altKey)){
-    bmEmptyDown=[e.clientX,e.clientY,pick?.item?.id??null,e.pointerId];
+  var route=pointerRoute({build:true,ghost:false,pick:pick,
+    selected:bmSelectedId,alt:e.altKey,button:e.button,
+    shift:e.shiftKey,pointerType:e.pointerType});
+  if(route!=='piece'){
+    /* empty ground / floor / room / rug / unselected piece:
+       drag rotates the camera, a short click selects (or
+       deselects on truly empty ground). Mouse/pen rotate via
+       camStartRotate; touch orbits via touchCamera and the
+       tap-select runs on pointerup from bmEmptyDown. */
     camAnim=null;
-    return; /* empty background: one finger / left-drag orbits the
-               camera; a tap (barely moved) still deselects */
+    if(e.pointerType==='touch'){
+      bmEmptyDown=[e.clientX,e.clientY,pick?.item?.id??null,e.pointerId];
+    }else{
+      var tappedId=pick?.item?.id??null;
+      camStartRotate(e,true,function(){
+        bmSelectedId=tappedId;
+        if(tappedId!==null){bmSelCollapsed=false;bmCatSetOpen(false);}
+        bmSyncSelection();bmRenderSel();
+      });
+    }
+    return;
   }
    /* this finger drags the piece, not the camera */
   e.preventDefault();
@@ -7882,6 +8099,8 @@ function bmSetOpen(open){
   bmOpen=open;
   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!open);
   bmKeysDown={};bmRightDown=null;bmActivePointers={};touch.reset();
+  bmGhostDrag=null;controls.enabled=true; /* never carry a stuck
+     piece/ghost drag (or disabled camera) across a mode switch */
   document.body.classList.remove('bm-dragging');
   bmCatSetOpen(false);bmSelCollapsed=false;
   document.body.classList.toggle('building',open);
@@ -10690,12 +10909,15 @@ const placeGuest=dashboard(api,controls,()=>{
   }
 },bmFloorPoint,{
   enableAssets:on=>library.setEnabled(on,bmItems),
+  setVariant:v=>library.setVariant(v,bmItems),
+  variant:()=>library.variant,
   setBatching:on=>{
     batchingEnabled=on;
     try{localStorage.setItem('office.batchFloors',on?'on':'off')}catch{}
     instanceFloors.rebuild(bmItems,bmAddedGroups,on&&!bmOpen);
   },
   stats:()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
+    propBatches:propBatchStats.batches,propInstances:propBatchStats.instances,
     calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep})
 });
 window.__officeAssetDebug=()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),

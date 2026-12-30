@@ -22,6 +22,10 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <p>單指或滑鼠左鍵拖曳旋轉，雙指平移、捏合縮放。建造時拖地板或未選物件轉視角，點選家具後再拖可搬動，地板可用方向鍵或 Alt 拖動，俯視圖拖動平移。</p>
     <h2>模型及效能</h2>
     <label><input id="assetLooks" type="checkbox"> 使用額外 GLB 家具（本機）</label>
+    <label>桌面擺設模型 <select id="assetVariant" aria-label="桌面擺設模型版本">
+      <option value="standard">標準版</option>
+      <option value="lite">輕量版</option></select></label>
+    <p>蘑菇枱燈、咖啡杯、盆栽、記事簿喺建造目錄「佈置」入面揀，可放枱面、櫃面或地面；切換版本唔會改已放置位置。</p>
     <label><input id="floorBatch" type="checkbox" checked> 合併地板渲染（遊覽模式）</label>
     <button id="assetStats" type="button">查看渲染統計</button>
     <p id="assetNote" role="status">原有場景及互動資料保持不變。</p>
@@ -60,9 +64,21 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
       }catch{assets.checked=false;note.textContent='模型庫暫時無法連線，保留原有家具'}
       finally{assets.disabled=false}
     }
+    const variantSel=get('assetVariant')
+    if(variantSel&&performanceOptions.setVariant){
+      variantSel.value=performanceOptions.variant?performanceOptions.variant():'standard'
+      variantSel.onchange=async()=>{
+        variantSel.disabled=true;note.textContent='載入模型中…'
+        try{
+          const r=await performanceOptions.setVariant(variantSel.value)
+          note.textContent='桌面擺設已切換'+(variantSel.value==='lite'?'輕量版':'標準版')+'（載入 '+r.loaded+' 款 / 失敗 '+r.failed+' 款，失敗保留後備造型）'
+        }catch{note.textContent='模型庫暫時無法連線，保留現有擺設'}
+        finally{variantSel.disabled=false}
+      }
+    }
     get('assetStats').onclick=()=>{
       const s=performanceOptions.stats()
-      note.textContent='地板：'+s.sourceMeshes+' 個 mesh → '+s.instanceDraws+' 批次；已載入 '+s.cached+' 款；畫面 draw calls '+(s.calls??'未有')+'；畫質級別 '+s.qualityStep
+      note.textContent='地板：'+s.sourceMeshes+' 個 mesh → '+s.instanceDraws+' 批次；擺設：'+(s.propInstances??0)+' 件 / '+(s.propBatches??0)+' 批次（'+(s.variant==='lite'?'輕量版':'標準版')+'）；已載入 '+s.cached+' 款；畫面 draw calls '+(s.calls??'未有')+'；畫質級別 '+s.qualityStep
     }
   }
   const speed=get('orbitSpeed')

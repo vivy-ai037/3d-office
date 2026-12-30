@@ -14,6 +14,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const scene = readFileSync(join(root, "client/src/office/scene.ts"), "utf8");
 const css = readFileSync(join(root, "client/src/office/office.css"), "utf8");
 const markup = readFileSync(join(root, "client/src/office/markup.ts"), "utf8");
+const responsive = readFileSync(join(root, "client/src/office/responsive.css"), "utf8");
 
 let failures = 0;
 function ok(cond, label) {
@@ -170,6 +171,25 @@ ok(/@media \(prefers-reduced-motion:reduce\)\{\s*#charDock button\{transition:no
 ok(css.includes("body:not(.building) #bmToast{")
   && css.includes("bottom:calc(96px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))"),
   "focus toast clears bottom zone bar + safe area");
+
+// --- dock tap robustness (2026-12-31 Leo: Vivy icon click dead) ---
+// pointer tap beside click, drag threshold, click suppression,
+// dock stacked above the top bar so no overlay eats the tap.
+ok(scene.includes("item.addEventListener('pointerdown'")&&scene.includes("item.addEventListener('pointerup'"),
+  "dock avatar/label has pointer tap handler beside click");
+ok(scene.includes("dx*dx+dy*dy>100||!quick"),
+  "dock drag (>10px or >600ms) never focuses");
+ok(scene.includes("suppressClickUntil=performance.now()+700"),
+  "click after handled tap suppressed (focus exactly once)");
+ok(responsive.includes("#zoomCtl{left:var(--edge);right:auto;bottom:auto;pointer-events:none}"),
+  "zoom controls cannot stretch over the dock (root cause: right+bottom re-added)");
+ok(responsive.includes("#charDock{z-index:26}"),
+  "dock z-index above top bar (19), below build HUD (30)");
+ok(responsive.includes("#charDock .charItem{pointer-events:auto"),
+  "whole charItem (avatar + name) receives pointer events");
+for(const who of ["ceo","coo","vivy"]){
+  ok(markup.includes(`data-char=\\"${who}\\"`),`dock item present: ${who}`);
+}
 
 console.log(failures ? `\n${failures} FAILURES` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

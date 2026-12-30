@@ -64,7 +64,11 @@ button:focus-visible,input:focus-visible{outline:3px solid #1176bd;outline-offse
 #charDock{right:var(--edge);top:calc(var(--ceiling) + 78px);transform:none;gap:10px}
 #charDock button{width:48px;height:48px;min-height:48px;border-width:2px;font-size:22px}
 #charDock b{border:none;padding:2px 7px;color:var(--ink)}
-#zoomCtl{right:var(--edge);bottom:calc(var(--base) + 72px)}
+/* left-centre column (office.css): right/bottom must stay auto or
+   the fixed box stretches across the whole screen at z35 and its
+   invisible band eats character-dock taps (2026-12-31 Vivy icon) */
+#zoomCtl{left:var(--edge);right:auto;bottom:auto;pointer-events:none}
+#zoomCtl button{pointer-events:auto}
 #zoomCtl button{font-size:20px;width:44px;height:44px}
 body:has(#panel.open) :is(#charDock,#zoomCtl){visibility:hidden}
 #followChip{bottom:calc(var(--base) + 68px);max-width:68vw}
@@ -117,3 +121,10 @@ body:has(#panel.open) :is(#charDock,#zoomCtl){visibility:hidden}
 #panel label:has(#assetLooks),#panel label:has(#floorBatch){display:flex;align-items:center;gap:10px;min-height:44px}
 #assetLooks,#floorBatch{width:22px;height:22px;accent-color:var(--office-accent)}
 #assetStats{min-height:44px}
+#panel label:has(#assetVariant){display:flex;align-items:center;gap:10px;min-height:44px}
+#assetVariant{min-height:44px;border:1px solid #c9d9d2;background:white;color:var(--ink);border-radius:12px;padding:0 10px;font-size:16px}
+/* Character dock above the top bar / weather plate so no overlay can
+   eat avatar taps (2026-12-31); panel (z24) still covers it and the
+   panel-open rule hides it, build HUD (z30) stays on top. */
+#charDock{z-index:26}
+#charDock .charItem{pointer-events:auto;touch-action:manipulation;cursor:pointer}

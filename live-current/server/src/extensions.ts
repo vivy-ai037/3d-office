@@ -19,7 +19,7 @@ export const extensions = {
   listOfficeAssets: defineAction({
     description:"List optional static furniture models and footprint contracts.",
     request:z.object({}),
-    response:z.object({assets:z.array(z.object({id:z.string(),kind:z.string(),label:z.string(),w:z.number(),d:z.number(),seatTop:z.number().nullable(),sha256:z.string(),bytes:z.number()}))}),
+    response:z.object({assets:z.array(z.object({id:z.string(),kind:z.string(),label:z.string(),w:z.number(),d:z.number(),seatTop:z.number().nullable(),sha256:z.string(),bytes:z.number(),variant:z.enum(["standard","lite"]).nullable(),instanced:z.boolean()}))}),
     async handler(){return {assets:[...furnitureCatalog]};},
   }),
   getOfficeAsset: defineAction({

@@ -139,7 +139,8 @@ const EXPECTED_KINDS = [
   "vending", "pooltable", "piano", "coffee_machine", "microwave",
   "water_dispenser", "snack_rack", "fountain", "bench", "cherry_tree",
   "flowerbed", "tree", "plant", "rug", "lamp", "pendant_light",
-  "sign", "screen", "painting", "mirror", "clock", "telescope",
+  "sign", "screen", "painting", "mirror", "clock", "telescope", "nook_lamp", "nook_coffee",
+  "nook_planter", "nook_journal",
 ];
 if (JSON.stringify(clientKinds) !== JSON.stringify(EXPECTED_KINDS)) {
   failed = true;

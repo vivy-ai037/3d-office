@@ -64,14 +64,17 @@ t.reset();t.start(event(1,0));t.start(event(2,100));t.move(event(1,0,12));t.move
 assert.equal(t.mode,'pan');assert.ok(c.target.length()>0)
 assert.deepEqual([19,20,49,50].map(quotaColor),['#e04b3a','#e7a421','#e7a421','#57b84e'])
 console.log('PASS rest pose, UV, weights, animation, gesture locks and thresholds')
-const {editDrag}=await import('../client/src/office/camera.js')
+const {editDrag,isGroundKind}=await import('../client/src/office/camera.js')
 const floor={item:{id:'tile',kind:'floor_oak'}},chair={item:{id:'c',kind:'chair'}}
-const isFloor=k=>k.startsWith('floor_')
-for(const selection of [null,'tile','c']){
-  assert.equal(editDrag(floor,selection,isFloor,false),false)
-  assert.equal(editDrag(chair,selection,isFloor,false),selection==='c')
+const room={item:{id:'room1',kind:'room'}},rug={item:{id:'rug1',kind:'rug'}}
+for(const selection of [null,'tile','c','room1','rug1']){
+  assert.equal(editDrag(floor,selection,isGroundKind,false),false)
+  assert.equal(editDrag(room,selection,isGroundKind,false),false)
+  assert.equal(editDrag(rug,selection,isGroundKind,false),false)
+  assert.equal(editDrag(chair,selection,isGroundKind,false),selection==='c')
 }
-assert.equal(editDrag(floor,'tile',isFloor,true),true)
+assert.equal(editDrag(floor,'tile',isGroundKind,true),true)
+assert.equal(editDrag(room,'room1',isGroundKind,true),true)
 t.reset();t.start(event(1,0),true);t.start(event(2,100))
 const initial=cam.position.distanceTo(c.target)
 t.move(event(1,-10));t.move(event(2,110));t.move(event(2,150))
