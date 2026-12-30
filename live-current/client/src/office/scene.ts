@@ -3394,38 +3394,50 @@ function previewCeo(announce,instant){ /* announce kept for callers; no canned s
   showEmoji('ceo','greet');
   /* no canned line: dialogue only via the say API */
 }
+/* Avatar + name label are one tap target for all three characters
+   (Leo 2026-12-31: Vivy icon click had no reaction). A capture-phase
+   document handler is the authoritative path: it sees the tap
+   before any canvas/camera handler can swallow it, and a per-who
+   700ms dedupe makes pointerup + the synthetic click that follows
+   focus exactly once. A press travelling >10px or lasting >600ms
+   is a drag, never a focus tap; keyboard Enter/Space reaches the
+   same path through click (detail 0). */
+var dockTapDown=null,dockFocusAt={};
+function dockFocus(who){
+  var now=performance.now();
+  if(dockFocusAt[who]&&now-dockFocusAt[who]<700)return;
+  dockFocusAt[who]=now;
+  panel.classList.remove('open');
+  focusChar(who);
+}
+function dockItemOf(e){
+  return (e.target&&e.target.closest)
+    ?e.target.closest('#charDock .charItem'):null;
+}
+document.addEventListener('pointerdown',function(e){
+  var item=dockItemOf(e);
+  dockTapDown=item?{id:e.pointerId,x:e.clientX,y:e.clientY,
+    t:performance.now(),item:item}:null;
+  if(item)e.stopPropagation();
+},true);
+document.addEventListener('pointerup',function(e){
+  var item=dockItemOf(e);
+  if(!item||!dockTapDown||e.pointerId!==dockTapDown.id
+    ||dockTapDown.item!==item)return;
+  var dx=e.clientX-dockTapDown.x,dy=e.clientY-dockTapDown.y;
+  var quick=performance.now()-dockTapDown.t<=600;
+  dockTapDown=null;
+  if(dx*dx+dy*dy>100||!quick)return;
+  e.stopPropagation();
+  var b=item.querySelector('button[data-char]');
+  if(b)dockFocus(b.dataset.char);
+},true);
+document.addEventListener('pointercancel',function(){dockTapDown=null;},true);
 document.querySelectorAll('#charDock .charItem').forEach(function(item){
   var b=item.querySelector('button[data-char]');
   if(!b)return;
-  /* Avatar + name label are one tap target (2026-12-31 Leo: Vivy
-     icon click had no reaction). A pointer tap handler runs beside
-     the click handler so the focus still fires if the synthetic
-     click is swallowed (pointer capture left on the canvas by a
-     camera drag, an overlay eating the click, touch quirks); the
-     click that follows a handled tap is suppressed so focus runs
-     exactly once, and keyboard Enter/Space still goes through
-     click. A press that travels >10px or lasts >600ms is a drag,
-     never a focus tap. */
-  var tap=null,suppressClickUntil=0;
-  item.addEventListener('pointerdown',function(e){
-    tap={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};
-    e.stopPropagation();
-  });
-  item.addEventListener('pointerup',function(e){
-    if(!tap||e.pointerId!==tap.id)return;
-    var dx=e.clientX-tap.x,dy=e.clientY-tap.y;
-    var quick=performance.now()-tap.t<=600;
-    tap=null;
-    if(dx*dx+dy*dy>100||!quick)return;
-    suppressClickUntil=performance.now()+700;
-    panel.classList.remove('open');
-    focusChar(b.dataset.char);
-  });
-  item.addEventListener('pointercancel',function(){tap=null;});
   item.addEventListener('click',function(){
-    if(performance.now()<suppressClickUntil)return;
-    panel.classList.remove('open');
-    focusChar(b.dataset.char);
+    dockFocus(b.dataset.char);
   });
 });
 
@@ -3733,6 +3745,18 @@ window.__bmLightDebug=function(){return{indoor:bmHasIndoor(),
   lamp:lampPool.map(function(p){return p.intensity;})};};
 var bmItems=bmDefaults(),bmSavedSnapshot=JSON.stringify(bmItems),
     bmSelectedId=null,bmDirty=false,bmSavedAt=null,bmAddedGroups={};
+/* Ids the server layout actually holds (updated on every layout
+   sync). officeScenesSync merges built-in defaults into a
+   from-scratch scene as hidden exist placeholders; those merged
+   placeholders are NOT server items and must never be sent back on
+   save — the server rightly rejects new built-in pieces, which
+   used to fail the whole 套用場景 save on v9 (Leo 2026-12-31). */
+var bmServerItemIds={};
+function bmSavePayload(){
+  return bmItems.filter(function(i){
+    return !(i.exist&&i.hidden&&!bmServerItemIds[i.id]);
+  });
+}
 function bmClone(items){return JSON.parse(JSON.stringify(items));}
 var BM_CELL=0.5; /* one grid cell = 0.5m; moves/resizes snap to it */
 /* Leo PR #8: the build grid covers the whole visible map — 280x280
@@ -7903,7 +7927,8 @@ function bmSave(closeAfter){
   /* disabled covers taps; this covers the Enter-key path too */
   if(bmSaveState==='saving')return Promise.resolve(false);
   if(!window.__officeLayoutSave){
-    bmUpdateSaveLine('儲存唔到');bmToast('儲存失敗，再試一次');
+    bmUpdateSaveLine('儲存唔到：未連到 server');
+    bmToast('儲存失敗：未連到 server');
     return Promise.resolve(false);
   }
   btn.disabled=true;bmSetSaveState('saving');
@@ -7911,7 +7936,7 @@ function bmSave(closeAfter){
   /* the exact version sent: build edits stay possible while the
      request is in flight, and only this version counts as saved */
   var sentSnapshot=JSON.stringify(bmItems);
-  return window.__officeLayoutSave(bmClone(bmItems)).then(function(payload){
+  return window.__officeLayoutSave(bmClone(bmSavePayload())).then(function(payload){
     bmSavedSnapshot=sentSnapshot;
     bmDirty=JSON.stringify(bmItems)!==sentSnapshot;
     if(payload)officeScenesSync(payload,false);
@@ -7937,8 +7962,9 @@ function bmSave(closeAfter){
   }).catch(function(err){
     /* failure keeps bmDirty (and its dot/label) exactly as it was */
     btn.disabled=false;bmSetSaveState('idle');
-    bmUpdateSaveLine('儲存失敗：'+(err&&err.message?err.message:'再試一次'));
-    bmToast('儲存失敗，再試一次');
+    var reason=(err&&err.message?err.message:'再試一次');
+    bmUpdateSaveLine('儲存失敗：'+reason);
+    bmToast('儲存失敗：'+reason);
     return false;
   });
 }
@@ -8168,6 +8194,8 @@ function officeScenesSync(payload,applyItems){
   officeActiveSceneId=(payload.activeSceneId===undefined
     ?null:payload.activeSceneId);
   bmSavedAt=payload.updatedAt||bmSavedAt;
+  bmServerItemIds={};
+  (payload.items||[]).forEach(function(i){bmServerItemIds[i.id]=true;});
   var applyKey=applyItems
     ?(payload.activeSceneId+'|'+payload.hasLayout+'|'
       +JSON.stringify(payload.items||[])):'';
@@ -8374,7 +8402,7 @@ scenePanel.querySelector('#sceneSaveForm').addEventListener('submit',function(e)
   if(!window.__officeSceneSave){sceneMsg('儲存唔到');return;}
   var btn=scenePanel.querySelector('#sceneSaveBtn');
   btn.disabled=true;sceneMsg('儲存緊…');
-  window.__officeSceneSave(name,bmClone(bmItems)).then(function(payload){
+  window.__officeSceneSave(name,bmClone(bmSavePayload())).then(function(payload){
     btn.disabled=false;input.value='';
     bmDirty=false;bmSavedSnapshot=JSON.stringify(bmItems);
     officeScenesSync(payload,false);

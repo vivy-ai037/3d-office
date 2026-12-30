@@ -466,6 +466,24 @@ function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[
   }
   return out;
 }
+// The client merges built-in defaults into a from-scratch layout as
+// hidden `exist` placeholders (so the old office stays hidden under
+// the new scene) and historically sent them back on save, where the
+// size-lock check above rejected the whole save as "new built-ins"
+// (Leo 2026-12-31 套用場景儲存失敗 on v9). Hidden exist pieces that
+// are not in the stored baseline are those placeholders: drop them
+// before validation and never write them into the scene. A VISIBLE
+// new exist piece, a resized existing piece, or any other rule
+// breach still rejects the whole save exactly as before.
+function stripMergedHiddenDefaults(
+  items: LayoutItems,
+  baseline: LayoutItems,
+): LayoutItems {
+  const baseIds = new Set(baseline.map((i) => i.id));
+  return items.filter(
+    (i) => !(i.exist && i.hidden && !baseIds.has(i.id)),
+  );
+}
 function assertBuildRules(items: LayoutItems, baseline: LayoutItems) {
   const violations = buildRuleViolations(items, baseline);
   if (violations.length) {
@@ -1339,9 +1357,11 @@ export const Actions = {
     response: layoutResponseSchema,
     async handler(ctx, args): Promise<LayoutResponse> {
       await ensureScenes(ctx);
-      assertBuildRules(args.items, await storedActiveItems(ctx));
+      const baseline = await storedActiveItems(ctx);
+      const items = stripMergedHiddenDefaults(args.items, baseline);
+      assertBuildRules(items, baseline);
       const db = ctx.db<typeof schema>();
-      const data = JSON.stringify(args.items);
+      const data = JSON.stringify(items);
       const [row] = await db.select().from(schema.layout).where(eq(schema.layout.id, 1));
       let activeSceneId = row?.activeSceneId ?? null;
       if (activeSceneId !== null) {
@@ -1374,12 +1394,14 @@ export const Actions = {
     response: layoutResponseSchema,
     async handler(ctx, args): Promise<LayoutResponse> {
       await ensureScenes(ctx);
-      assertBuildRules(args.items, await storedActiveItems(ctx));
+      const baseline = await storedActiveItems(ctx);
+      const items = stripMergedHiddenDefaults(args.items, baseline);
+      assertBuildRules(items, baseline);
       const db = ctx.db<typeof schema>();
       const all = await db.select().from(schema.scenes);
       if (all.length >= 30) throw new Error("場景太多，刪走幾個先再存。");
       const now = new Date();
-      const data = JSON.stringify(args.items);
+      const data = JSON.stringify(items);
       const sort = all.reduce((m, s) => Math.max(m, s.sort), 0) + 1;
       const [inserted] = await db
         .insert(schema.scenes)

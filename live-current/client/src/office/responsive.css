@@ -126,5 +126,5 @@ body:has(#panel.open) :is(#charDock,#zoomCtl){visibility:hidden}
 /* Character dock above the top bar / weather plate so no overlay can
    eat avatar taps (2026-12-31); panel (z24) still covers it and the
    panel-open rule hides it, build HUD (z30) stays on top. */
-#charDock{z-index:26}
+#charDock{z-index:40}
 #charDock .charItem{pointer-events:auto;touch-action:manipulation;cursor:pointer}

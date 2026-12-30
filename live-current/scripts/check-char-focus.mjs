@@ -109,7 +109,7 @@ function makeWorld({ reduced = false, bmOpen = false } = {}) {
 }
 
 // --- wiring: dock + health bar both route to focusChar ---
-ok(scene.includes("focusChar(b.dataset.char)"),
+ok(scene.includes("dockFocus(b.dataset.char)")&&scene.includes("focusChar(who)"),
   "dock avatar/label click calls focusChar");
 ok(!scene.includes("previewCeo(true)"),
   "dock no longer preview-holds CEO");
@@ -175,16 +175,16 @@ ok(css.includes("body:not(.building) #bmToast{")
 // --- dock tap robustness (2026-12-31 Leo: Vivy icon click dead) ---
 // pointer tap beside click, drag threshold, click suppression,
 // dock stacked above the top bar so no overlay eats the tap.
-ok(scene.includes("item.addEventListener('pointerdown'")&&scene.includes("item.addEventListener('pointerup'"),
-  "dock avatar/label has pointer tap handler beside click");
+ok(scene.includes("document.addEventListener('pointerdown'")&&scene.includes("document.addEventListener('pointerup'")&&scene.includes("dockItemOf(e)"),
+  "dock avatar/label has capture-phase pointer tap handler beside click");
 ok(scene.includes("dx*dx+dy*dy>100||!quick"),
   "dock drag (>10px or >600ms) never focuses");
-ok(scene.includes("suppressClickUntil=performance.now()+700"),
-  "click after handled tap suppressed (focus exactly once)");
+ok(scene.includes("now-dockFocusAt[who]<700"),
+  "click after handled tap deduped (focus exactly once)");
 ok(responsive.includes("#zoomCtl{left:var(--edge);right:auto;bottom:auto;pointer-events:none}"),
   "zoom controls cannot stretch over the dock (root cause: right+bottom re-added)");
-ok(responsive.includes("#charDock{z-index:26}"),
-  "dock z-index above top bar (19), below build HUD (30)");
+ok(responsive.includes("#charDock{z-index:40}"),
+  "dock z-index above top bar (19) and panel (24); hidden in build mode");
 ok(responsive.includes("#charDock .charItem{pointer-events:auto"),
   "whole charItem (avatar + name) receives pointer events");
 for(const who of ["ceo","coo","vivy"]){

@@ -62,6 +62,8 @@ function makeWorld(saveImpl) {
      var bmDirty=false, bmSavedSnapshot=JSON.stringify(bmItems);
      var bmSavedAt=null, bmSaveLineEl=null;
      var bmSaveState='idle',bmSaveStateT=0,bmSaveCloseT=0;
+     var bmServerItemIds={a:true};
+     ${extract("bmSavePayload")}
      ${extract("bmSyncSaveBtn")}
      ${extract("bmSetSaveState")}
      ${extract("bmMarkDirty")}
@@ -194,8 +196,8 @@ function makeWorld(saveImpl) {
   ok(w.btn.dataset.state === "idle" &&
      w.btn.attrs["aria-label"] === "套用場景（有未儲存變更）",
     "failure: label back to 有未儲存變更");
-  ok(w.toasts.includes("儲存失敗，再試一次"),
-    "failure: existing failure toast kept");
+  ok(w.toasts.some((t) => t.startsWith("儲存失敗：") && t.length > 5),
+    "failure: toast shows the server rejection reason");
   ok(w.live.textContent.startsWith("儲存失敗"),
     "failure: aria-live announces the failure");
   ok(w.opens.length === 0, "failure: stays in build mode");
