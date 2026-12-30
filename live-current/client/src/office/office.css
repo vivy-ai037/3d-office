@@ -12,20 +12,14 @@
   #titleCard p{margin:4px 0 0;font-size:13px;line-height:1.5;color:#7a6350}
   .status{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
   .status span{font-size:12px;font-weight:800;padding:4px 10px;border-radius:999px}
-  .status .ceo{background:#ffe3a3;color:#8a5a10}.status .leo{background:#cdeaf7;color:#2f6b8f}
+  .status .ceo{background:#ffe3a3;color:#8a5a10}.status .leo{background:#cdeaf7;color:#2f6b8f}.status .vivy{background:#fbd9e8;color:#a03a68}
   #topBtns{display:flex;gap:8px;pointer-events:auto;flex:0 0 auto}
   #boardToggle{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35)}
   #boardToggle{background:#f6c453;color:#6b4a08}
-  #glbBtn{pointer-events:auto;white-space:nowrap;padding:0 16px;border-radius:999px;font-weight:900;box-shadow:0 4px 0 rgba(91,70,54,.35);background:#5da8d8;color:#fff}
   .glbRow{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}
   .glbRow button{flex:1 1 30%;padding:0 8px;border-radius:999px;font-weight:900;font-size:13px;white-space:nowrap}
-  #glbVroid{background:#7a5fd0;color:#fff;box-shadow:0 3px 0 rgba(91,70,54,.3)}
-  #glbBtnPanel{background:#5da8d8;color:#fff;box-shadow:0 3px 0 rgba(91,70,54,.3)}
-  #glbRestore{background:#e8eef2;color:#5d7d94}
-  #glbRestore:disabled{opacity:.45;cursor:default}
+  #glbRetry{background:#c94f4f;color:#fff;box-shadow:0 3px 0 rgba(91,70,54,.3)}
   #glbStatus{margin:9px 0 0;font-size:12.5px;line-height:1.55;color:#6b5138;background:transparent;border-radius:14px;padding:9px 12px;overflow-wrap:anywhere}
-  #dropOverlay{position:fixed;inset:14px;z-index:40;display:none;place-items:center;border:4px dashed #5da8d8;border-radius:28px;background:rgba(238,248,253,.88);color:#2f6b8f;font-size:clamp(20px,4vw,30px);font-weight:900;text-align:center;padding:20px;pointer-events:none}
-  #dropOverlay.show{display:grid}
   #zones{left:50%;transform:translateX(-50%);bottom:calc(12px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));display:flex;gap:6px;padding:6px;border-radius:999px;max-width:calc(100vw - 16px);overflow-x:auto;scrollbar-width:none}
   #zones::-webkit-scrollbar{display:none}
   #zones button{flex:0 0 auto;padding:0 15px;border-radius:999px;background:transparent;color:#7a6350;font-weight:800;font-size:14px;white-space:nowrap}
@@ -74,6 +68,10 @@
   .emojiBubble.show{opacity:1}
   @media (max-width:820px){.emojiBubble{font-size:28px;padding:4px 8px;border-width:2px}}
   #err{position:fixed;inset:auto 12px 76px 12px;z-index:50;display:none;background:#c94f4f;color:#fff;border-radius:16px;padding:12px 14px;font-size:13px;line-height:1.5}
+  #charError{position:fixed;inset:auto 12px 76px 12px;z-index:50;display:flex;align-items:center;gap:10px;background:#c94f4f;color:#fff;border-radius:16px;padding:12px 14px;font-size:13px;font-weight:700;line-height:1.5;box-shadow:0 8px 24px rgba(91,70,54,.35)}
+  #charError[hidden]{display:none}
+  #charErrorMsg{flex:1 1 auto}
+  #charErrorRetry{flex:0 0 auto;min-height:40px;padding:0 16px;border-radius:999px;background:#fff;color:#b02a26;font-weight:900;white-space:nowrap}
   #leftStack{display:flex;flex-direction:column;gap:10px;pointer-events:none;max-width:min(450px,72vw)}
   #leftStack .plate{pointer-events:auto}
   #titleCard{max-width:100%}
@@ -140,7 +138,7 @@
     .stBtn{min-height:42px;padding:0 14px;font-size:13px}
     .delBtn{width:42px;min-height:42px}
     #bubble{max-width:76vw;font-size:16px;padding:13px 15px 10px}
-    #err{bottom:calc(84px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+    #err,#charError{bottom:calc(84px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
   }
   @media (min-width:821px){#boardToggle{display:none}#topBtns{margin-right:342px}}
 
@@ -299,7 +297,7 @@ body.building #help,body.building #followChip,body.building #touchHint{display:n
   #bmName{flex:0 1 96px;min-width:84px;padding:0 10px}
   #bmSel button{padding:0 10px;font-size:13px}
   #topBtns{display:flex;position:fixed;top:8px;right:8px;z-index:11}
-  #topBtns #glbBtn,#topBtns #boardToggle{display:none}
+  #topBtns #boardToggle{display:none}
   #buildBtn{min-height:44px;padding:0 16px;background:rgba(121,194,95,.92)}
   #weatherCard{max-width:calc(100vw - 116px)}
 }
@@ -320,7 +318,7 @@ body.building #help,body.building #followChip,body.building #touchHint{display:n
   #wxTempWrap{font-size:21px}
   #wxGrid{grid-template-columns:repeat(2,minmax(108px,1fr))}
   #topBtns{display:flex;position:fixed;top:6px;right:8px;z-index:11;margin:0;gap:7px}
-  #topBtns #glbBtn,#topBtns #boardToggle{display:block;min-height:42px;padding:0 14px;font-size:13.5px}
+  #topBtns #boardToggle{display:block;min-height:42px;padding:0 14px;font-size:13.5px}
   #buildBtn{min-height:42px;padding:0 15px}
   #panel{display:none;top:56px;left:auto;right:8px;bottom:auto;width:300px;max-height:calc(100dvh - 118px);padding:14px;border-radius:20px}
   #panel.open{display:block}
@@ -407,6 +405,10 @@ body.building #help,body.building #followChip,body.building #touchHint{display:n
   #loader .ldDots i:nth-child(2){animation-delay:.16s;background:#ef8f6b}
   #loader .ldDots i:nth-child(3){animation-delay:.32s;background:#f6c453}
   @keyframes ldDot{0%,100%{transform:translateY(0);opacity:.45}50%{transform:translateY(-9px);opacity:1}}
+  #loaderReload{margin-top:16px;min-height:44px;padding:10px 22px;border:3px solid #b08968;border-radius:999px;
+    background:#fff3d6;color:#5b4636;font-size:15px;font-weight:900;cursor:pointer}
+  #loaderReload:hover{background:#fff8e6}
+  #loaderReload[hidden]{display:none}
   @media (max-width:820px){ #loader .ldCard{padding:22px 24px 20px;border-radius:32px} #loader .ldLeaf{width:54px;height:54px;font-size:28px} }
 
   #charDock{left:auto;right:14px;top:50%;transform:translateY(-50%);z-index:15;display:flex;flex-direction:column;gap:16px;align-items:center;pointer-events:none}
@@ -416,6 +418,9 @@ body.building #help,body.building #followChip,body.building #touchHint{display:n
   #charDock button:active{transform:translateY(2px);box-shadow:0 2px 0 rgba(91,70,54,.28)}
   #charDock button[data-char="ceo"]{border-color:#e8a83c}
   #charDock button[data-char="coo"]{border-color:#5da8d8}
+  #charDock button[data-char="vivy"]{border-color:#e56aa0}
+  #charDock button{overflow:hidden}
+  #charDock button img{width:100%;height:100%;object-fit:cover;object-position:50% 12%;transform:scale(1.85) translateY(16%);pointer-events:none;display:block}
   #charDock b{font-size:11px;font-weight:900;color:#5b4636;background:rgba(255,251,240,.92);border:2px solid #e6d7b8;border-radius:999px;padding:1px 9px}
   body.building #charDock{display:none!important}
   @media (min-width:821px){#charDock{right:346px}}
@@ -878,4 +883,599 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
     justify-content:flex-start}
   /* invalid-placement reason pill hugs the cluster's right edge */
   #bmSel .bmReason{left:auto;right:0;transform:none}
+}
+
+/* ===== UI optimisation round (2026-12-30): touch targets, safe areas,
+   catalogue scroll-snap/edge fade, focus-visible, hover-capable only.
+   Layout/scene/items untouched. ===== */
+/* safe areas: notch / home indicator on every side (bottom keeps the
+   established max(env, --bottom-padding) form used throughout) */
+#topbar{padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px);
+  padding-top:env(safe-area-inset-top,0px)}
+#charDock{right:calc(14px + env(safe-area-inset-right,0px))}
+#zoomCtl{right:calc(10px + env(safe-area-inset-right,0px))}
+.bmBottom{left:calc(10px + env(safe-area-inset-left,0px));
+  right:calc(10px + env(safe-area-inset-right,0px))}
+#panel{right:calc(12px + env(safe-area-inset-right,0px));
+  top:calc(12px + env(safe-area-inset-top,0px))}
+/* keyboard focus: clear ring on desktop, never on tap */
+button:focus-visible,input:focus-visible,select:focus-visible,
+.bmCatCard:focus-visible,[tabindex]:focus-visible{
+  outline:3px solid #2f6b8f;outline-offset:2px}
+/* hover styling only where a real hover exists (no tap residue) */
+@media (hover:none){
+  #zones button:hover{background:transparent}
+  #zones button.active:hover{background:#79c25f}
+  .delBtn:hover{color:#b39a7d;background:transparent}
+  #charDock button:hover{background:rgba(255,251,240,.96)}
+}
+/* catalogue: snap + edge fade while it scrolls horizontally,
+   selected card ring, labels wrap to two lines instead of clipping */
+#bmCatalog{scroll-snap-type:x proximity}
+.bmCatCard{scroll-snap-align:start}
+.bmCatCard.on{box-shadow:0 0 0 3px #2e7d4f,0 4px 12px rgba(95,184,166,.45)}
+.bmCname{white-space:normal;overflow:visible;text-overflow:clip;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  line-height:1.25;min-height:2.5em}
+@media (max-width:1023px){
+  #bmCatalog{-webkit-mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent);
+    mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent)}
+  body.bm-sheet-expanded #bmCatalog{-webkit-mask-image:none;mask-image:none}
+}
+/* touch devices (phone + tablet): every HUD/build/catalogue control
+   gets a >=44px touch target */
+@media (pointer:coarse){
+  button,input,select,[role="button"]{min-height:44px}
+  #zones button,#bmTabs button,.stBtn,.segRow button,.bmMiniRow button,
+  #bmSel button,.bmActions button{min-height:44px}
+  .delBtn{width:44px;min-height:44px}
+  #zoomCtl button{width:48px;height:48px;min-height:48px}
+  #charDock button{width:52px;height:52px;min-height:52px}
+  .bmFav{width:44px;height:44px}
+  .bmCatCard{min-height:44px}
+  #bmSearch{min-height:44px}
+  .quotaCtl input{height:44px}
+  .addRow input{min-height:44px}
+}
+
+/* ===== UI round 2026-12-30 02:23: catalogue readability, labelled
+   touch action column, dvh catalogue caps, keyboard cursor.
+   Scene/items/camera untouched. ===== */
+/* thumbnail: neutral mid-tone backdrop + soft shadow so pale pieces
+   (white/marble/glass) stay readable against the card */
+.bmThumb{background:linear-gradient(180deg,#e3dcc9,#cfc5ab);
+  border:1px solid rgba(122,99,80,.35);
+  box-shadow:inset 0 2px 6px rgba(91,70,54,.28),inset 0 -8px 14px rgba(91,70,54,.14)}
+.bmThumb img{filter:drop-shadow(0 3px 3px rgba(91,70,54,.38))}
+/* name: hard two-line clamp, never stretches the card */
+.bmCname{overflow:hidden;max-height:2.5em;overflow-wrap:anywhere}
+/* footprint badge: in-flow pill under the thumbnail (never covers
+   it), dark on cream for contrast */
+.bmBadge{position:static;display:inline-block;margin-top:4px;
+  background:#4a3a2a;color:#fff8e6;border:1px solid #2e2117;
+  font-size:10.5px;line-height:1.35;padding:1px 8px;letter-spacing:.02em}
+/* selected card: ring (previous round) + explicit check pill */
+.bmCatCard.on::after{content:"✓ 已選";position:absolute;top:4px;right:4px;
+  z-index:2;background:#2e7d4f;color:#fff;border:2px solid #fff;
+  font-size:10.5px;font-weight:900;line-height:1.3;padding:1px 7px;
+  border-radius:999px;box-shadow:0 2px 6px rgba(46,125,79,.5);
+  pointer-events:none}
+/* keyboard browsing cursor: dashed outline, distinct from the
+   selected ring/check */
+.bmCatCard.bm-kb{outline:3px dashed #2f6b8f;outline-offset:2px}
+/* catalogue height caps in dvh so the scene always keeps the
+   majority of the screen (portrait sheet + landscape phone) */
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait){
+  #bmCatalogBar{max-height:54dvh}
+  body.bm-sheet-half #bmCatalogWrap{height:clamp(112px,18dvh,130px)}
+  body.bm-sheet-expanded #bmCatalogWrap{height:clamp(220px,36dvh,380px)}
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  #bmCatalogBar{max-height:62dvh}
+  body.bm-sheet-half #bmCatalogWrap{height:clamp(88px,26dvh,104px)}
+  body.bm-sheet-expanded #bmCatalogWrap{height:clamp(120px,40dvh,168px)}
+  .bmThumb{height:32px}
+  .bmCname{min-height:0}
+}
+/* tablet / non-desktop widths: bottom catalogue capped, selection
+   bar stays above it and inside the viewport on rotation */
+@media (max-width:1023px){
+  #bmCatalogBar{max-width:calc(100vw - 12px)}
+  #bmSel{max-width:calc(100vw - 12px)}
+}
+/* touch action column: labelled pills (rotate/confirm/cancel,
+   duplicate/delete), not icon-only circles; still docked at the
+   bottom-right edge above the catalogue, never screen centre */
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait),
+       (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  .bmCluster{max-width:calc(100vw - 12px)}
+  .bmClusterActions button{width:auto;min-width:88px;height:44px;
+    min-height:44px;padding:0 12px;border-radius:999px;
+    font-size:13.5px;white-space:nowrap}
+  #bmSel .bmClusterActions .bmBtnText{display:inline}
+}
+/* tablet landscape (taller than a phone): catalogue still capped
+   in dvh and inside the viewport; every touch action button shows
+   its text label, wherever the action column is rendered */
+@media (pointer:coarse) and (orientation:landscape) and (min-height:521px){
+  #bmCatalogBar{max-height:32dvh;max-width:calc(100vw - 20px)}
+  #bmCatalog{max-height:calc(32dvh - 58px)}
+  #bmSel{max-width:calc(100vw - 20px)}
+}
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait),
+       (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  .bmClusterActions .bmBtnText,#bmSel .bmBtnText{display:inline}
+}
+@media (pointer:coarse) and (orientation:landscape) and (min-height:521px){
+  .bmClusterActions .bmBtnText,#bmSel .bmBtnText{display:inline}
+  .bmClusterActions button{min-height:44px;padding:0 12px;white-space:nowrap}
+}
+
+/* ===== UI round 2026-12-30 02:53: anti-mistouch / cursors / toast.
+   Scene items, layout, camera untouched. ===== */
+/* no pull-to-refresh / page scroll while dragging or pinching the
+   scene; catalogue keeps its own horizontal scroll (pan-x above)
+   but cannot chain-scroll the page at its ends */
+html,body{overscroll-behavior:none}
+#scene,#scene canvas{touch-action:none}
+#bmCatalog,#bmTabs,#zones{overscroll-behavior-x:contain}
+#panel,.bmTop{overscroll-behavior:contain}
+/* desktop cursors: grab to orbit, grabbing while dragging,
+   crosshair while placing in build mode (dragging wins) */
+@media (pointer:fine){
+  #scene canvas{cursor:grab}
+  body.building.bm-desktop #scene canvas{cursor:crosshair}
+  body.canvas-dragging #scene canvas{cursor:grabbing}
+}
+/* build feedback toast: pill above the bottom catalogue, safe-area
+   aware, never over the main action row, ~2.2s (scene.ts timer) */
+#bmToast{bottom:calc(232px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+  max-width:calc(100vw - 24px);text-align:center;white-space:normal}
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait){
+  /* catalogue sheet + selection bar sit lower on phones */
+  #bmToast{bottom:calc(196px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+}
+@media (prefers-reduced-motion:reduce){
+  #bmToast{transition:none;transform:translateX(-50%)}
+  #bmToast.show{transform:translateX(-50%)}
+}
+
+/* ===== Camera controls round (2026-12-30 03:23): zoom in/out +
+   reset view on desktop/tablet/mobile and in build mode.
+   Left-centre column: clear of the bottom zone bar / catalogue /
+   selected-item cluster (bottom + right), the character dock
+   (right) and the task panel (right). Build mode sits higher so
+   the bottom catalogue never reaches it; an expanded catalogue
+   sheet (touch portrait) or a landscape-phone build moves it to
+   just under the top toolbar, still >=44px and tappable. ===== */
+#zoomCtl{position:fixed;left:calc(10px + env(safe-area-inset-left,0px));
+  right:auto;top:50%;bottom:auto;transform:translateY(-50%);
+  z-index:35;display:flex;flex-direction:column;gap:6px;
+  pointer-events:auto}
+body:not(.touch) #zoomCtl{display:flex}
+body.building #zoomCtl{display:flex!important;top:36%}
+#zoomCtl button{width:44px;height:44px;min-height:44px;padding:0;
+  border-radius:50%;display:grid;place-items:center;
+  background:rgba(255,255,255,.86);border:2px solid rgba(176,137,104,.8);
+  color:#5b4636;font-size:22px;font-weight:900;line-height:1;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  box-shadow:0 3px 0 rgba(91,70,54,.25);touch-action:manipulation;
+  transition:background .15s ease,transform .15s ease}
+#zoomCtl button svg{width:22px;height:22px;display:block}
+#zoomCtl button:active{transform:translateY(1px);box-shadow:none}
+#zoomCtl button:focus-visible{outline:3px solid #2f6b8f;outline-offset:2px}
+@media (hover:hover) and (pointer:fine){
+  #zoomCtl button:hover{background:rgba(255,248,230,.96)}
+}
+@media (pointer:coarse){
+  #zoomCtl button{width:48px;height:48px;min-height:48px}
+}
+/* expanded catalogue sheet (touch portrait build): controls move
+   under the top toolbar instead of sitting over the sheet */
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait){
+  body.building.bm-sheet-expanded #zoomCtl{
+    top:calc(64px + env(safe-area-inset-top,0px));transform:none}
+}
+/* landscape-phone build: catalogue + selection fill the bottom,
+   so the controls become a row under the top toolbar */
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  body.building #zoomCtl{flex-direction:row;
+    top:calc(62px + env(safe-area-inset-top,0px));transform:none}
+}
+@media (prefers-reduced-motion:reduce){
+  #zoomCtl button{transition:none}
+  #zoomCtl button:active{transform:none}
+}
+
+/* ===== Catalogue search round (2026-12-30 06:23): clear (×) button,
+   fixed-width result count, explained empty state, search box on
+   every form factor. Scene/items/layout untouched. ===== */
+#bmSearchWrap{position:relative;flex:0 0 172px;min-width:0}
+#bmSearch{width:100%;min-height:44px;padding:0 48px 0 12px;
+  box-sizing:border-box}
+#bmSearch::-webkit-search-cancel-button{display:none}
+#bmSearchClear{position:absolute;right:0;top:50%;
+  transform:translateY(-50%);width:44px;height:44px;min-height:44px;
+  border:0;background:transparent;color:#6b4d1f;font-size:20px;
+  font-weight:900;line-height:1;border-radius:999px;cursor:pointer;
+  display:grid;place-items:center;padding:0}
+#bmSearchClear[hidden],#bmEmptyClear[hidden]{display:none!important}
+/* fixed slot: the count changing while typing never shifts the
+   tabs, search box or cards */
+#bmResultCount{flex:0 0 54px;min-width:54px;text-align:center;
+  font-size:11.5px;font-weight:800;color:#8a6d4b;white-space:nowrap}
+#bmNoResult{position:absolute;inset:0;z-index:2;display:flex;
+  flex-direction:column;align-items:center;justify-content:center;
+  gap:8px;padding:10px;text-align:center;
+  background:rgba(255,251,240,.78);border-radius:14px}
+#bmNoResult[hidden]{display:none!important}
+#bmNoResultText{margin:0;font-size:13px;font-weight:900;color:#6b4d1f}
+.bmNoResultBtns{display:flex;gap:8px;flex-wrap:wrap;
+  justify-content:center}
+.bmNoResultBtns button{min-height:44px;padding:0 16px;
+  border-radius:999px;border:2px solid #b08968;background:#fff;
+  color:#5b4636;font-weight:900;font-size:13px;cursor:pointer}
+.bmNoResultBtns #bmEmptyAll{background:#79c25f;border-color:#5da348;
+  color:#fff}
+@media (hover:hover) and (pointer:fine){
+  #bmSearchClear:hover{background:#f3e3bd}
+  .bmNoResultBtns button:hover{background:#fff3d6}
+  .bmNoResultBtns #bmEmptyAll:hover{background:#6ab354}
+}
+/* desktop side catalogue: search full width, count under it */
+@media (pointer:fine) and (min-width:1024px){
+  #bmSearchWrap{flex:none;width:100%}
+  #bmResultCount{flex:none;text-align:left;padding-left:4px}
+}
+/* phone / tablet portrait: tabs keep their own row, search +
+   count take the next row — nothing squeezes the category tabs.
+   (Overrides the older no-search-on-mobile rule above.) */
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait){
+  #bmCatHead{flex-wrap:wrap}
+  #bmTabs{flex:1 1 100%;order:1}
+  #bmSearchWrap{flex:1 1 auto;order:2}
+  #bmSearch{display:block!important}
+  #bmResultCount{order:3}
+  #bmNoResult:not([hidden]){display:flex!important}
+}
+/* landscape phone: one row, tabs scroll, search stays usable */
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  #bmSearchWrap{flex-basis:168px}
+  #bmSearch{display:block!important}
+  #bmNoResult:not([hidden]){display:flex!important}
+}
+@media (prefers-reduced-motion:reduce){
+  #bmSearchClear,.bmNoResultBtns button{transition:none}
+}
+
+/* ===== Catalogue height round (2026-12-30 06:53, CEO consensus):
+   phone portrait catalogue TOTAL (drag handle + tabs row + search/
+   count row + card area + bar padding) capped at 30dvh so the scene
+   keeps at least 70% of the screen. Header rows are compacted to a
+   fixed 120px (handle 26 + tabs 46 + gap 4 + search 40 + bottom
+   padding 4) and the card area gets exactly the remainder — capping
+   only the card area would let the total overshoot. Tablet
+   landscape (32dvh) and desktop caps above are unchanged. The
+   search empty state becomes a compact centred pill: the overlay
+   itself lets touches through (grid/catalogue stay reachable) and
+   only its >=44px buttons are tappable; with results it is hidden
+   outright (scene.ts toggles [hidden]). ===== */
+#bmNoResult{inset:auto;left:50%;top:50%;
+  transform:translate(-50%,-50%);width:max-content;
+  max-width:calc(100% - 16px);flex-direction:row;flex-wrap:wrap;
+  gap:6px;padding:6px 10px;pointer-events:none;
+  background:rgba(255,251,240,.94);border:2px solid #d9bd8a;
+  box-shadow:0 4px 14px rgba(90,60,20,.25)}
+.bmNoResultBtns button{pointer-events:auto;min-height:44px}
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait){
+  /* --bmCatSafe: the sheet's bottom offset (6px + safe-area), also
+     counted inside the 30dvh so the scene above the sheet really
+     keeps >=70% of the viewport height */
+  #bmCatalogBar{--bmCatSafe:calc(6px +
+      max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+    max-height:calc(30dvh - var(--bmCatSafe));box-sizing:border-box;
+    padding:0 7px 4px}
+  #bmSheetHandle{height:26px;min-height:26px}
+  #bmCatHead{gap:4px}
+  #bmTabs button{min-height:40px}
+  #bmSearch{min-height:40px}
+  #bmSearchClear{height:40px;min-height:40px}
+  body.bm-sheet-half #bmCatalogWrap{
+    height:min(98px,max(0px,calc(30dvh - 120px - var(--bmCatSafe))))}
+  body.bm-sheet-expanded #bmCatalogWrap{
+    height:max(0px,calc(30dvh - 120px - var(--bmCatSafe)))}
+}
+
+/* ===== Nudge D-pad round (2026-12-30): the four-direction precise
+   nudge already existed (cross D-pad, one 0.5m grid cell per tap,
+   placement-rule validation, undo/save via the normal edit flow);
+   this round only closes the gaps — every direction button is a
+   >=44px target on desktop too (was 36px with a fine pointer, so
+   hybrid/touch laptops missed), rapid taps never zoom or select,
+   and hover feedback exists only where a real hover does.
+   Scene/items/camera/catalogue untouched. ===== */
+.bmNudge button{touch-action:manipulation;user-select:none;
+  -webkit-user-select:none;transition:background .15s ease}
+@media (hover:hover) and (pointer:fine){
+  .bmNudge button:hover{background:#f3e3bd}
+}
+@media (pointer:fine) and (min-width:1024px){
+  .bmNudge{grid-template-columns:repeat(3,44px);
+    grid-template-rows:repeat(3,44px);gap:3px}
+  .bmNudge button{width:auto;min-height:44px;font-size:17px}
+  /* bottom-centre bar keeps clear of the shell tab bar / home
+     indicator, same safe-area form as the rest of the build HUD */
+  #bmSel{bottom:calc(12px + max(env(safe-area-inset-bottom,0px),
+    var(--bottom-padding,0px)))}
+}
+/* tablet landscape (coarse, taller than a phone): pin the D-pad at
+   44px explicitly so no earlier compact rule can shrink it */
+@media (pointer:coarse) and (orientation:landscape) and (min-height:521px){
+  .bmNudge{grid-template-columns:repeat(3,44px);
+    grid-template-rows:repeat(3,44px);gap:3px}
+  .bmNudge button{width:auto;min-height:44px}
+}
+@media (prefers-reduced-motion:reduce){
+  .bmNudge button{transition:none}
+}
+
+/* ===== Phone build round (2026-12-30 08:24, CEO consensus, owner:
+   「都話唔要搜尋」「唔要有字丫」): PHONE ONLY — portrait <=640px
+   or landscape phone (coarse, <=520px tall). Tablet portrait
+   (>640px) and desktop keep search + text labels untouched.
+   1) No search box / result count / search empty state on phone,
+      no empty row left behind; portrait catalogue total shrinks by
+      the removed search row (40px + 4px gap): cap 30dvh-44px, so
+      the scene keeps >70% and the card area is unchanged.
+   2) Build controls icon-only: selection cluster (name/size pills
+      and button text gone, 40px circles), top toolbar icon-only
+      40px buttons. aria-label/title stay for assistive tech.
+      Category tabs + card names stay (catalogue, not controls). */
+@media (max-width:640px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  /* 1) search gone, no gap: tabs row is the only header row */
+  #bmSearchWrap,#bmResultCount,#bmNoResult{display:none!important}
+  /* 2) selection cluster: icons/arrows only, smaller */
+  #bmSel .bmBtnText{display:none!important}
+  .bmClusterLabel{display:none!important}
+  .bmCluster{gap:3px}
+  .bmCluster button{width:40px;height:40px;min-height:40px;
+    padding:0;border-radius:50%;font-size:16px}
+  .bmClusterActions{gap:3px}
+  .bmClusterActions button{width:40px;min-width:40px;height:40px;
+    min-height:40px;padding:0;border-radius:50%}
+  .bmNudge{grid-template-columns:repeat(3,40px);
+    grid-template-rows:repeat(3,40px);gap:3px}
+  .bmNudge button{width:auto;height:100%;min-height:40px}
+  /* top toolbar: icon-only 40px buttons (glyph via ::before,
+     original text hidden, aria-label/title carry the meaning) */
+  .bmMiniRow{gap:4px}
+  .bmMiniRow button,.bmActions button{flex:0 0 auto;width:40px;
+    min-width:40px;height:40px;min-height:40px;padding:0;
+    border-radius:50%;font-size:0;line-height:1;
+    display:inline-flex;align-items:center;justify-content:center}
+  .bmMiniRow button::before,.bmActions button::before{
+    font-size:17px;font-weight:900;line-height:1}
+  #bmUndo::before{content:"↩"}
+  #bmRedo::before{content:"↪"}
+  #bmTopDown::before{content:"▦"}
+  #bmScenes::before{content:"❏"}
+  #bmRevert::before{content:"⤺"}
+  #bmReset::before{content:"⌂"}
+  #bmDeleteAll::before{content:"🗑"}
+  #bmSave::before{content:"✓"}
+  #bmDone::before{content:"✕"}
+  .bmActions{gap:4px;padding:2px}
+  /* selected-card pill: check mark only, no words */
+  .bmCatCard.on::after{content:"✓";padding:1px 6px}
+}
+@media (max-width:640px) and (orientation:portrait){
+  /* catalogue total = previous 30dvh cap minus the removed
+     search row (44px); header is now handle 26 + tabs 46 + pad 4
+     = 76px, card area keeps its previous height */
+  #bmCatalogBar{max-height:calc(30dvh - 44px - var(--bmCatSafe,6px))}
+  body.bm-sheet-half #bmCatalogWrap{
+    height:min(98px,max(0px,calc(30dvh - 120px - var(--bmCatSafe,6px))))}
+  body.bm-sheet-expanded #bmCatalogWrap{
+    height:max(0px,calc(30dvh - 120px - var(--bmCatSafe,6px)))}
+}
+
+/* ===== Catalogue card fit round (2026-12-30 11:24, owner: 卡跌落
+   去、名稱俾抽屜底邊切走、尺寸牌壓卡底). Root cause: the card
+   grew (in-flow footprint pill + two-line name) to ~112px while
+   the half-open drawer content box stayed 88px (98px wrap minus
+   catalogue padding), and on short phones the bar max-height
+   (30dvh-44px) was smaller than header+wrap, so the card row
+   overflowed past the drawer bottom edge. Fix: footprint pill
+   overlays the thumbnail's bottom-right corner (in flow it cost
+   ~24px of card height), thumbnail height is one variable per
+   breakpoint, the selected card no longer scales past the drawer,
+   and the phone drawer uses the full 30dvh budget (scene still
+   >=70%) with wrap heights that fit the whole card. Card height
+   = border 6 + padding 7 + thumb + name margin 3 + name 2 lines.
+   Verified numerically by scripts/check-catalog-card-fit.mjs. */
+.bmCatCard{--bmThumbH:54px}
+.bmThumb{height:var(--bmThumbH)}
+.bmBadge{position:absolute;right:6px;left:auto;margin:0;z-index:2;
+  top:calc(3px + var(--bmThumbH) - 22px)}
+.bmCname{line-height:1.25;min-height:2.5em;max-height:2.5em}
+.bmCatCard.on{transform:none}
+/* small windows / tablet widths: bottom drawer may use 40dvh so
+   the card row is never clipped (phone portrait re-caps below) */
+@media (max-width:1023px){
+  .bmCatCard{--bmThumbH:48px}
+  #bmCatalogBar{max-height:40dvh}
+}
+/* tablet + phone portrait sheet: card = 6+7+40+3+30 = 86px,
+   half wrap 98px - catalogue padding 10px = 88px content.
+   Expanded grid keeps the same thumbnail height so the badge
+   stays in the thumbnail corner and rows stay one card tall. */
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait){
+  .bmCatCard{--bmThumbH:40px}
+  body.bm-sheet-expanded .bmThumb{height:var(--bmThumbH)}
+  #bmCatalogBar{max-height:calc(30dvh - var(--bmCatSafe,6px))}
+}
+/* phone portrait: no search row, header = handle 26 + tabs 46,
+   bar padding-bottom 4 => 76px fixed. Card = 6+7+40+3+30 = 86px
+   inside the 98px half wrap (88px content); expanded wrap takes
+   exactly the rest of the 30dvh budget. Total <= 30dvh, scene
+   keeps >=70%. */
+@media (max-width:640px) and (orientation:portrait){
+  .bmCatCard{--bmThumbH:40px}
+  #bmCatalogBar{max-height:calc(30dvh - var(--bmCatSafe,6px))}
+  body.bm-sheet-half #bmCatalogWrap{height:98px}
+  body.bm-sheet-expanded #bmCatalogWrap{
+    height:max(0px,calc(30dvh - 80px - var(--bmCatSafe,6px)))}
+}
+/* landscape phone: card = 6+7+32+3+30 = 78px; half wrap at least
+   92px (82px content) at every phone height */
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  .bmCatCard{--bmThumbH:32px}
+  body.bm-sheet-half #bmCatalogWrap{height:clamp(92px,26dvh,108px)}
+}
+/* tablet landscape: card = 6+7+48+3+28.75 = 92.75px inside the
+   32dvh-capped catalogue (content >= 32dvh-68px >= 98px at the
+   shortest 521px-tall tablet landscape) */
+@media (pointer:coarse) and (orientation:landscape) and (min-height:521px){
+  .bmCatCard{--bmThumbH:48px}
+  #bmCatalogBar{max-height:32dvh}
+  #bmCatalog{max-height:calc(32dvh - 58px)}
+}
+/* desktop side catalogue: grid scrolls vertically, card =
+   6+7+54+3+28.75 = 98.75px, badge inside the thumbnail */
+@media (pointer:fine) and (min-width:1024px){
+  .bmCatCard{--bmThumbH:54px}
+}
+
+/* ===== Character focus round (2026-12-30): tap a dock avatar / name
+   label or a health bar to fly to that character once (no follow
+   lock; scene.ts focusChar). Dock sizes/camera/scene untouched. ===== */
+/* name label joins the avatar as one tap target */
+#charDock .charItem b{pointer-events:auto;cursor:pointer;
+  min-height:24px;display:inline-flex;align-items:center;
+  padding:2px 10px;touch-action:manipulation}
+#charDock button{touch-action:manipulation}
+#charDock button:focus-visible{outline:3px solid #2f6b8f;outline-offset:2px}
+@media (hover:hover) and (pointer:fine){
+  #charDock .charItem b:hover{background:#fff8e6}
+}
+@media (hover:none){
+  #charDock .charItem b:hover{background:rgba(255,251,240,.92)}
+}
+/* phone dock clears the notch / status area as well as the right edge */
+@media (max-width:820px){
+  #charDock{top:calc(66px + env(safe-area-inset-top,0px));
+    right:calc(8px + env(safe-area-inset-right,0px))}
+}
+/* focus toast outside build mode sits just above the bottom zone bar
+   (safe-area aware), not up at catalogue height */
+body:not(.building) #bmToast{
+  bottom:calc(96px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+@media (prefers-reduced-motion:reduce){
+  #charDock button{transition:none}
+  #charDock button:active{transform:none}
+}
+
+/* ===== Reduced-motion round (2026-12-30): the preference already
+   stopped camera flights for reset/focus; it now also covers zone
+   and room jumps (scene.ts) plus every looping loader animation
+   and HUD fade/slide, on desktop, tablet and phone alike. Static
+   end states stay fully readable: loader dots sit still at full
+   opacity, bubbles/toasts appear without travelling. Scene items,
+   sizes and layout untouched. ===== */
+@media (prefers-reduced-motion:reduce){
+  #loader,#bubble,.emojiBubble,#touchHint,#liveStrip .bar i,
+  .bmCatCard{transition:none!important}
+  #loader .ldSun,#loader .ldCloud,#loader .ldSea::after,
+  #loader .ldCard,#loader .ldLeaf,#loader .ldDots i{
+    animation:none!important}
+  #loader .ldDots i{opacity:1;transform:none}
+  #loader .ldLeaf{transform:none}
+  .bmCatCard:active{transform:none}
+}
+
+/* ===== Unsaved-changes indicator round (2026-12-30): the dirty
+   dot + gold ring that phones already had now show on the
+   套用場景 button at every size, and the button carries its
+   saving / saved states (data-state from scene.ts). No extra
+   row, no taller catalogue/drawer, touch target unchanged: the
+   dot is an absolutely-positioned overlay on the button itself.
+   Scene items, sizes and layout untouched. ===== */
+.bmSrOnly{position:absolute;width:1px;height:1px;margin:-1px;
+  padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;
+  border:0}
+#bmSave{position:relative}
+body.bm-dirty #bmSave{box-shadow:0 0 0 3px #f6c453,
+  0 4px 0 rgba(91,70,54,.3)}
+body.bm-dirty #bmSave::after{content:"";position:absolute;
+  top:4px;right:4px;width:8px;height:8px;border-radius:50%;
+  background:#e04b3a;border:2px solid #fff;pointer-events:none}
+/* gentle pulse only where motion is welcome; the dot itself is
+   always there, so reduced-motion keeps a static indicator */
+@media (prefers-reduced-motion:no-preference){
+  body.bm-dirty #bmSave::after{animation:bmDirtyPulse 1.6s
+    ease-in-out infinite}
+  @keyframes bmDirtyPulse{
+    0%,100%{transform:scale(1)}50%{transform:scale(1.3)}}
+}
+@media (prefers-reduced-motion:reduce){
+  body.bm-dirty #bmSave::after{animation:none!important;
+    transform:none}
+}
+#bmSave[data-state="saving"]{opacity:.8;cursor:progress}
+#bmSave[data-state="saved"]{background:#4e8a3f;border-color:#3c6e30}
+/* label swaps (套用場景 / 儲存緊… / ✓ 已儲存) never resize the
+   toolbar on text-button layouts; phone icon buttons keep 40px */
+@media (min-width:641px) and (min-height:521px){
+  #bmSave{min-width:108px}
+}
+/* phone icon-only button: glyph follows the same state machine */
+@media (max-width:640px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:landscape)
+       and (max-height:520px){
+  #bmSave[data-state="saving"]::before{content:"…"}
+  #bmSave[data-state="saved"]::before{content:"✓"}
+}
+/* hover feedback only where a real hover exists */
+@media (hover:hover) and (pointer:fine){
+  #bmSave:not(:disabled):hover{filter:brightness(1.07)}
+}
+
+/* Sync panel (2026-12-30 Leo): compact person rows — avatar at the
+   left of each row, name/role/updated/% on one line, quota slider
+   (the health bar) full width below, status button under it.
+   Nothing overlays text or percentages on phone or desktop; the
+   floating character dock hides while the panel is open. */
+#syncSection h2{margin-bottom:8px}
+.personRow{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:2px dashed #e6d7b8}
+.personRow:first-of-type{border-top:0;padding-top:2px}
+.pAvatar{flex:0 0 44px;width:44px;height:44px;border-radius:50%;overflow:hidden;border:3px solid #b08968;background:#fff8e6;display:grid;place-items:center;font-size:20px}
+.personRow[data-who="ceo"] .pAvatar{border-color:#e8a83c}
+.personRow[data-who="coo"] .pAvatar{border-color:#5da8d8}
+.personRow[data-who="vivy"] .pAvatar{border-color:#e56aa0}
+.pAvatar img{width:100%;height:100%;object-fit:cover;object-position:50% 12%;transform:scale(1.85) translateY(16%);display:block}
+.pMain{flex:1 1 auto;min-width:0}
+.pHead{display:flex;align-items:baseline;gap:6px;min-width:0}
+.pHead b{font-size:14.5px;font-weight:900;color:#5b4636;white-space:nowrap}
+.pHead small{font-size:11.5px;font-weight:800;color:#a68a6d;white-space:nowrap}
+.pUpdated{flex:1 1 auto;min-width:0;font-size:11px;color:#a68a6d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.pPct{flex:0 0 auto;font-size:17px;font-weight:900;color:#5b4636;white-space:nowrap}
+.personRow input[type="range"]{width:100%;min-width:0;accent-color:#57b84e;height:30px;margin:0;display:block}
+.pFoot{display:flex}
+.pFoot button{flex:1 1 auto;min-height:36px;padding:0 10px;border-radius:999px;background:#e8eef2;color:#5d7d94;font-weight:900;font-size:12.5px;white-space:nowrap}
+.pFoot button.on{background:#79c25f;color:#fff;box-shadow:0 3px 0 rgba(91,70,54,.3)}
+.quotaRule{margin:8px 0 0;font-size:11px;color:#a68a6d;text-align:right}
+#presenceLine{margin:8px 0 0}
+#panel.open ~ #charDock{display:none!important}
+@media (max-width:820px){
+  .pAvatar{flex-basis:40px;width:40px;height:40px}
+  .personRow input[type="range"]{height:36px}
 }

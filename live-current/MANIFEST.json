@@ -1,204 +1,394 @@
 {
-  "exportedAt": "2026-12-29T11:00:37Z",
-  "source": "3d-office-live (Live)",
-  "activeScene": "U形中庭辦公室",
-  "activeSceneVisibleItems": 96,
-  "catalogueKinds": 64,
-  "files": [
-    {
-      "path": ".gitignore",
-      "bytes": 142,
-      "sha256": "44de679d6e708149fc0bf0048f14700368b6f23a241b8250188f8f1ef5e66063"
-    },
-    {
-      "path": "AGENTS.md",
-      "bytes": 1068,
-      "sha256": "91dcc9f60559d38057b72738fa0e666e8a43f96b522bc50c21065813b32fd194"
-    },
-    {
-      "path": "EXPORT-REPORT.md",
-      "bytes": 5939,
-      "sha256": "b944a0374e5d9cda6df479571e0f4b8a21aae902aeefbe587f2558b338be5a0d"
-    },
-    {
-      "path": "README.md",
-      "bytes": 5302,
-      "sha256": "8521e42134c54b4e11ba1d5c08fa065af54ab3e3b885332fec9c880238dec27b"
-    },
-    {
-      "path": "bunfig.toml",
-      "bytes": 497,
-      "sha256": "77c99038fe2cbbdb274e3b324fc20cd0a02a3d3c1db2674d8703e0d2c8b7145e"
-    },
-    {
-      "path": "client/build.mjs",
-      "bytes": 361,
-      "sha256": "e828666e5d505cbc481c7ddddd0d16000832fc26faf4177f3e312db2fdf1c4cc"
-    },
-    {
-      "path": "client/index.html",
-      "bytes": 600,
-      "sha256": "241a08924f2ea79533897fe0c4ddec5491fa686fe3cb9b8d1eb279d4fe3ba88d"
-    },
-    {
-      "path": "client/src/App.tsx",
-      "bytes": 11508,
-      "sha256": "236814b7a99bbc02971af1844591e66069f9b97e3977b894fed8ae4906821537"
-    },
-    {
-      "path": "client/src/api.ts",
-      "bytes": 935,
-      "sha256": "b37eff4d0ae161ae983d7fe49eab48f352dd64b832deb93d6298d7e689885f69"
-    },
-    {
-      "path": "client/src/assets/ceo-rigged.glb",
-      "bytes": 3305692,
-      "sha256": "aa35b7481dbf589d15f9891ad7f958d9311518ddda0a061eca33f4e6fad79cd7"
-    },
-    {
-      "path": "client/src/assets/coo-rigged.glb",
-      "bytes": 3311340,
-      "sha256": "da926ed447bc36184b5553a7b99aed675831b56237c9a1d80cab3c37989362da"
-    },
-    {
-      "path": "client/src/globals.d.ts",
-      "bytes": 94,
-      "sha256": "19739695db8dc476ccf1c771aa8737ed0545d7e7b215b95e958af23d866c33cb"
-    },
-    {
-      "path": "client/src/main.tsx",
-      "bytes": 1151,
-      "sha256": "300d8cb852036ce595743f0941fe91a34f16714730d40718ff6712e6d9253b2a"
-    },
-    {
-      "path": "client/src/office/coo-vroid-data.ts",
-      "bytes": 3466537,
-      "sha256": "47892cba02a3e6b65b043f3422ff1f5dcd01da13f2ffae2b5d1c437ef24c963b"
-    },
-    {
-      "path": "client/src/office/markup.ts",
-      "bytes": 13663,
-      "sha256": "b3475435f5ac68b44a93e08319f832559d31debaa1ea16b42a87d0b861c36ae2"
-    },
-    {
-      "path": "client/src/office/office.css",
-      "bytes": 62316,
-      "sha256": "4c40dd659a15195288cf63b145aa650ba7ec8f5702b6fca0c97068431410b87c"
-    },
-    {
-      "path": "client/src/office/scene.ts",
-      "bytes": 349964,
-      "sha256": "e5ba30a0dbb72d8859939c65032c8af03708954fd51076e40ed420d9a25b7ea0"
-    },
-    {
-      "path": "client/src/theme.css",
-      "bytes": 1750,
-      "sha256": "6c2188d7ad6e2a67350cdd779e1df30e703ed1a97673ce4c526de2275b1c84d4"
-    },
-    {
-      "path": "client/tsconfig.json",
-      "bytes": 430,
-      "sha256": "d9cc6609a832013b9cdb0d81c0c997a426e20b94c93fee3fa1472916bb42c971"
-    },
-    {
-      "path": "drizzle/0001_initial.sql",
-      "bytes": 265,
-      "sha256": "9d0ce3a4104592ad945fa542a9a987544fd27f214e2214f15af1b9d1c38ea8f4"
-    },
-    {
-      "path": "drizzle/0002_office_server_state.sql",
-      "bytes": 585,
-      "sha256": "4d29ff0db230304f9079407a8405dea68e70776531ff6ccc631968b2d9d397eb"
-    },
-    {
-      "path": "drizzle/0003_add_layout_table.sql",
-      "bytes": 103,
-      "sha256": "943c9e088bf92dc79c9a9f8eabd2327a5adc80e1606ecaa1649dee003db0bba7"
-    },
-    {
-      "path": "drizzle/0004_add_coo_command_table.sql",
-      "bytes": 140,
-      "sha256": "6d436fb3fe8d41d050347a8f4ab72cfdb86dbed52663dcf238088519e5bc7d05"
-    },
-    {
-      "path": "drizzle/0005_char_commands_and_speech.sql",
-      "bytes": 319,
-      "sha256": "363752a6600f4b41b28b41dd9127e14ab9f397e05f6f3eb8449a38b2df1368cb"
-    },
-    {
-      "path": "drizzle/0006_char_command_coordinates.sql",
-      "bytes": 115,
-      "sha256": "93d6e73835cca313a24acf54becddd4ba15ec4599729ff543390bf70628a43b6"
-    },
-    {
-      "path": "drizzle/0007_add_scenes_table.sql",
-      "bytes": 316,
-      "sha256": "e584cc77f9e37715ddbdfba9038c0783c790d7a3c0ce41e708567e565c9cf639"
-    },
-    {
-      "path": "drizzle/0008_add_emoji_events_table.sql",
-      "bytes": 145,
-      "sha256": "a2e5ff02e4b25b6479a9c4f4a999c2816e5efbfe6ab03f5c8e0f865600dc1386"
-    },
-    {
-      "path": "drizzle/meta/_journal.json",
-      "bytes": 1236,
-      "sha256": "a51946558acb11251ed5badb139aebf34ab483094a6644c2f1ba4690c520a323"
-    },
-    {
-      "path": "icon.webp",
-      "bytes": 24952,
-      "sha256": "f6136882d4f0c6beca8d822b55adc8b515a96cf084259eed1858b85682b134f8"
-    },
-    {
-      "path": "package.github.json",
-      "bytes": 1201,
-      "sha256": "e84c55ca3b265f2ea69f773445895046919310f45945aeb7e49f89c9ccd4c93d"
-    },
-    {
-      "path": "package.json",
-      "bytes": 2214,
-      "sha256": "29322924fe43ea52675e13c0183293bedf057159d2de0345a74c5f2d795af709"
-    },
-    {
-      "path": "scripts/check-catalog-consistency.mjs",
-      "bytes": 3554,
-      "sha256": "647c7fd20259999090090cf1bad89f8e60373e29a1d916a55504269b864c75d9"
-    },
-    {
-      "path": "seed/seed.json",
-      "bytes": 121657,
-      "sha256": "61736739cb75184a878d3702d7dc7b5dcafe48eb7970afa67f262f31c0eef9e0"
-    },
-    {
-      "path": "seed/seed.sql",
-      "bytes": 69367,
-      "sha256": "b9d3a02e7218a560b6d320efd90bf8188a51ba54ac01d91ffd7b9dacfc2becce"
-    },
-    {
-      "path": "server/src/actions.ts",
-      "bytes": 62512,
-      "sha256": "8846ab7740a06c0ef8a8b4e33960dfe6a91b63849b8148f7f7711505104c87c5"
-    },
-    {
-      "path": "server/src/schema.ts",
-      "bytes": 5210,
-      "sha256": "eee8f408f15adaa04135c583c8f2095704ded293e6f9b4ec2934aa7cb1bb9dab"
-    },
-    {
-      "path": "server/tsconfig.json",
-      "bytes": 343,
-      "sha256": "5698f6c130a85287640ab69e8ea859d49aba21266333a68494afc52e92c335a5"
-    },
-    {
-      "path": "space.json",
-      "bytes": 233,
-      "sha256": "254d43551e3b758e32a007113fbc0a7f2ed9cef3e94e42fccff3047aeb20c086"
-    },
-    {
-      "path": "tsconfig.base.json",
-      "bytes": 635,
-      "sha256": "1000b5fb48cee172a53a1ad37c821330b3f48b227f4fc580070b393e1d80ba1f"
-    }
-  ]
+ "exportedAt": "2026-12-30T12:13:24Z",
+ "source": "Leo-hosted Live Space 3d-office-live-leo (v47 baseline)",
+ "branch": "live-sync-20261230",
+ "baseMain": "2d2183c158c79b733ccd9f69cc1e85507df900fa",
+ "activeScene": {
+  "id": 11,
+  "name": "公司辦公室v9香港凹凸",
+  "items": 800,
+  "visible": 800,
+  "lamps": 12
+ },
+ "binariesNotPushed": [
+  "client/src/assets/ceo-rigged.glb (already in repo, identical sha256 aa35b7481dbf589d15f9891ad7f958d9311518ddda0a061eca33f4e6fad79cd7)",
+  "client/src/assets/coo-rigged.glb (already in repo, identical sha256 da926ed447bc36184b5553a7b99aed675831b56237c9a1d80cab3c37989362da)",
+  "client/src/assets/vivy.glb 1024 version 1822340B sha256 2160856b7e8bea13df853a3e7df4d358ef4f5349efd3585c4b8637add257b689 (bytes in server/src/assets/vivy-data-0.ts)",
+  "backups/vivy-original-4096.glb 28783868B (deliberately not committed)",
+  "client/src/assets/vivy-part-0..9.glb (stale transport parts, unused)",
+  "client/src/assets/{ceo-avatar.webp,coo-avatar.jpg,cco-vivy-avatar.jpg} (data URIs in avatars-data.ts)",
+  "icon.webp, app.db, dist/build output, audits (runtime/local only)"
+ ],
+ "files": [
+  {
+   "path": "live-current/.gitignore",
+   "bytes": 143,
+   "sha256": "cf7ec7cd5075d320e45a327dbd5b3a45d85fbeed00ad345c9a7cea13b031c2b9"
+  },
+  {
+   "path": "live-current/AGENTS.md",
+   "bytes": 1068,
+   "sha256": "91dcc9f60559d38057b72738fa0e666e8a43f96b522bc50c21065813b32fd194"
+  },
+  {
+   "path": "live-current/DATA-PLAN.md",
+   "bytes": 55198,
+   "sha256": "ba5b4f97ae07455dc06cc5855e7fd2af447a92eb507154a53d8087e0e9176219"
+  },
+  {
+   "path": "live-current/README.md",
+   "bytes": 3487,
+   "sha256": "a18b1f4c5b209e87be68f01f7006adcd440730b2c9086b5e97dcd556e06573e6"
+  },
+  {
+   "path": "live-current/bunfig.toml",
+   "bytes": 497,
+   "sha256": "77c99038fe2cbbdb274e3b324fc20cd0a02a3d3c1db2674d8703e0d2c8b7145e"
+  },
+  {
+   "path": "live-current/client/build.mjs",
+   "bytes": 361,
+   "sha256": "e828666e5d505cbc481c7ddddd0d16000832fc26faf4177f3e312db2fdf1c4cc"
+  },
+  {
+   "path": "live-current/client/index.html",
+   "bytes": 604,
+   "sha256": "f1cedc3c28b6ed9ab44036d2f5f12524db41b00b157a6556870542efc9d2cebb"
+  },
+  {
+   "path": "live-current/client/src/App.tsx",
+   "bytes": 16132,
+   "sha256": "8619ad3c7e46d749eda21002cee9bbea662cde090f4f66cf1420beda0c260f83"
+  },
+  {
+   "path": "live-current/client/src/api.ts",
+   "bytes": 935,
+   "sha256": "b37eff4d0ae161ae983d7fe49eab48f352dd64b832deb93d6298d7e689885f69"
+  },
+  {
+   "path": "live-current/client/src/assets/avatars-data.ts",
+   "bytes": 89998,
+   "sha256": "955f527a79be8c27eef4d7e3467c11e48800d8291f348423cb4612dea53ea526"
+  },
+  {
+   "path": "live-current/client/src/assets/ceo-rigged-data.ts",
+   "bytes": 3135620,
+   "sha256": "35f258cb16fe7d3385552bf5d6789e08f82da20212a4d9aa5ef0c6d12b8272fc"
+  },
+  {
+   "path": "live-current/client/src/assets/coo-rigged-data.ts",
+   "bytes": 3045684,
+   "sha256": "f84f441b22e6ab7061d069090a920481232ab81ca70fa636a96ed933ed06267c"
+  },
+  {
+   "path": "live-current/client/src/globals.d.ts",
+   "bytes": 94,
+   "sha256": "19739695db8dc476ccf1c771aa8737ed0545d7e7b215b95e958af23d866c33cb"
+  },
+  {
+   "path": "live-current/client/src/main.tsx",
+   "bytes": 1151,
+   "sha256": "300d8cb852036ce595743f0941fe91a34f16714730d40718ff6712e6d9253b2a"
+  },
+  {
+   "path": "live-current/client/src/office/actors.ts",
+   "bytes": 2075,
+   "sha256": "b54603a4f650c0777eb320534022d3adc508a1a83b973066339f3afc169b2619"
+  },
+  {
+   "path": "live-current/client/src/office/catalog.ts",
+   "bytes": 6653,
+   "sha256": "be12592815facf3fa0e058a0359b202ac6a1382b7d5e4e214748ad0f0d96beba"
+  },
+  {
+   "path": "live-current/client/src/office/coo-vroid-data.ts",
+   "bytes": 304,
+   "sha256": "d5fbe78131c670bc0a56a9bbb4342a6ade5f200f31eb211fc448b31a4a289a09"
+  },
+  {
+   "path": "live-current/client/src/office/default-layout.ts",
+   "bytes": 2539,
+   "sha256": "4d306fe18e22967898e32b96d8c7198775a06bc2d3b29f2df9d434d8a21d58da"
+  },
+  {
+   "path": "live-current/client/src/office/markup.ts",
+   "bytes": 13896,
+   "sha256": "c2a0682a20ff85eb146a7fbd93f0bc86c79acb85ed606ec47e79b1a5542712b8"
+  },
+  {
+   "path": "live-current/client/src/office/office.css",
+   "bytes": 92667,
+   "sha256": "5c53823289a14eb22e37a08f63089fe05c66ccc93d8cb3d3bdb5741053898a0f"
+  },
+  {
+   "path": "live-current/client/src/office/palette.ts",
+   "bytes": 1053,
+   "sha256": "e286d0ca86ca9dd1403bd29148a072a0e47ef47fa23dcf038ee6e22577a5ccda"
+  },
+  {
+   "path": "live-current/client/src/office/scene.ts",
+   "bytes": 495220,
+   "sha256": "4ad131fe9354034c6f82a23dd34faaf013863f1ff9c1e4f78484abd9369dcffe"
+  },
+  {
+   "path": "live-current/client/src/office/seats.ts",
+   "bytes": 9636,
+   "sha256": "3e600baa68b3b87a27186034106b2ecfbf193648b40129b7b4963afe59e36895"
+  },
+  {
+   "path": "live-current/client/src/theme.css",
+   "bytes": 1750,
+   "sha256": "6c2188d7ad6e2a67350cdd779e1df30e703ed1a97673ce4c526de2275b1c84d4"
+  },
+  {
+   "path": "live-current/client/tsconfig.json",
+   "bytes": 430,
+   "sha256": "d9cc6609a832013b9cdb0d81c0c997a426e20b94c93fee3fa1472916bb42c971"
+  },
+  {
+   "path": "live-current/drizzle/0001_initial.sql",
+   "bytes": 265,
+   "sha256": "9d0ce3a4104592ad945fa542a9a987544fd27f214e2214f15af1b9d1c38ea8f4"
+  },
+  {
+   "path": "live-current/drizzle/0002_office_server_state.sql",
+   "bytes": 585,
+   "sha256": "4d29ff0db230304f9079407a8405dea68e70776531ff6ccc631968b2d9d397eb"
+  },
+  {
+   "path": "live-current/drizzle/0003_add_layout_table.sql",
+   "bytes": 103,
+   "sha256": "943c9e088bf92dc79c9a9f8eabd2327a5adc80e1606ecaa1649dee003db0bba7"
+  },
+  {
+   "path": "live-current/drizzle/0004_add_coo_command_table.sql",
+   "bytes": 140,
+   "sha256": "6d436fb3fe8d41d050347a8f4ab72cfdb86dbed52663dcf238088519e5bc7d05"
+  },
+  {
+   "path": "live-current/drizzle/0005_char_commands_and_speech.sql",
+   "bytes": 319,
+   "sha256": "363752a6600f4b41b28b41dd9127e14ab9f397e05f6f3eb8449a38b2df1368cb"
+  },
+  {
+   "path": "live-current/drizzle/0006_char_command_coordinates.sql",
+   "bytes": 115,
+   "sha256": "93d6e73835cca313a24acf54becddd4ba15ec4599729ff543390bf70628a43b6"
+  },
+  {
+   "path": "live-current/drizzle/0007_add_scenes_table.sql",
+   "bytes": 316,
+   "sha256": "e584cc77f9e37715ddbdfba9038c0783c790d7a3c0ce41e708567e565c9cf639"
+  },
+  {
+   "path": "live-current/drizzle/0008_add_emoji_events_table.sql",
+   "bytes": 145,
+   "sha256": "a2e5ff02e4b25b6479a9c4f4a999c2816e5efbfe6ab03f5c8e0f865600dc1386"
+  },
+  {
+   "path": "live-current/drizzle/0009_vivy_third_character_quota_nullable.sql",
+   "bytes": 365,
+   "sha256": "5940ce9b05d5abb33b262bb020c3a8e1e3f26f780f071d84b2350f084688795f"
+  },
+  {
+   "path": "live-current/drizzle/0010_add_door_events_log.sql",
+   "bytes": 294,
+   "sha256": "32f80fffff123c8efbe0ce17afdb38a1f106298e5522254e64fa891d4ac9a4ef"
+  },
+  {
+   "path": "live-current/drizzle/meta/_journal.json",
+   "bytes": 1546,
+   "sha256": "dc5a754d5fd70d4e7531d98bd12c62d9b50a88152604e5a014d7411814b2ffa6"
+  },
+  {
+   "path": "live-current/package.github.json",
+   "bytes": 645,
+   "sha256": "6fb7b1b9a184a1432909abfca1857442f8442b2db5e463e8d1cd733d58fd465e"
+  },
+  {
+   "path": "live-current/package.json",
+   "bytes": 2242,
+   "sha256": "1fbffb1f2ea975ddabb0f0de5ce83f83f33b7185501d85cf7e8a421ad234c6ca"
+  },
+  {
+   "path": "live-current/scripts/check-catalog-card-fit.mjs",
+   "bytes": 4191,
+   "sha256": "df420cfdd5a3ff65847ce0ff8c5de38527dd2bf483e89cfc5d07820e741e28a2"
+  },
+  {
+   "path": "live-current/scripts/check-catalog-consistency.mjs",
+   "bytes": 10640,
+   "sha256": "627f2befc0d1966de7cccd2384307542c36c6c6bc0f424e3320eb3514296032c"
+  },
+  {
+   "path": "live-current/scripts/check-central-corridor.mjs",
+   "bytes": 10134,
+   "sha256": "b5344d6057979eabc431b9c404429577eeac64d60bf5bedf4691379b215c8196"
+  },
+  {
+   "path": "live-current/scripts/check-char-focus.mjs",
+   "bytes": 8529,
+   "sha256": "3cdc3f93a6a2012c34ac0c31ed857a063eb0bebd0a999e6676c309b048b19bf9"
+  },
+  {
+   "path": "live-current/scripts/check-contact-shadow-hud.mjs",
+   "bytes": 3546,
+   "sha256": "292ad407f8e0a81bfbaf9d821ba9e6e57791c9416b3d0ed723589b91390cfec8"
+  },
+  {
+   "path": "live-current/scripts/check-desktop-camera.mjs",
+   "bytes": 6444,
+   "sha256": "6a54eb10195296c14233cd8bca82bba087e5f3d6ce3c56738ef6612e1595ab1b"
+  },
+  {
+   "path": "live-current/scripts/check-door-system.mjs",
+   "bytes": 19674,
+   "sha256": "f1735be3c6f3b5b3a31dac0b6861c1f1ea223384d855d9738a1bb42234c81ff3"
+  },
+  {
+   "path": "live-current/scripts/check-glb-url-resolution.mjs",
+   "bytes": 4461,
+   "sha256": "a3f090f3784c857794eb3d5c0c0cce52ef8181676fba3a32e37859e8b98863d8"
+  },
+  {
+   "path": "live-current/scripts/check-near-wall.mjs",
+   "bytes": 8053,
+   "sha256": "38ba5b8de62c61d75571ff590503acc750f84e0d8c9367714d56624ae142818b"
+  },
+  {
+   "path": "live-current/scripts/check-nudge-controls.mjs",
+   "bytes": 4386,
+   "sha256": "14bee498f84421c5e73535b1dfde7e0630de76c321f9c7c75cd6348a343a3a13"
+  },
+  {
+   "path": "live-current/scripts/check-owner-fixes-20261230.mjs",
+   "bytes": 7849,
+   "sha256": "331bca0211f418df135ce23969f97c5c26a3cbf7b23295e41e6b244ffea5aded"
+  },
+  {
+   "path": "live-current/scripts/check-pixel-ratio.mjs",
+   "bytes": 6872,
+   "sha256": "9db5e42ee4b95707b81117c2d2884edc1b9be6504abd813066001de6dba2a188"
+  },
+  {
+   "path": "live-current/scripts/check-quota-nodata.mjs",
+   "bytes": 3172,
+   "sha256": "81a5d70d5beab46c52ce477c2a647cd60791d8bbbe245cf1eccc071ef5e9b335"
+  },
+  {
+   "path": "live-current/scripts/check-reduced-motion.mjs",
+   "bytes": 5129,
+   "sha256": "93ae1e9efd0f04cd0e0f7ee68af926fd1862d1eda867aaa3ab40c56b49620321"
+  },
+  {
+   "path": "live-current/scripts/check-save-dirty-state.mjs",
+   "bytes": 10271,
+   "sha256": "c3ab6600cb74e82df452c1db6d03c37ced64116d27104b9b76e3090e4a7576cd"
+  },
+  {
+   "path": "live-current/scripts/check-seat-system.mjs",
+   "bytes": 6960,
+   "sha256": "cb27f60a13e3205b76b0c7b8384536fc0dbec5bf81d2468c583229e4bb9ba44e"
+  },
+  {
+   "path": "live-current/scripts/check-startup-budget.mjs",
+   "bytes": 4807,
+   "sha256": "b0aa03fdb47321090cfb08f8eb5dfcf383fa779e5758f77a961482b1ac4c67c3"
+  },
+  {
+   "path": "live-current/scripts/check-tex-v14.mjs",
+   "bytes": 5319,
+   "sha256": "7866420684018b1c9f01f2a42d68bdc2c41065e2a7a398a9417d93121a4a4270"
+  },
+  {
+   "path": "live-current/scripts/check-tex-v15.mjs",
+   "bytes": 7326,
+   "sha256": "663095311e43795cbc5b3dfdb2ef113e5fce35a5fc209173be00ef7e0da4081c"
+  },
+  {
+   "path": "live-current/scripts/check-vivy-door-timeline.mjs",
+   "bytes": 14363,
+   "sha256": "b53b838119a654e8f44951ae43685a00d24a9cd7501fa5aa54e84f9372bbb94f"
+  },
+  {
+   "path": "live-current/scripts/check-vivy-glb-load.mjs",
+   "bytes": 11879,
+   "sha256": "768d34ac6f069107cf5ccd5a6a47887ebfe1fb178a6dbb9ef3d5fa3f1a48eaf0"
+  },
+  {
+   "path": "live-current/scripts/check-vivy-procedural.mjs",
+   "bytes": 1596,
+   "sha256": "757a3faed3c74fe08c6128e24b5babdff863f8e90d134c6659194cda58b97bd6"
+  },
+  {
+   "path": "live-current/scripts/check-vivy-skeleton.mjs",
+   "bytes": 17583,
+   "sha256": "2121ba9f289d2823197a01dd730b6dccdd72e0803c29d3d7c76ee3ded5039a5a"
+  },
+  {
+   "path": "live-current/scripts/check-wall-seams.mjs",
+   "bytes": 7624,
+   "sha256": "3ccdad1eba055ca3e603edcab01817b21419bf4c74acd38b2b86820c38684c91"
+  },
+  {
+   "path": "live-current/scripts/convert-vivy-textures-1024.py",
+   "bytes": 5416,
+   "sha256": "5a7b664b4308f5ba9bce191afac03e7a278a8b3ef9da6b240c3f5bcf1bb12ebb"
+  },
+  {
+   "path": "live-current/scripts/measure-wall-gaps.mjs",
+   "bytes": 12723,
+   "sha256": "b475b0301feb67071e4f3971119be3a3fda096658b1234b7d12a4414fa351619"
+  },
+  {
+   "path": "live-current/seed/active-scene-11.json",
+   "bytes": 141849,
+   "sha256": "7d9f76827f36421d8330bc0a0f102a244ed5e90bd7ad796d257bd5692da85afb"
+  },
+  {
+   "path": "live-current/seed/seed.json",
+   "bytes": 144199,
+   "sha256": "c19d6a9feb54f94fcca3790a6ceb5c1a48035f0e2801a7f45a0ed5ce1ee97fc3"
+  },
+  {
+   "path": "live-current/seed/seed.sql",
+   "bytes": 195849,
+   "sha256": "e80b397eddb405514ee1af0000fc4ed4fc6618bbdb63ad640496f7fb91a5e309"
+  },
+  {
+   "path": "live-current/server/src/actions.ts",
+   "bytes": 101734,
+   "sha256": "2f18b0a39d700cc9733f97e6a477af68e8cf87086722db1abcf09434aa834035"
+  },
+  {
+   "path": "live-current/server/src/assets/vivy-data-0.ts",
+   "bytes": 1844356,
+   "sha256": "54004a59118d96cb596a05ac1ff9e44e6b943210ad0f9e3b0c296ffcdcee286d"
+  },
+  {
+   "path": "live-current/server/src/schema.ts",
+   "bytes": 6541,
+   "sha256": "1764a001a2ac221392a7e33a87ee3181011d34182f6c1a56274ac62853d7c547"
+  },
+  {
+   "path": "live-current/server/src/seed-data.ts",
+   "bytes": 59981,
+   "sha256": "77cde9d299f6364cf63e8d3c04031ca89414245581aa782362520ab9eccccfd1"
+  },
+  {
+   "path": "live-current/server/tsconfig.json",
+   "bytes": 343,
+   "sha256": "5698f6c130a85287640ab69e8ea859d49aba21266333a68494afc52e92c335a5"
+  },
+  {
+   "path": "live-current/space.json",
+   "bytes": 298,
+   "sha256": "57ec209755bfef98b2fab3847544848b728a3db4ccad0e3ae99e9c770a580385"
+  },
+  {
+   "path": "live-current/tsconfig.base.json",
+   "bytes": 635,
+   "sha256": "1000b5fb48cee172a53a1ad37c821330b3f48b227f4fc580070b393e1d80ba1f"
+  }
+ ]
 }

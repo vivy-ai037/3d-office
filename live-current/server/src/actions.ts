@@ -8,18 +8,34 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
 import { asc, desc, eq, lt } from "drizzle-orm";
 import * as schema from "./schema";
+import { LIVE_PACKAGE_SEED } from "./seed-data";
+import { VIVY_DATA_GZIP_B64_0 } from "./assets/vivy-data-0";
+// Vivy GLB embedded in the server bundle (gzip+base64; decoded bytes
+// are the identical 1,822,340-byte GLB with 1024 JPEG textures like
+// CEO/COO, sha256 2160856b…b689; the 4096 original is kept
+// unbundled in backups/). Delivered over the actions channel in
+// 6MB slices (one slice at this size): ./assets fetches fail in
+// Leo's blob iframe, while actions already work there. CEO/COO
+// stay embedded client-side.
+const VIVY_GLB_GZIP_B64 = VIVY_DATA_GZIP_B64_0.join("");
+const VIVY_GLB_CHUNK = 6_000_000;
+const VIVY_GLB_CHUNKS = Math.ceil(VIVY_GLB_GZIP_B64.length / VIVY_GLB_CHUNK);
 
-const whoSchema = z.enum(["ceo", "coo"]);
+const whoSchema = z.enum(["ceo", "coo", "vivy"]);
+type Who = z.infer<typeof whoSchema>;
 const taskStatusSchema = z.enum(["todo", "doing", "done"]);
 const cooCommandSchema = z.enum([
   "desk", "meeting", "coffee", "ceo", "wave", "idle", "routine",
 ]);
 const charCommandSchema = z.enum([
-  "desk", "meeting", "coffee", "goto", "ceo", "coo",
+  "desk", "meeting", "coffee", "goto", "ceo", "coo", "vivy",
   "use", "wave", "idle", "routine",
 ]);
 const emojiEventSchema = z.enum([
   "start", "finish", "wait", "problem", "rest", "greet",
+]);
+const doorEventSchema = z.enum([
+  "stand", "reach_peak", "door_peak", "pass", "closed",
 ]);
 const commandRowSchema = z
   .object({
@@ -44,7 +60,9 @@ function invalidateLayout(ctx: Ctx) {
 }
 
 const personSchema = z.object({
-  quota: z.number(),
+  // null = quota never reported yet (Vivy until GAME LEO's Muse writes
+  // a real figure); the bar shows ？ rather than an invented number.
+  quota: z.number().nullable(),
   status: z.enum(["working", "idle"]).nullable(),
   updatedAt: z.string(),
   // Latest explicit emoji event for this character (Leo PR #9):
@@ -57,12 +75,14 @@ const personSchema = z.object({
 const stateResponse = z.object({
   ceo: personSchema,
   coo: personSchema,
+  vivy: personSchema,
   tasks: z.array(
     z.object({ id: z.number(), text: z.string(), status: taskStatusSchema }),
   ),
   presence: z.array(z.object({ role: z.string(), self: z.boolean() })),
   cooCommand: commandRowSchema,
   ceoCommand: commandRowSchema,
+  vivyCommand: commandRowSchema,
   speech: z
     .object({
       id: z.number(),
@@ -187,6 +207,32 @@ const BM_CATALOG = new Set([
   "rug", "lamp", "pendant_light", "sign", "screen", "painting", "mirror",
   "clock", "telescope",
 ]);
+// Catalogue original sizes (Leo, 2026-12-30: 「鎖死返所有物品大小，
+// 就算經 API 都唔可以修改原本大小」). Exactly the client's BM_KINDS
+// w/d for all 64 kinds; scripts/check-catalog-consistency.mjs fails
+// if the two tables drift. Enforced in buildRuleViolations below:
+// a NEW catalogue item must carry exactly this w/d, and an EXISTING
+// item (catalogue, built-in `exist`, or legacy room) may never change
+// w/d from its saved size. No UI cooperation needed — saveLayout /
+// saveScene reject the whole save on any mismatch.
+const BM_CATALOG_SIZE: Record<string, { w: number; d: number }> = {
+  wall: { w: 2, d: 0.5 }, doorwall: { w: 2, d: 0.5 }, door: { w: 1, d: 0.5 }, glasswall: { w: 2, d: 0.5 },
+  pillar: { w: 0.5, d: 0.5 }, stairs: { w: 1.5, d: 3 }, railing: { w: 2, d: 0.5 }, curtain: { w: 2, d: 0.5 },
+  floor: { w: 2, d: 2 }, floor_oak: { w: 2, d: 2 }, floor_dark: { w: 2, d: 2 }, floor_white: { w: 2, d: 2 },
+  floor_marble: { w: 2, d: 2 }, floor_tatami: { w: 2, d: 2 }, floor_stone: { w: 2, d: 2 }, floor_grass: { w: 2, d: 2 },
+  floor_sand: { w: 2, d: 2 }, floor_concrete: { w: 2, d: 2 }, floor_carpet: { w: 2, d: 2 }, desk: { w: 2, d: 1 },
+  chair: { w: 1, d: 1 }, workstation: { w: 2, d: 1 }, reception_counter: { w: 2.5, d: 1 }, task_board: { w: 2, d: 0.5 },
+  whiteboard: { w: 2, d: 0.5 }, bookshelf: { w: 1.5, d: 0.5 }, counter: { w: 2, d: 1 }, printer: { w: 1, d: 1 },
+  tv: { w: 2, d: 0.5 }, sofa: { w: 2.5, d: 1 }, armchair: { w: 1, d: 1 }, cat_chair: { w: 1, d: 1 },
+  table: { w: 1.5, d: 1 }, bed: { w: 1.5, d: 2.5 }, smallbed: { w: 1, d: 2 }, wardrobe: { w: 1.5, d: 0.5 },
+  fridge: { w: 1, d: 1 }, sink: { w: 1, d: 0.5 }, toilet: { w: 0.5, d: 1 }, bathtub: { w: 1.5, d: 1 },
+  aquarium: { w: 1.5, d: 0.5 }, fireplace: { w: 1.5, d: 0.5 }, vending: { w: 1, d: 1 }, pooltable: { w: 3, d: 1.5 },
+  piano: { w: 1.5, d: 1.5 }, coffee_machine: { w: 1, d: 0.5 }, microwave: { w: 1, d: 0.5 }, water_dispenser: { w: 0.5, d: 0.5 },
+  snack_rack: { w: 1.5, d: 0.5 }, fountain: { w: 3, d: 3 }, bench: { w: 2, d: 0.5 }, cherry_tree: { w: 2.5, d: 2.5 },
+  flowerbed: { w: 2, d: 1 }, tree: { w: 2.5, d: 2.5 }, plant: { w: 1, d: 1 }, rug: { w: 2.5, d: 2 },
+  lamp: { w: 1, d: 1 }, pendant_light: { w: 1, d: 1 }, sign: { w: 1.5, d: 0.5 }, screen: { w: 2, d: 0.5 },
+  painting: { w: 1.5, d: 0.5 }, mirror: { w: 1, d: 0.5 }, clock: { w: 1, d: 0.5 }, telescope: { w: 1, d: 1 },
+};
 
 function bmAxes(it: LayoutItem) {
   const th = ((it.rot || 0) * Math.PI) / 180;
@@ -337,6 +383,34 @@ function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[
     seen.add(item.id);
     const prev = base.get(item.id);
     if (prev && sameItem(prev, item)) continue; // grandfathered, untouched
+    // Size lock (Leo, 2026-12-30), checked before the hidden/exist
+    // skips so it cannot be dodged by hiding a piece or claiming a
+    // built-in: an existing item keeps its saved w/d forever (moving
+    // is fine, resizing is not), and a new catalogue item must use
+    // the catalogue original w/d exactly. New built-in `exist`
+    // pieces and new rooms cannot be invented through the API at
+    // all — their original size is not the caller's to declare.
+    const prevSameKind = prev && prev.kind === item.kind ? prev : null;
+    if (prevSameKind) {
+      if (item.w !== prevSameKind.w || item.d !== prevSameKind.d) {
+        out.push(
+          `${item.id}（${item.label}）尺寸 ${item.w}x${item.d} 唔准改：物品大小已鎖死，原本 ${prevSameKind.w}x${prevSameKind.d}`,
+        );
+      }
+    } else if (item.exist) {
+      out.push(
+        `${item.id}（${item.label}）係新嘅內置件（exist=${item.exist}）：API 唔可以新增內置件或者自訂佢嘅大小`,
+      );
+    } else if (item.kind === "room") {
+      out.push(`${item.id} kind=room 唔係建造目錄入面嘅件，唔可以新增房間件`);
+    } else {
+      const cat = BM_CATALOG_SIZE[item.kind];
+      if (cat && (item.w !== cat.w || item.d !== cat.d)) {
+        out.push(
+          `${item.id}（${item.label}）尺寸 ${item.w}x${item.d} 唔啱：${item.kind} 目錄原本大小係 ${cat.w}x${cat.d}，大小已鎖死唔准改`,
+        );
+      }
+    }
     if (item.hidden) continue;
     const structural =
       BM_FINE.has(item.kind) || BM_FLOOR_KINDS.has(item.kind) || item.kind === "room";
@@ -357,12 +431,8 @@ function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[
     if (!isMultiple(item.x, snap) || !isMultiple(item.z, snap)) {
       out.push(`${item.id}（${item.label}）位置 (${item.x},${item.z}) 冇跟 ${snap}m 格線`);
     }
-    if (
-      !isMultiple(item.w, 0.5) || !isMultiple(item.d, 0.5) ||
-      item.w < 0.5 || item.w > 20 || item.d < 0.5 || item.d > 14
-    ) {
-      out.push(`${item.id}（${item.label}）尺寸 ${item.w}x${item.d} 唔跟建造模式（0.5m 步進，w<=20，d<=14）`);
-    }
+    // (size itself is locked above: catalogue-original for new
+    // items, saved size for existing ones — no resize path remains)
     if (item.kind === "door") {
       const host = items.some(
         (o) =>
@@ -634,7 +704,7 @@ async function readState(ctx: Ctx, selfClientId?: string): Promise<State> {
         .orderBy(desc(schema.emojiEvents.id))
         .limit(20),
     ]);
-  const latestFor = (who: "ceo" | "coo") => {
+  const latestFor = (who: Who) => {
     const row = charCommandRows.find((c) => c.who === who);
     return row
       ? {
@@ -647,7 +717,7 @@ async function readState(ctx: Ctx, selfClientId?: string): Promise<State> {
       : null;
   };
   const latestSpeech = speechRows[0];
-  const person = (who: "ceo" | "coo") => {
+  const person = (who: Who) => {
     const row = peopleRows.find((p) => p.who === who);
     const emoji = emojiRows.find((e) => e.who === who);
     const emojiFields = {
@@ -657,8 +727,9 @@ async function readState(ctx: Ctx, selfClientId?: string): Promise<State> {
     };
     if (!row) {
       // Not seeded yet: honest defaults matching the last known figures.
+      // Vivy has never reported a quota: null (？), never invented.
       return {
-        quota: who === "ceo" ? 74 : 100,
+        quota: who === "ceo" ? 74 : who === "coo" ? 100 : null,
         status: null,
         updatedAt: now.toISOString(),
         ...emojiFields,
@@ -674,6 +745,7 @@ async function readState(ctx: Ctx, selfClientId?: string): Promise<State> {
   return {
     ceo: person("ceo"),
     coo: person("coo"),
+    vivy: person("vivy"),
     tasks: taskRows.map((t) => ({ id: t.id, text: t.text, status: t.status })),
     presence: presenceRows.map((p) => ({
       role: p.role,
@@ -681,6 +753,7 @@ async function readState(ctx: Ctx, selfClientId?: string): Promise<State> {
     })),
     cooCommand: latestFor("coo"),
     ceoCommand: latestFor("ceo"),
+    vivyCommand: latestFor("vivy"),
     speech: latestSpeech
       ? {
           id: latestSpeech.id,
@@ -695,13 +768,14 @@ async function readState(ctx: Ctx, selfClientId?: string): Promise<State> {
 
 async function upsertPerson(
   ctx: Ctx,
-  who: "ceo" | "coo",
+  who: Who,
   patch: { quota?: number; working?: boolean | null },
 ) {
   const db = ctx.db<typeof schema>();
   const now = new Date();
   const [existing] = await db.select().from(schema.people).where(eq(schema.people.who, who));
-  const quota = patch.quota ?? existing?.quota ?? (who === "ceo" ? 74 : 100);
+  const quota =
+    patch.quota ?? existing?.quota ?? (who === "ceo" ? 74 : who === "coo" ? 100 : null);
   const working =
     patch.working === undefined
       ? (existing?.working ?? null)
@@ -722,9 +796,28 @@ async function upsertPerson(
 }
 
 export const Actions = {
+  getVivyGlbChunk: defineAction({
+    description:
+      "Returns one 6MB slice of Vivy's embedded GLB (gzip+base64, 1,822,340 bytes with 1024 JPEG textures; one slice total) for the page to reassemble; used instead of an ./assets fetch, which fails in the sandboxed blob iframe.",
+    request: z.object({ index: z.number().int().min(0).max(64) }),
+    response: z.object({
+      index: z.number(), total: z.number(), chunk: z.string(),
+    }),
+    async handler(ctx, args) {
+      if (args.index >= VIVY_GLB_CHUNKS)
+        throw new Error("Vivy GLB chunk index out of range");
+      return {
+        index: args.index,
+        total: VIVY_GLB_CHUNKS,
+        chunk: VIVY_GLB_GZIP_B64.slice(
+          args.index * VIVY_GLB_CHUNK, (args.index + 1) * VIVY_GLB_CHUNK),
+      };
+    },
+  }),
+
   getState: defineAction({
     description:
-      "Reads the full office state: CEO/COO quota remaining % with update timestamps, working/idle status, shared tasks and who is online. Open pages refetch it when the server pushes a change.",
+      "Reads the full office state: CEO/COO/Vivy quota remaining % (Vivy null = not reported yet) with update timestamps, working/idle status, shared tasks and who is online. Open pages refetch it when the server pushes a change.",
     request: z.object({ clientId: z.string().max(64).optional() }),
     response: stateResponse,
     async handler(ctx, args): Promise<State> {
@@ -890,7 +983,7 @@ export const Actions = {
 
   setCommand: defineAction({
     description:
-      "Character command channel: sends the CEO (高速ババア) or COO (Leo's Muse) one command — desk (own desk, sit and work), meeting (meeting room seat), coffee (coffee room sofa), goto (walk to floor coordinates x,z — use the moveTo action), ceo/coo (go stand by the other character), use (walk to the nearest usable furniture and use it: sit on chair/sofa, type at a desk, stand at TV/whiteboard/fridge/counter/bookshelf), wave, idle (stop and rest), or routine (resume the autonomous routine). Each command gets a unique id and timestamp; every open page executes it once, pushed immediately over the realtime channel, and never repeats it.",
+      "Character command channel: sends the CEO (高速ババア), COO (Leo's Muse) or Vivy (GAME LEO's Muse) one command — desk (own desk, sit and work), meeting (meeting room seat), coffee (coffee room sofa), goto (walk to floor coordinates x,z — use the moveTo action), ceo/coo/vivy (go stand by that character), use (walk to the nearest usable furniture and use it: sit on chair/sofa, type at a desk, stand at TV/whiteboard/fridge/counter/bookshelf), wave, idle (stop and rest), or routine (resume the autonomous routine). Each command gets a unique id and timestamp; every open page executes it once, pushed immediately over the realtime channel, and never repeats it.",
     request: z.object({ who: whoSchema, command: charCommandSchema }),
     response: z.object({
       id: z.number(),
@@ -1004,7 +1097,7 @@ export const Actions = {
 
   say: defineAction({
     description:
-      "Speech bubble API — the ONLY way characters speak (the scene has no canned lines): writes one line for the CEO or COO; every open page shows it once in a bubble above that character, pushed immediately over the realtime channel. Use it when the Muse actually has something to say.",
+      "Speech bubble API — the ONLY way characters speak (the scene has no canned lines): writes one line for the CEO, COO or Vivy; every open page shows it once in a bubble above that character, pushed immediately over the realtime channel. Use it when the Muse actually has something to say.",
     request: z.object({
       who: whoSchema,
       text: z.string().trim().min(1).max(120),
@@ -1035,7 +1128,7 @@ export const Actions = {
 
   emojiEvent: defineAction({
     description:
-      "Emoji reaction event (Leo PR #9): a Muse explicitly posts ONE real event for the CEO or COO — start (💪), finish (✨), wait (⏳), problem (⚠️), rest (☕) or greet (👋). Open pages show it once above that character for 2.4s (3s cooldown, deduped by id, ignored if older than 15s), pushed immediately over the realtime channel. Emoji never replaces dialogue — speech stays on the say action. Working/idle transitions from taskStarted/taskFinished already pop 💪/✨ on their own; use this for wait/problem/rest/greet or a start/finish with no status change.",
+      "Emoji reaction event (Leo PR #9): a Muse explicitly posts ONE real event for the CEO, COO or Vivy — start (💪), finish (✨), wait (⏳), problem (⚠️), rest (☕) or greet (👋). Open pages show it once above that character for 2.4s (3s cooldown, deduped by id, ignored if older than 15s), pushed immediately over the realtime channel. Emoji never replaces dialogue — speech stays on the say action. Working/idle transitions from taskStarted/taskFinished already pop 💪/✨ on their own; use this for wait/problem/rest/greet or a start/finish with no status change.",
     request: z.object({ who: whoSchema, event: emojiEventSchema }),
     response: z.object({
       id: z.number(),
@@ -1061,9 +1154,129 @@ export const Actions = {
     },
   }),
 
+  recordDoorEvents: defineAction({
+    description:
+      "Append-only door-crossing evidence from an open page: one row per real phase (stand at handle, doorReach peak, leaf peak angle, passed through, latched closed) with actor, coordinates, doorReach, door id and leaf angle, written by the page immediately as each phase happens. Writes only the door log — it cannot change the scene, layout or characters. The same phase for the same actor/door within 2s (several pages open observing one crossing) is dropped as a duplicate; distinct phases never dedupe against each other.",
+    request: z.object({
+      // The recording page's presence session: events are accepted
+      // only from a client with a live heartbeat, stamped near
+      // server time, naming a door that exists in the active layout
+      // (or a built-in room door) — a bare action call cannot forge
+      // a crossing into the evidence log.
+      clientId: z.string().min(1).max(64),
+      events: z.array(z.object({
+        actor: whoSchema,
+        event: doorEventSchema,
+        x: z.number().min(-80).max(80),
+        z: z.number().min(-80).max(80),
+        doorReach: z.number().min(0).max(1),
+        doorId: z.string().min(1).max(80),
+        angleDeg: z.number().min(0).max(180),
+        clientAt: z.string().datetime(),
+      })).min(1).max(20),
+    }),
+    response: z.object({ ok: z.boolean(), recorded: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [session] = await db.select().from(schema.presence)
+        .where(eq(schema.presence.clientId, args.clientId));
+      if (!session
+        || Date.now() - session.lastSeen.getTime() > 30_000)
+        return { ok: false, recorded: 0 };
+      // Doors that exist right now: layout door pieces + built-ins.
+      const doorIds = new Set<string>();
+      const [layoutRow] = await db.select().from(schema.layout)
+        .where(eq(schema.layout.id, 1));
+      if (layoutRow) {
+        try {
+          const items = JSON.parse(layoutRow.data) as
+            { id?: unknown; kind?: unknown; hidden?: unknown }[];
+          if (Array.isArray(items))
+            for (const it of items)
+              if (it.kind === "door" && !it.hidden
+                && typeof it.id === "string") doorIds.add(it.id);
+        } catch { /* unparseable layout: only built-in doors pass */ }
+      }
+      const recent = await db.select().from(schema.doorEvents)
+        .orderBy(desc(schema.doorEvents.id)).limit(80);
+      let recorded = 0;
+      for (const e of args.events) {
+        const at = new Date(e.clientAt);
+        if (Math.abs(Date.now() - at.getTime()) > 5 * 60_000) continue;
+        // Paired double doors log as "idA+idB"; every part must be
+        // a real layout door (built-in room doors log builtin:*).
+        const parts = e.doorId.split("+");
+        if (!parts.every((p) => doorIds.has(p)
+          || p.startsWith("builtin:"))) continue;
+        const dup = recent.some((r) =>
+          r.actor === e.actor && r.event === e.event
+          && r.doorId === e.doorId
+          && Math.abs(r.clientAt.getTime() - at.getTime()) < 2000);
+        if (dup) continue;
+        const [row] = await db.insert(schema.doorEvents).values({
+          actor: e.actor, event: e.event, x: e.x, z: e.z,
+          doorReach: e.doorReach, doorId: e.doorId,
+          angleDeg: e.angleDeg, clientAt: at,
+        }).returning();
+        if (row) { recent.unshift(row); recorded++; }
+      }
+      // Keep the log bounded: evidence older than 7 days is pruned.
+      await db.delete(schema.doorEvents)
+        .where(lt(schema.doorEvents.clientAt,
+          new Date(Date.now() - 7 * 24 * 3600 * 1000)));
+      return { ok: true, recorded };
+    },
+  }),
+
+  getDoorLog: defineAction({
+    description:
+      "Read-only door-crossing timeline: the most recent door events (stand / reach_peak / door_peak / pass / closed) with actor, page-side timestamp, coordinates, doorReach, door id and leaf angle, oldest first. Optionally filter to one actor. Never writes anything.",
+    request: z.object({
+      actor: whoSchema.optional(),
+      limit: z.number().int().min(1).max(200).default(60),
+    }),
+    response: z.object({
+      events: z.array(z.object({
+        id: z.number(),
+        actor: whoSchema,
+        event: doorEventSchema,
+        x: z.number(),
+        z: z.number(),
+        doorReach: z.number(),
+        doorId: z.string(),
+        angleDeg: z.number(),
+        clientAt: z.string(),
+        createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = args.actor
+        ? await db.select().from(schema.doorEvents)
+            .where(eq(schema.doorEvents.actor, args.actor))
+            .orderBy(desc(schema.doorEvents.id)).limit(args.limit)
+        : await db.select().from(schema.doorEvents)
+            .orderBy(desc(schema.doorEvents.id)).limit(args.limit);
+      // Peak events are stamped at their peak instant (written when
+      // the leaf is fully open), so order by the page-side instant,
+      // id as tiebreak.
+      rows.sort((a, b) =>
+        a.clientAt.getTime() - b.clientAt.getTime() || a.id - b.id);
+      return {
+        events: rows.map((r) => ({
+          id: r.id, actor: r.actor, event: r.event, x: r.x, z: r.z,
+          doorReach: r.doorReach, doorId: r.doorId,
+          angleDeg: r.angleDeg,
+          clientAt: r.clientAt.toISOString(),
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
   heartbeat: defineAction({
     description:
-      "Presence heartbeat for one open page: records its role (訪客/CEO/COO) so everyone sees who is online. Expires after 20 seconds without a beat.",
+      "Presence heartbeat for one open page: records its role (訪客/CEO/COO/Vivy) so everyone sees who is online. Expires after 20 seconds without a beat.",
     request: z.object({
       clientId: z.string().min(1).max(64),
       role: z.string().trim().min(1).max(20),
@@ -1105,7 +1318,7 @@ export const Actions = {
 
   saveLayout: defineAction({
     description:
-      "套用場景: saves the whole build-mode floor plan (rooms/furniture positions, sizes, rotation) as the active layout on the server; the next open reloads it. If a user scene is active its snapshot updates too; applying over a preset keeps the preset intact and the result becomes a custom layout. Build-mode rules are enforced server-side for every new/changed item (walls/glass/floors orthogonal 0/90 only, grid snap, no overlap, indoor pieces wholly on floor) — the API is transport only and cannot place anything the build UI could not; unchanged saved items are grandfathered.",
+      "套用場景: saves the whole build-mode floor plan (rooms/furniture positions, rotation) as the active layout on the server; the next open reloads it. If a user scene is active its snapshot updates too; applying over a preset keeps the preset intact and the result becomes a custom layout. Build-mode rules are enforced server-side for every new/changed item (walls/glass/floors orthogonal 0/90 only, grid snap, no overlap, indoor pieces wholly on floor) — the API is transport only and cannot place anything the build UI could not; unchanged saved items are grandfathered. ITEM SIZES ARE LOCKED (Leo 2026-12-30): a new item must use its catalogue original w/d exactly and an existing item may never change w/d; any other size rejects the whole save.",
     request: z.object({ items: layoutItemsSchema }),
     response: layoutResponseSchema,
     async handler(ctx, args): Promise<LayoutResponse> {
@@ -1137,7 +1350,7 @@ export const Actions = {
 
   saveScene: defineAction({
     description:
-      "Saves the given floor plan as a new named scene and makes it the active layout; it can be switched back to any time from the scene list. Same server-side build-mode rules as saveLayout for new/changed items.",
+      "Saves the given floor plan as a new named scene and makes it the active layout; it can be switched back to any time from the scene list. Same server-side build-mode rules as saveLayout for new/changed items, including the size lock: every new item must use its catalogue original w/d exactly (custom w/d rejects the save) and existing items may never change size.",
     request: z.object({
       name: z.string().trim().min(1).max(24),
       items: layoutItemsSchema,
@@ -1296,6 +1509,508 @@ export const Actions = {
       }
       if (migrated > 0) invalidateLayout(ctx);
       return { migrated, layout: await readLayout(ctx) };
+    },
+  }),
+
+  fixWallSeams: defineAction({
+    description:
+      "One-time wall-seam repair of the active scene 公司辦公室（三隊）v3 (id 10), CEO consensus 2026-12-30: fixes the 14 unintended wall/glass seams measured by scripts/measure-wall-gaps.mjs (18 pair-gaps before: 14 seam + 4 possible passages) by moving 11 existing pieces 0.25m (captain-room dividers north, south corner pillars south, team dividers south; sizes/rotation unchanged) and adding 14 catalogue pillars (0.5x0.5) one piece at a time. The 4 possible passages at the g20/g23 north ends (1.0m, CEO/Vivy and Vivy/COO work-area corridors) are deliberately NOT touched, pending Vivy's design intent. Guarded: no-op unless scene 10 is active and every piece is at its measured pre-fix (or already-fixed) position; the whole result must pass the same build-mode rules as saveLayout or nothing is written. Idempotent.",
+    request: z.object({}),
+    response: z.object({
+      fixed: z.boolean(),
+      alreadyFixed: z.boolean(),
+      reason: z.string(),
+      moved: z.array(z.string()),
+      added: z.array(z.string()),
+      layout: layoutResponseSchema,
+    }),
+    async handler(ctx) {
+      await ensureScenes(ctx);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.layout)
+        .where(eq(schema.layout.id, 1));
+      const baseline = row ? parseLayoutData(row.data) : null;
+      const done = async (
+        fixed: boolean,
+        alreadyFixed: boolean,
+        reason: string,
+        moved: string[],
+        added: string[],
+      ) => ({
+        fixed,
+        alreadyFixed,
+        reason,
+        moved,
+        added,
+        layout: await readLayout(ctx),
+      });
+      if (!row || row.activeSceneId !== 10 || baseline === null) {
+        return done(false, false,
+          `active scene is ${row?.activeSceneId ?? "none"}, not id 10 公司辦公室（三隊）v3 — nothing changed`,
+          [], []);
+      }
+      // Measured pre-fix z -> fixed z (x, w, d, rot, kind all kept).
+      const moves: Record<string, { from: number; to: number }> = {
+        "v3-1": { from: -10, to: -10.25 },
+        "v3-2": { from: -8, to: -8.25 },
+        "v3-7": { from: -10, to: -10.25 },
+        "v3-8": { from: -8, to: -8.25 },
+        "v3-16": { from: -10, to: -10.25 },
+        "coo-doorwall": { from: -8, to: -8.25 },
+        "coo-door": { from: -8, to: -8.25 },
+        y5: { from: 11, to: 11.25 },
+        y6: { from: 11, to: 11.25 },
+        g19: { from: -9.5, to: -9.25 },
+        g22: { from: -9.5, to: -9.25 },
+      };
+      // New catalogue pillars, 0.5x0.5 (BM_CATALOG_SIZE.pillar). The
+      // team-divider south ends take a two-pillar cap: the span
+      // between the north and south walls is 3.25m, so one centred
+      // pillar would overlap the shifted divider by 0.125m2, over
+      // the 0.12m2 corner-joint allowance; each cap pillar overlaps
+      // only 0.0625m2 and together they fill the end flush.
+      const pillars: { id: string; label: string; x: number; z: number }[] = [
+        { id: "seam-pillar-sw", label: "西南角牆柱", x: -17.75, z: 10.75 },
+        { id: "seam-pillar-se", label: "東南角牆柱", x: 17.75, z: 10.75 },
+        { id: "seam-pillar-w-n1", label: "分隔牆柱", x: -6, z: -11 },
+        { id: "seam-pillar-w-n2", label: "分隔牆柱", x: -6, z: -10.5 },
+        { id: "seam-pillar-w-s1", label: "分隔牆柱", x: -6.25, z: -8.25 },
+        { id: "seam-pillar-w-s2", label: "分隔牆柱", x: -5.75, z: -8.25 },
+        { id: "seam-pillar-e-n1", label: "分隔牆柱", x: 6, z: -11 },
+        { id: "seam-pillar-e-n2", label: "分隔牆柱", x: 6, z: -10.5 },
+        { id: "seam-pillar-e-s1", label: "分隔牆柱", x: 5.75, z: -8.25 },
+        { id: "seam-pillar-e-s2", label: "分隔牆柱", x: 6.25, z: -8.25 },
+        { id: "seam-pillar-pantry-sw", label: "茶水間牆柱", x: 8.25, z: 7.25 },
+        { id: "seam-pillar-pantry-s", label: "茶水間牆柱", x: 9.75, z: 7.75 },
+        { id: "seam-pillar-pantry-se1", label: "茶水間牆柱", x: 16.25, z: 7.75 },
+        { id: "seam-pillar-pantry-se2", label: "茶水間牆柱", x: 16.75, z: 7.75 },
+      ];
+      const items: LayoutItems = baseline.map((i) => ({ ...i }));
+      const byId = new Map(items.map((i) => [i.id, i]));
+      const moved: string[] = [];
+      const added: string[] = [];
+      for (const [id, m] of Object.entries(moves)) {
+        const item = byId.get(id);
+        if (!item) {
+          return done(false, false, `${id} missing — layout changed since measurement, nothing changed`, [], []);
+        }
+        if (item.z === m.to) continue;
+        if (item.z !== m.from) {
+          return done(false, false,
+            `${id} z=${item.z}, expected ${m.from} (pre-fix) or ${m.to} (fixed) — layout changed since measurement, nothing changed`,
+            [], []);
+        }
+        item.z = m.to;
+        moved.push(`${id} z ${m.from} -> ${m.to}`);
+      }
+      for (const p of pillars) {
+        const existing = byId.get(p.id);
+        if (existing) {
+          if (existing.kind !== "pillar" || existing.x !== p.x || existing.z !== p.z) {
+            return done(false, false,
+              `${p.id} already exists at (${existing.x},${existing.z}) ${existing.kind} — nothing changed`,
+              [], []);
+          }
+          continue;
+        }
+        items.push({
+          id: p.id, kind: "pillar", label: p.label,
+          x: p.x, z: p.z, w: 0.5, d: 0.5, rot: 0,
+          exist: null, hidden: false,
+        });
+        added.push(`${p.id} pillar (${p.x},${p.z})`);
+      }
+      if (!moved.length && !added.length) {
+        return done(false, true, "all 14 seams already fixed", [], []);
+      }
+      // Same gate as a build-mode save: size lock, 0.25m snap,
+      // orthogonal, overlap and floor rules for every changed piece.
+      assertBuildRules(items, baseline);
+      const data = JSON.stringify(items);
+      await db
+        .update(schema.scenes)
+        .set({ data, updatedAt: new Date() })
+        .where(eq(schema.scenes.id, 10));
+      await writeActiveLayout(ctx, data, 10);
+      return done(true, false,
+        "14 unintended seams fixed; 4 g20/g23 possible passages untouched",
+        moved, added);
+    },
+  }),
+
+  sealTeamDividerGaps: defineAction({
+    description:
+      "Seal the last 4 unfilled wall pair-gaps of the active scene 公司辦公室（三隊）v3 (id 10), CEO consensus 2026-12-30 05:47 HKT (Vivy decision: the 4 remaining 1.0m gaps at (-6.13,-7), (-5.88,-7), (5.88,-7), (6.13,-7) are not passages — seal them; the three teams use the central main corridor). Each pair of gaps is one 0.5x1.0m opening at the g20/g23 team-divider north end (x=-6 and x=6, z[-7.5..-6.5] against the captain-room south wall), closed one piece at a time with two catalogue pillars (0.5x0.5, fixed catalogue size) stacked along z: seal-pillar-w-1 (-6,-7.25), seal-pillar-w-2 (-6,-6.75), seal-pillar-e-1 (6,-7.25), seal-pillar-e-2 (6,-6.75). Nothing else moves; no UI, camera, catalogue or other scene (incl. v6) is touched. Guarded: no-op unless scene 10 is active and the anchor pieces g20/g23/g32/g37/g40/g45 sit at their measured positions; the whole result must pass the same build-mode rules as saveLayout (assertBuildRules) or nothing is written. Idempotent: a second run reports alreadySealed and writes nothing.",
+    request: z.object({}),
+    response: z.object({
+      sealed: z.boolean(),
+      alreadySealed: z.boolean(),
+      reason: z.string(),
+      moved: z.array(z.string()),
+      added: z.array(z.string()),
+      layout: layoutResponseSchema,
+    }),
+    async handler(ctx) {
+      await ensureScenes(ctx);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.layout)
+        .where(eq(schema.layout.id, 1));
+      const baseline = row ? parseLayoutData(row.data) : null;
+      const done = async (
+        sealed: boolean,
+        alreadySealed: boolean,
+        reason: string,
+        added: string[],
+      ) => ({
+        sealed,
+        alreadySealed,
+        reason,
+        moved: [] as string[],
+        added,
+        layout: await readLayout(ctx),
+      });
+      if (!row || row.activeSceneId !== 10 || baseline === null) {
+        return done(false, false,
+          `active scene is ${row?.activeSceneId ?? "none"}, not id 10 公司辦公室（三隊）v3 — nothing changed`,
+          []);
+      }
+      // Anchors measured by scripts/measure-wall-gaps.mjs on the
+      // 568-item scene: divider north ends + captain-room south wall.
+      const anchors: Record<string, { x: number; z: number; rot: number }> = {
+        g20: { x: -6, z: -5.5, rot: 90 },
+        g23: { x: 6, z: -5.5, rot: 90 },
+        g32: { x: -7, z: -7.75, rot: 0 },
+        g37: { x: -5, z: -7.75, rot: 0 },
+        g40: { x: 5, z: -7.75, rot: 0 },
+        g45: { x: 7, z: -7.75, rot: 0 },
+      };
+      const items: LayoutItems = baseline.map((i) => ({ ...i }));
+      const byId = new Map(items.map((i) => [i.id, i]));
+      for (const [id, a] of Object.entries(anchors)) {
+        const item = byId.get(id);
+        if (!item || item.x !== a.x || item.z !== a.z || item.rot !== a.rot) {
+          return done(false, false,
+            `${id} at (${item?.x},${item?.z},rot${item?.rot}), expected (${a.x},${a.z},rot${a.rot}) — layout changed since measurement, nothing changed`,
+            []);
+        }
+      }
+      // Catalogue pillars 0.5x0.5 (BM_CATALOG_SIZE.pillar), two per
+      // opening, flush against divider end (z=-6.5) and south wall
+      // (z=-7.5); edge-touching only, zero overlap.
+      const pillars: { id: string; label: string; x: number; z: number }[] = [
+        { id: "seal-pillar-w-1", label: "分隔牆柱", x: -6, z: -7.25 },
+        { id: "seal-pillar-w-2", label: "分隔牆柱", x: -6, z: -6.75 },
+        { id: "seal-pillar-e-1", label: "分隔牆柱", x: 6, z: -7.25 },
+        { id: "seal-pillar-e-2", label: "分隔牆柱", x: 6, z: -6.75 },
+      ];
+      const added: string[] = [];
+      for (const p of pillars) {
+        const existing = byId.get(p.id);
+        if (existing) {
+          if (existing.kind !== "pillar" || existing.x !== p.x || existing.z !== p.z) {
+            return done(false, false,
+              `${p.id} already exists at (${existing.x},${existing.z}) ${existing.kind} — nothing changed`,
+              []);
+          }
+          continue;
+        }
+        items.push({
+          id: p.id, kind: "pillar", label: p.label,
+          x: p.x, z: p.z, w: 0.5, d: 0.5, rot: 0,
+          exist: null, hidden: false,
+        });
+        added.push(`${p.id} pillar (${p.x},${p.z})`);
+      }
+      if (!added.length) {
+        return done(false, true, "all 4 gaps already sealed", []);
+      }
+      // Same gate as a build-mode save: size lock, 0.25m snap,
+      // orthogonal, overlap and floor rules for every changed piece.
+      assertBuildRules(items, baseline);
+      const data = JSON.stringify(items);
+      await db
+        .update(schema.scenes)
+        .set({ data, updatedAt: new Date() })
+        .where(eq(schema.scenes.id, 10));
+      await writeActiveLayout(ctx, data, 10);
+      return done(true, false,
+        "4 gaps sealed with 4 catalogue pillars; 0 pieces moved; three teams use the central main corridor",
+        added);
+    },
+  }),
+
+  addV9Lamps: defineAction({
+    description:
+      "One-time lamp addition + wall sealing on the active v9 scene 11 公司辦公室v9香港凹凸 (Leo approved 2026-12-30 「批准加燈」 and 19:48 HKT 「批准封牆」): adds exactly 12 catalogue 1x1 lamp/pendant_light pieces v9-lamp-01..12 (接待 (0,13)/(-6,13), 會議 (-18,3)/(-18,9), 走廊 (-8,-0.5)/(8,-0.5), CEO隊 (-17,-1), CCO隊 (-2,-11), COO隊 (14,-5), 茶水 (11,1), 休息 (7.5,6), CEO房 (-20,-12)) and seals the 3 measured wall unfilled pair-gaps — (-11.25,11) 大堂西/會議東 and (4.5,6.63)/(4.5,6.88) 茶水南 (the formal terrace doorwall/door at x=10,z=6.75 stays exactly) — by catalogue fixed-size pieces on the 0.25/0.5m grid at 0/90 degrees only: one new pillar v9-seal-01 (-11.25,11), the two lobby north-wall end posts v9-552/v9-553 relocated into the tea-south hole at (4.25,7)/(4.75,6.75), and whole wall runs shifted coherently (meeting-east +0.25 south, lobby-west -0.25 north, lobby-east -0.5 north, toilet block + lobby north wall +0.25 south, sinks/screen +0.5 south) so no new pair-gap opens. Total 787 + 12 lamps + 1 pillar = 800, never over the 800 cap; no item resized, nothing deleted. Guarded and idempotent: applies from the approved 787 state or the 799 lamps-only state, reports alreadyAdded at the sealed 800 state, no-op otherwise; the result must pass assertBuildRules and measure 0 unfilled pair-gaps (same method as scripts/measure-wall-gaps.mjs) or nothing is written. Read-back reports activeSceneId, totals, the 12 lamps, lamp+pendant_light total, unfilled count and moved-piece count.",
+    request: z.object({}),
+    response: z.object({
+      added: z.boolean(),
+      alreadyAdded: z.boolean(),
+      reason: z.string(),
+      activeSceneId: z.number().nullable(),
+      beforeTotal: z.number(),
+      beforeVisible: z.number(),
+      afterTotal: z.number(),
+      afterVisible: z.number(),
+      originalsUnchanged: z.boolean(),
+      lamps: z.array(z.string()),
+      sealed: z.boolean(),
+      unfilled: z.number(),
+      lampTotal: z.number(),
+      movedCount: z.number(),
+    }),
+    async handler(ctx) {
+      await ensureScenes(ctx);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.layout)
+        .where(eq(schema.layout.id, 1));
+      const baseline = row ? parseLayoutData(row.data) : null;
+      const lamps: {
+        id: string;
+        kind: "lamp" | "pendant_light";
+        label: string;
+        x: number;
+        z: number;
+      }[] = [
+        { id: "v9-lamp-01", kind: "pendant_light", label: "接待吊燈", x: 0, z: 13 },
+        { id: "v9-lamp-02", kind: "lamp", label: "接待燈", x: -6, z: 13 },
+        { id: "v9-lamp-03", kind: "pendant_light", label: "會議吊燈", x: -18, z: 3 },
+        { id: "v9-lamp-04", kind: "pendant_light", label: "會議吊燈", x: -18, z: 9 },
+        { id: "v9-lamp-05", kind: "pendant_light", label: "走廊吊燈", x: -8, z: -0.5 },
+        { id: "v9-lamp-06", kind: "pendant_light", label: "走廊吊燈", x: 8, z: -0.5 },
+        { id: "v9-lamp-07", kind: "lamp", label: "CEO隊燈", x: -17, z: -1 },
+        { id: "v9-lamp-08", kind: "lamp", label: "CCO隊燈", x: -2, z: -11 },
+        { id: "v9-lamp-09", kind: "lamp", label: "COO隊燈", x: 14, z: -5 },
+        { id: "v9-lamp-10", kind: "lamp", label: "茶水燈", x: 11, z: 1 },
+        { id: "v9-lamp-11", kind: "pendant_light", label: "休息吊燈", x: 7.5, z: 6 },
+        { id: "v9-lamp-12", kind: "lamp", label: "CEO房燈2", x: -20, z: -12 },
+      ];
+      const lampLine = (l: (typeof lamps)[number]) =>
+        `${l.id} ${l.kind} (${l.x},${l.z}) ${l.label}`;
+      // Wall sealing (Leo 19:48 HKT 「批准封牆」): coherent run
+      // shifts, catalogue sizes untouched, 0/90 degrees only.
+      const sealMoves = new Map<string, [number, number]>();
+      const shift = (ids: string[], dx: number, dz: number) =>
+        ids.forEach((id) => sealMoves.set(id, [dx, dz]));
+      shift(["v9-522","v9-523","v9-524","v9-525","v9-526","v9-527"], 0, 0.25);
+      shift(["v9-504","v9-505","v9-506","v9-507"], 0, -0.25);
+      shift(["v9-486","v9-487","v9-488","v9-494","v9-495","v9-489",
+        "v9-490","v9-491","v9-492","v9-493","v9-503"], 0, -0.5);
+      shift(["v9-516","v9-517","v9-518","v9-519","v9-520","v9-521",
+        "v9-536","v9-537","v9-538","v9-539","v9-540","v9-541","v9-542",
+        "v9-543","v9-544","v9-545","v9-546","v9-547","v9-548","v9-549",
+        "v9-550","v9-554","v9-555","v9-556","v9-557","v9-558","v9-559"],
+        0, 0.25);
+      shift(["v9-728","v9-731","v9-758"], 0, 0.5);
+      const sealRelocate = new Map<string, [number, number]>([
+        ["v9-552", [4.25, 7]],
+        ["v9-553", [4.75, 6.75]],
+      ]);
+      const sealPillar = {
+        id: "v9-seal-01", kind: "pillar" as const,
+        label: "會議東南角封牆柱", x: -11.25, z: 11,
+        w: 0.5, d: 0.5, rot: 90, exist: null, hidden: false,
+      };
+      const sealTouched = new Set([
+        ...sealMoves.keys(), ...sealRelocate.keys(),
+      ]);
+      // Same pair-gap method as scripts/measure-wall-gaps.mjs:
+      // structural facing pairs 0<gap<=1m whose gap rectangle no
+      // structural/door piece intersects.
+      const measureUnfilled = (items: LayoutItems): number => {
+        const STRUCT = new Set(["wall","doorwall","glasswall","pillar"]);
+        const rect = (i: LayoutItems[number]) => {
+          const swap = ((i.rot || 0) % 180) === 90;
+          const ew = swap ? i.d : i.w, ed = swap ? i.w : i.d;
+          return { x0: i.x - ew / 2, x1: i.x + ew / 2,
+            z0: i.z - ed / 2, z1: i.z + ed / 2 };
+        };
+        const visible = items.filter((i) => !i.hidden);
+        const structural = visible.filter((i) => STRUCT.has(i.kind));
+        const blockers = visible.filter(
+          (i) => STRUCT.has(i.kind) || i.kind === "door");
+        let unfilled = 0;
+        for (let a = 0; a < structural.length; a++) {
+          for (let b = a + 1; b < structural.length; b++) {
+            const A = structural[a] as LayoutItems[number];
+            const B = structural[b] as LayoutItems[number];
+            const ra = rect(A), rb = rect(B);
+            const dx = Math.max(rb.x0 - ra.x1, ra.x0 - rb.x1);
+            const dz = Math.max(rb.z0 - ra.z1, ra.z0 - rb.z1);
+            const ox = Math.min(ra.x1, rb.x1) - Math.max(ra.x0, rb.x0);
+            const oz = Math.min(ra.z1, rb.z1) - Math.max(ra.z0, rb.z0);
+            let gapRect: ReturnType<typeof rect> | null = null;
+            if (dx > 1e-9 && dx <= 1 && oz > 1e-9) {
+              const x = ra.x1 < rb.x0 ? [ra.x1, rb.x0] : [rb.x1, ra.x0];
+              gapRect = { x0: x[0] as number, x1: x[1] as number,
+                z0: Math.max(ra.z0, rb.z0), z1: Math.min(ra.z1, rb.z1) };
+            } else if (dz > 1e-9 && dz <= 1 && ox > 1e-9) {
+              const z = ra.z1 < rb.z0 ? [ra.z1, rb.z0] : [rb.z1, ra.z0];
+              gapRect = { x0: Math.max(ra.x0, rb.x0),
+                x1: Math.min(ra.x1, rb.x1),
+                z0: z[0] as number, z1: z[1] as number };
+            }
+            if (!gapRect) continue;
+            const filled = blockers.some((c) => {
+              if (c === A || c === B) return false;
+              const rc = rect(c);
+              return Math.min(gapRect.x1, rc.x1)
+                  - Math.max(gapRect.x0, rc.x0) > 1e-9
+                && Math.min(gapRect.z1, rc.z1)
+                  - Math.max(gapRect.z0, rc.z0) > 1e-9;
+            });
+            if (!filled) unfilled++;
+          }
+        }
+        return unfilled;
+      };
+      // Read-back summary (the getLayout verification, reported as
+      // exact numbers instead of the full 799-item payload).
+      const report = async (
+        added: boolean,
+        alreadyAdded: boolean,
+        reason: string,
+      ) => {
+        const after = await readLayout(ctx);
+        const byId = new Map(after.items.map((i) => [i.id, i]));
+        const found = lamps
+          .filter((l) => {
+            const i = byId.get(l.id);
+            return (
+              i !== undefined &&
+              i.kind === l.kind &&
+              i.x === l.x &&
+              i.z === l.z &&
+              i.w === 1 &&
+              i.d === 1 &&
+              i.rot === 0 &&
+              !i.hidden
+            );
+          })
+          .map(lampLine);
+        const originalsUnchanged =
+          baseline !== null &&
+          after.items.length >= baseline.length &&
+          baseline.every(
+            (orig, idx) =>
+              sealTouched.has(orig.id) ||
+              JSON.stringify(after.items[idx]) === JSON.stringify(orig),
+          );
+        const unfilled = measureUnfilled(after.items);
+        const sealPresent = byId.has(sealPillar.id);
+        return {
+          added,
+          alreadyAdded,
+          reason,
+          activeSceneId: after.activeSceneId,
+          beforeTotal: baseline?.length ?? 0,
+          beforeVisible: baseline?.filter((i) => !i.hidden).length ?? 0,
+          afterTotal: after.items.length,
+          afterVisible: after.items.filter((i) => !i.hidden).length,
+          originalsUnchanged,
+          lamps: found,
+          sealed: sealPresent && unfilled === 0,
+          unfilled,
+          lampTotal: after.items.filter(
+            (i) => i.kind === "lamp" || i.kind === "pendant_light",
+          ).length,
+          movedCount: sealTouched.size,
+        };
+      };
+      if (!row || row.activeSceneId !== 11 || baseline === null) {
+        return report(false, false,
+          `active scene is ${row?.activeSceneId ?? "none"}, not id 11 公司辦公室v9香港凹凸 — nothing changed`);
+      }
+      const [scene] = await db
+        .select()
+        .from(schema.scenes)
+        .where(eq(schema.scenes.id, 11));
+      if (!scene || scene.isPreset === 1) {
+        return report(false, false,
+          "scene 11 missing or preset — nothing changed");
+      }
+      const byId = new Map(baseline.map((i) => [i.id, i]));
+      const present = lamps.filter((l) => byId.has(l.id));
+      const lampsExact = present.length === lamps.length && lamps.every((l) => {
+        const i = byId.get(l.id);
+        return (
+          i !== undefined &&
+          i.kind === l.kind && i.x === l.x && i.z === l.z &&
+          i.w === 1 && i.d === 1 && i.rot === 0 && !i.hidden
+        );
+      });
+      const sealPresent = byId.has(sealPillar.id);
+      // Already sealed: 800 items, lamps exact, seal pillar in,
+      // 0 unfilled — idempotent no-op.
+      if (baseline.length === 800 && lampsExact && sealPresent
+        && measureUnfilled(baseline) === 0) {
+        return report(false, true,
+          "12 lamps + wall sealing already present exactly (800 items, unfilled 0) — nothing written");
+      }
+      if (present.length > 0 && !lampsExact) {
+        return report(false, false,
+          `v9-lamp ids present but not as approved (${present.length}/12) — nothing changed`);
+      }
+      if (sealPresent) {
+        return report(false, false,
+          "v9-seal-01 present but scene is not the sealed 800 state — nothing changed");
+      }
+      const fromScratch = baseline.length === 787 && present.length === 0;
+      const fromLampsOnly = baseline.length === 799 && lampsExact;
+      if (!fromScratch && !fromLampsOnly) {
+        return report(false, false,
+          `active scene 11 has ${baseline.length} items, not the approved 787 (or 799 lamps-only) — layout changed since approval, nothing changed`);
+      }
+      const missing = [...sealTouched].filter((id) => !byId.has(id));
+      if (missing.length) {
+        return report(false, false,
+          `seal pieces missing (${missing.join(",")}) — nothing changed`);
+      }
+      const items: LayoutItems = baseline.map((i) => ({ ...i }));
+      const itemById = new Map(items.map((i) => [i.id, i]));
+      for (const [id, [dx, dz]] of sealMoves) {
+        const item = itemById.get(id) as LayoutItems[number];
+        item.x += dx; item.z += dz;
+      }
+      for (const [id, [x, z]] of sealRelocate) {
+        const item = itemById.get(id) as LayoutItems[number];
+        item.x = x; item.z = z; item.label = "茶水南封牆柱";
+      }
+      if (fromScratch) {
+        items.push(...lamps.map((l) => ({
+          id: l.id, kind: l.kind, label: l.label,
+          x: l.x, z: l.z, w: 1, d: 1, rot: 0,
+          exist: null, hidden: false,
+        })));
+      }
+      items.push({ ...sealPillar });
+      if (items.length > 800) {
+        return report(false, false,
+          `result would be ${items.length} items, over the 800 cap — nothing changed`);
+      }
+      const unfilled = measureUnfilled(items);
+      if (unfilled !== 0) {
+        return report(false, false,
+          `sealed result still measures ${unfilled} unfilled pair-gaps, target 0 — nothing changed`);
+      }
+      // Same gate as a build-mode save: catalogue size lock, snap,
+      // overlap and floor rules for every new/moved piece;
+      // unchanged items grandfathered.
+      assertBuildRules(items, baseline);
+      const data = JSON.stringify(items);
+      await db
+        .update(schema.scenes)
+        .set({ data, updatedAt: new Date() })
+        .where(eq(schema.scenes.id, 11));
+      await writeActiveLayout(ctx, data, 11);
+      return report(true, false,
+        `12 lamps added and 3 wall gaps sealed on scene 11 (${baseline.length} -> ${items.length}, cap 800, unfilled 0, tea terrace door x=10,z=6.75 kept)`);
     },
   }),
 
@@ -1552,6 +2267,88 @@ export const Actions = {
       }
       invalidateState(ctx);
       return { seeded: true };
+    },
+  }),
+
+  importLivePackage: defineAction({
+    description:
+      "One-time import of the approved Live export package (2026-12-29): scenes, active U形中庭辦公室 layout (96 visible / 166 total), quota snapshot CEO 48 / COO 87 and the 4-row task board, preserving original ids and timestamps. No-op once any office data exists.",
+    request: z.object({}),
+    response: z.object({
+      seeded: z.boolean(),
+      visibleItems: z.number(),
+      totalItems: z.number(),
+      scenes: z.number(),
+      ceoQuota: z.number().nullable(),
+      cooQuota: z.number().nullable(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const [peopleRows, taskRows, sceneRows, layoutRows] = await Promise.all([
+        db.select().from(schema.people),
+        db.select().from(schema.tasks),
+        db.select().from(schema.scenes),
+        db.select().from(schema.layout),
+      ]);
+      const counts = async () => {
+        const layout = await readLayout(ctx);
+        const state = await readState(ctx);
+        return {
+          visibleItems: layout.items.filter((i) => !i.hidden).length,
+          totalItems: layout.items.length,
+          scenes: layout.scenes.length,
+          ceoQuota: state.ceo.quota,
+          cooQuota: state.coo.quota,
+        };
+      };
+      if (
+        peopleRows.length > 0 ||
+        taskRows.length > 0 ||
+        sceneRows.length > 0 ||
+        layoutRows.length > 0
+      ) {
+        return { seeded: false, ...(await counts()) };
+      }
+      const seed = LIVE_PACKAGE_SEED;
+      await db.batch([
+        db.insert(schema.people).values(
+          seed.people.map((p) => ({
+            who: p.who,
+            quota: p.quota,
+            working: p.working ? 1 : 0,
+            updatedAt: new Date(p.updatedAt),
+          })),
+        ),
+        db.insert(schema.tasks).values(
+          seed.tasks.map((t) => ({
+            id: t.id,
+            text: t.text,
+            status: t.status,
+            sort: t.sort,
+            updatedAt: new Date(t.updatedAt),
+          })),
+        ),
+        db.insert(schema.scenes).values(
+          seed.scenes.map((s) => ({
+            id: s.id,
+            name: s.name,
+            data: JSON.stringify(s.items),
+            isPreset: s.preset ? 1 : 0,
+            sort: s.sort,
+            createdAt: new Date(s.createdAt),
+            updatedAt: new Date(s.updatedAt),
+          })),
+        ),
+        db.insert(schema.layout).values({
+          id: 1,
+          data: JSON.stringify(seed.layoutItems),
+          activeSceneId: seed.activeSceneId,
+          updatedAt: new Date(seed.layoutUpdatedAt),
+        }),
+      ]);
+      invalidateState(ctx);
+      invalidateLayout(ctx);
+      return { seeded: true, ...(await counts()) };
     },
   }),
 } satisfies ActionsModule;

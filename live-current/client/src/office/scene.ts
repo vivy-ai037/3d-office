@@ -1,6 +1,7 @@
 // @ts-nocheck
 /* Synced from the GitHub local package (main f0c7d73, scene.js)
-   so Live matches local exactly: rigged CEO/COO scan models,
+   so Live matches local exactly: latest rigged CEO/COO GLB models only
+   (old procedural/sample characters deleted, no fallback character),
    emoji reactions, dynamic room nav + character dock, build
    套用場景/退出, loading screen. Only Live adaptations: the two
    rigged GLBs load from bundled asset URLs instead of the local
@@ -16,8 +17,45 @@ import * as THREE_NS from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import ceoRiggedUrl from "../assets/ceo-rigged.glb";
-import cooRiggedUrl from "../assets/coo-rigged.glb";
+/* CEO/COO/Vivy GLBs embedded in the bundle as gzip+base64
+   (Leo 2026-12-30 urgent: blob iframe cannot fetch ./assets).
+   Vivy's textures are 1024x1024 JPEG like CEO/COO (owner decision
+   2026-12-30): GLB 1,822,340 bytes, sha256 2160856b…b689, geometry
+   byte-identical to the 4096 original kept unbundled in
+   backups/vivy-original-4096.glb (28,783,868 bytes, bfee6b62…3071).
+   No asset fetch anywhere in character loading. */
+import { CEO_RIGGED_DATA_BYTES, CEO_RIGGED_DATA_GZIP_B64 } from "../assets/ceo-rigged-data";
+import { COO_RIGGED_DATA_BYTES, COO_RIGGED_DATA_GZIP_B64 } from "../assets/coo-rigged-data";
+/* Dock avatars (Leo-supplied files) embedded as data URIs —
+   same blob-iframe reason as the GLBs: no ./assets fetch. */
+import { CEO_AVATAR, COO_AVATAR, CCO_VIVY_AVATAR } from "../assets/avatars-data";
+/* Data/engine split (2026-12-30): pure appearance, catalogue,
+   character-definition and default-layout data lives in palette.ts /
+   catalog.ts / actors.ts / default-layout.ts (no engine/Three/DOM
+   imports there); this file is the engine and only imports the data. */
+import { OFFICE_PALETTE as C, SKY_STOPS as skyStops } from "./palette";
+import {
+  BM_KINDS, BM_NONSOLID, BM_FLOOR_KIND, BM_TABS,
+  BM_FINE, BM_FLOOR_REQ
+} from "./catalog";
+import { ACTOR_DEFS } from "./actors";
+import { DEFAULT_LAYOUT_ITEMS } from "./default-layout";
+import {
+  SEAT_KIND_SPECS, isSeatKind, seatSlotCount, seatSlotX,
+  seatOwnerOf, seatZoneOwner, canSitOn, seatZoneName, seatScore, seatPoseFor
+} from "./seats";
+/* Vivy's GLB arrives over the actions channel (server bundle
+   gzip+base64, one 6MB slice at 1024 textures); the client bundle
+   cannot hold it and ./assets fetches fail in the blob iframe. */
+const VIVY_DATA_BYTES = 1822340;
+const CHARACTER_GLB_EMBEDDED = {
+  ceo: { bytes: CEO_RIGGED_DATA_BYTES, b64: CEO_RIGGED_DATA_GZIP_B64 },
+  coo: { bytes: COO_RIGGED_DATA_BYTES, b64: COO_RIGGED_DATA_GZIP_B64 },
+  vivy: { bytes: VIVY_DATA_BYTES, b64: null },
+};
+const VIVY_GLB_BYTES = VIVY_DATA_BYTES;
+const VIVY_GLB_SHA256 =
+  '2160856b7e8bea13df853a3e7df4d358ef4f5349efd3585c4b8637add257b689';
 
 const THREE = { ...THREE_NS, OrbitControls, GLTFLoader, RoundedBoxGeometry };
 
@@ -33,7 +71,37 @@ var FONT='"PingFang HK","PingFang TC","Microsoft JhengHei","Noto Sans TC",system
 /* ---------- renderer / scene / camera ---------- */
 var container=document.getElementById('scene');
 var renderer=new THREE.WebGLRenderer({antialias:false});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+/* Pixel clarity (2026-12-30): initial ratio uses the full device
+   capability up to cap 2. Adaptive degradation (adaptRenderQuality
+   below) sheds shadow refresh + frame rate FIRST (step 1 keeps the
+   ratio untouched), then caps ratio at the 1.5 soft floor (step 2,
+   the lowest a phone/tablet normally reaches), and only under
+   extreme sustained slowness — or a software rasteriser — drops to
+   the 1.25 absolute floor (step 3). Ratio never goes below
+   min(devicePixelRatio, 1.25): the old steps [1.5,1.25,1,0.75] with
+   a one-frame >400ms jump to 0.75 and no recovery left phones
+   permanently pixelated after a single load hitch. */
+var PIXEL_RATIO_CAP=2;
+var PIXEL_RATIO_SOFT_FLOOR=1.5;
+var PIXEL_RATIO_FLOOR=1.25;
+var QUALITY_RATIO_CAPS=[null,null,PIXEL_RATIO_SOFT_FLOOR,PIXEL_RATIO_FLOOR];
+var QUALITY_SHADOW_EVERY=[4,8,12,16];
+var QUALITY_FRAME_MS=[33,50,50,100];
+var qualityStep=0,shadowEvery=QUALITY_SHADOW_EVERY[0],
+  frameIntervalMs=QUALITY_FRAME_MS[0];
+function pixelRatioForStep(step){
+  var dpr=window.devicePixelRatio||1;
+  var cap=QUALITY_RATIO_CAPS[step]||PIXEL_RATIO_CAP;
+  return Math.max(Math.min(dpr,cap),Math.min(dpr,PIXEL_RATIO_FLOOR));
+}
+function applyPixelRatio(){
+  /* Backing store = container CSS size x ratio, always re-applied
+     together so resize / rotation / DPR change never stretches. */
+  renderer.setPixelRatio(pixelRatioForStep(qualityStep));
+  renderer.setSize(container.clientWidth||innerWidth,
+    container.clientHeight||innerHeight);
+}
+renderer.setPixelRatio(pixelRatioForStep(0));
 renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=THREE.PCFShadowMap;
@@ -91,30 +159,326 @@ controls.touches={ONE:THREE.TOUCH.PAN,TWO:THREE.TOUCH.DOLLY_ROTATE};
 controls.minDistance=4.5;controls.maxDistance=80;
 controls.maxPolarAngle=Math.PI*0.495;controls.minPolarAngle=0.12;
 controls.enablePan=true;controls.panSpeed=0.7;
-/* phone: one-hand zoom buttons next to the bottom bar */
+/* Camera controls on every device (desktop/tablet/mobile, build
+   mode included): zoom in/out step smoothly along the current
+   offset from the existing target, clamped to the existing
+   min/max distance; reset returns to Vivy's reference panorama
+   via flyTo('all') (portrait/landscape variants included).
+   Keyboard: + / - zoom, 0 resets — never while typing, and
+   Ctrl/Cmd/Alt combos (browser zoom etc.) are left alone.
+   Any drag/pinch/wheel cancels a running zoom step at once, so
+   the existing orbit/pinch/wheel handling is untouched. */
 (function zoomCtl(){
   var wrap=document.getElementById('zoomCtl');if(!wrap)return;
-  function zoomBy(k){
+  var zoomRaf=0,zoomFrom=0,zoomTo=0,zoomStart=0,zoomDesired=null;
+  function cancelZoom(){
+    if(zoomRaf)cancelAnimationFrame(zoomRaf);
+    zoomRaf=0;zoomDesired=null;
+  }
+  function setDistance(d){
     var off=camera.position.clone().sub(controls.target);
-    var d=Math.max(controls.minDistance,Math.min(controls.maxDistance,off.length()*k));
+    if(off.lengthSq()<0.0001)off.set(0,0.4,1);
     camera.position.copy(controls.target).add(off.setLength(d));
     controls.update();
   }
-  var zi=document.getElementById('zoomIn'),zo=document.getElementById('zoomOut');
+  function zoomBy(k){
+    camAnim=null; /* a zoom step takes over from any camera fly */
+    var cur=camera.position.distanceTo(controls.target);
+    var base=zoomDesired===null?cur:zoomDesired;
+    zoomTo=Math.max(controls.minDistance,
+      Math.min(controls.maxDistance,base*k));
+    zoomDesired=zoomTo;
+    if(reduced){cancelZoom();setDistance(zoomTo);return;}
+    zoomFrom=cur;zoomStart=performance.now();
+    if(zoomRaf)cancelAnimationFrame(zoomRaf);
+    var step=function(now){
+      var t=Math.min(1,(now-zoomStart)/240);
+      var e=1-Math.pow(1-t,3); /* ease-out cubic */
+      setDistance(zoomFrom+(zoomTo-zoomFrom)*e);
+      if(t<1){zoomRaf=requestAnimationFrame(step);}
+      else{zoomRaf=0;zoomDesired=null;}
+    };
+    zoomRaf=requestAnimationFrame(step);
+  }
+  function resetView(){
+    cancelZoom();
+    /* leaving the top-down plan first restores characters/grid/
+       polar limits; flyTo then overrides its return flight */
+    if(typeof bmTopDown!=='undefined'&&bmTopDown)bmSetTopDown(false);
+    flyTo('all',reduced);
+  }
+  var zi=document.getElementById('zoomIn'),
+      zo=document.getElementById('zoomOut'),
+      zr=document.getElementById('zoomReset');
   if(zi)zi.addEventListener('click',function(){zoomBy(0.78);});
   if(zo)zo.addEventListener('click',function(){zoomBy(1.28);});
+  if(zr)zr.addEventListener('click',resetView);
+  document.addEventListener('keydown',function(e){
+    if(e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return;
+    var a=document.activeElement;
+    if(a&&(/INPUT|TEXTAREA|SELECT/.test(a.tagName)||a.isContentEditable))
+      return; /* typing in search/name/task fields keeps its keys */
+    if(e.key==='+'||e.key==='='){zoomBy(0.78);e.preventDefault();}
+    else if(e.key==='-'||e.key==='_'){zoomBy(1.28);e.preventDefault();}
+    else if(e.key==='0'){resetView();e.preventDefault();}
+  });
+  /* drag/pinch/wheel anywhere else cancels the zoom step so the
+     gesture owns the camera from its first movement */
+  document.addEventListener('pointerdown',function(e){
+    if(!(e.target&&e.target.closest&&e.target.closest('#zoomCtl')))
+      cancelZoom();
+  },true);
+  renderer.domElement.addEventListener('wheel',cancelZoom,
+    {passive:true});
+  /* desktop camera layer below stops wheel propagation (zoom to
+     cursor), so it cancels a running zoom step through here */
+  window.__officeCancelZoomStep=cancelZoom;
 })();
+/* ---------- desktop mouse camera (Leo 2026-12-30) ----------
+   Pan: right-drag / middle-drag / Shift+left-drag (right button
+   never opens the context menu on the canvas). Rotate: left-drag,
+   but only after a 6px threshold so a short click (character /
+   chair pick) never nudges the camera. Wheel: zoom toward the
+   cursor's ground point, distance clamped to controls min/max,
+   target clamped to the office bounds so the camera cannot fly
+   away or sink through the floor, and the page never scrolls.
+   Vivy's southeast panorama preset + reset (flyTo('all')) are
+   untouched. Touch/pen gestures are untouched: this layer only
+   intercepts pointerType 'mouse'; OrbitControls keeps touch
+   (ONE pan / TWO dolly-rotate, build-mode two-finger camera).
+   Build mode: left-drag still drags pieces / confirms ghosts /
+   orbits from empty background exactly as before; right/middle/
+   Shift+left pan there too, and a short right CLICK still
+   cancels the ghost / deselects (the old build behaviour).
+   Pure helpers between the CAMERA markers are extracted and run
+   headless by scripts/check-desktop-camera.mjs. */
+/* CAMERA-PURE-BEGIN */
+var CAM_ROTATE_THRESHOLD_PX=6;
+var CAM_TARGET_BOUNDS={minX:-28,maxX:28,minZ:-22,maxZ:22,minY:0,maxY:3};
+function camClampNum(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+function camClampTarget(t,bounds){
+  var b=bounds||CAM_TARGET_BOUNDS;
+  return{x:camClampNum(t.x,b.minX,b.maxX),
+    y:camClampNum(t.y,b.minY,b.maxY),
+    z:camClampNum(t.z,b.minZ,b.maxZ)};
+}
+/* Which desktop gesture a mouse press starts. Build mode left
+   (no Shift) returns null: the existing build handlers own it. */
+function camGestureMode(button,shiftKey,buildOpen){
+  if(button===2||button===1)return'pan';
+  if(button===0&&shiftKey)return'pan';
+  if(button===0&&!buildOpen)return'rotate-pending';
+  return null;
+}
+function camDragCrossed(dx,dy,threshold){
+  var t=threshold===undefined?CAM_ROTATE_THRESHOLD_PX:threshold;
+  return dx*dx+dy*dy>t*t;
+}
+/* Zoom toward an anchor point: camera and target both scale
+   around the anchor by the same ratio, so the anchor stays under
+   the cursor; distance is clamped first, target clamped after
+   (camera shifts by the clamp delta, preserving the offset). */
+function camZoomStep(cam,tgt,anchor,desiredDist,minDist,maxDist,bounds){
+  var dx=cam.x-tgt.x,dy=cam.y-tgt.y,dz=cam.z-tgt.z;
+  var dist=Math.hypot(dx,dy,dz)||1;
+  var next=camClampNum(desiredDist,minDist,maxDist);
+  var ratio=next/dist;
+  var nCam={x:anchor.x+(cam.x-anchor.x)*ratio,
+    y:anchor.y+(cam.y-anchor.y)*ratio,
+    z:anchor.z+(cam.z-anchor.z)*ratio};
+  var nTgt={x:anchor.x+(tgt.x-anchor.x)*ratio,
+    y:anchor.y+(tgt.y-anchor.y)*ratio,
+    z:anchor.z+(tgt.z-anchor.z)*ratio};
+  var clamped=camClampTarget(nTgt,bounds);
+  nCam.x+=clamped.x-nTgt.x;nCam.y+=clamped.y-nTgt.y;
+  nCam.z+=clamped.z-nTgt.z;
+  if(nCam.y<0.5){var lift=0.5-nCam.y;nCam.y+=lift;clamped.y+=lift;}
+  return{camera:nCam,target:clamped,ratio:ratio,
+    distance:Math.hypot(nCam.x-clamped.x,nCam.y-clamped.y,
+      nCam.z-clamped.z)};
+}
+/* Orbit offset rotation with OrbitControls sign conventions:
+   drag right (dx>0) decreases theta, drag down (dy>0) decreases
+   phi; phi is clamped to the polar limits so the camera never
+   goes under the floor or flips over the top. */
+function camRotateOffset(off,dTheta,dPhi,minPolar,maxPolar){
+  var r=Math.hypot(off.x,off.y,off.z)||1;
+  var phi=Math.acos(camClampNum(off.y/r,-1,1));
+  var theta=Math.atan2(off.x,off.z);
+  phi=camClampNum(phi+dPhi,minPolar,maxPolar);
+  theta+=dTheta;
+  var sp=Math.sin(phi);
+  return{x:r*sp*Math.sin(theta),y:r*Math.cos(phi),
+    z:r*sp*Math.cos(theta)};
+}
+/* CAMERA-PURE-END */
+controls.mouseButtons={LEFT:THREE.MOUSE.ROTATE,
+  MIDDLE:THREE.MOUSE.PAN,RIGHT:THREE.MOUSE.PAN};
+var camGesture=null; /* {mode,pointerId,button,startX,startY,lastX,lastY,t0,build} */
+function camApplyTargetClamp(){
+  var c=camClampTarget(controls.target);
+  var dx=c.x-controls.target.x,dy=c.y-controls.target.y,
+    dz=c.z-controls.target.z;
+  if(dx||dy||dz){
+    controls.target.set(c.x,c.y,c.z);
+    camera.position.x+=dx;camera.position.y+=dy;
+    camera.position.z+=dz;
+  }
+}
+function camPanBy(dx,dy){
+  /* grab-the-world ground pan, same math as the two-finger build
+     camera: drag right/down and the scene follows the cursor */
+  var offset=camera.position.clone().sub(controls.target);
+  var scale=2*offset.length()*Math.tan(camera.fov*Math.PI/360)
+    /(renderer.domElement.clientHeight||innerHeight)*controls.panSpeed;
+  var right=new THREE.Vector3().setFromMatrixColumn(camera.matrix,0);
+  var upGround=new THREE.Vector3().crossVectors(camera.up,right);
+  var move=new THREE.Vector3()
+    .addScaledVector(right,-dx*scale)
+    .addScaledVector(upGround,dy*scale);
+  move.y=0; /* pan stays on the ground plane: no sinking/flying */
+  camera.position.add(move);controls.target.add(move);
+  camApplyTargetClamp();
+  controls.update();
+}
+function camRotateBy(dx,dy){
+  var h=renderer.domElement.clientHeight||innerHeight;
+  var off=camera.position.clone().sub(controls.target);
+  var next=camRotateOffset(off,
+    -2*Math.PI*dx/h*controls.rotateSpeed,
+    -2*Math.PI*dy/h*controls.rotateSpeed,
+    controls.minPolarAngle,controls.maxPolarAngle);
+  camera.position.set(controls.target.x+next.x,
+    controls.target.y+next.y,controls.target.z+next.z);
+  controls.update();
+}
+container.addEventListener('contextmenu',function(e){
+  /* right-drag pans on desktop: never pop the browser menu over
+     the scene (build mode already prevented it; now everywhere) */
+  if(e.target===renderer.domElement)e.preventDefault();
+},true);
+container.addEventListener('pointerdown',function(e){
+  if(e.pointerType!=='mouse'||e.target!==renderer.domElement)return;
+  var build=typeof bmOpen!=='undefined'&&!!bmOpen;
+  var mode=camGestureMode(e.button,e.shiftKey,build);
+  if(!mode)return; /* build left-drag: existing handlers own it */
+  camGesture={mode:mode,pointerId:e.pointerId,button:e.button,
+    startX:e.clientX,startY:e.clientY,
+    lastX:e.clientX,lastY:e.clientY,
+    t0:performance.now(),build:build,moved:false};
+  if(mode==='pan'){
+    camAnim=null;
+    e.preventDefault();e.stopPropagation();
+    try{renderer.domElement.setPointerCapture(e.pointerId);}catch(err){}
+  }else{
+    /* rotate-pending: suppress OrbitControls (it would rotate from
+       the first pixel) but keep the short-click path alive by
+       seeding the click handler's downPos/downTime exactly as its
+       own pointerdown would have */
+    downPos=[e.clientX,e.clientY];downTime=performance.now();
+    var hint=document.getElementById('touchHint');
+    if(hint)hint.style.opacity='0';
+    e.stopPropagation();
+  }
+},true);
+window.addEventListener('pointermove',function(e){
+  var g=camGesture;
+  if(!g||e.pointerId!==g.pointerId)return;
+  var dx=e.clientX-g.lastX,dy=e.clientY-g.lastY;
+  if(g.mode==='rotate-pending'){
+    if(!camDragCrossed(e.clientX-g.startX,e.clientY-g.startY))return;
+    g.mode='rotate';g.moved=true;camAnim=null;
+    downPos=null; /* a drag, not a click: chair/character pick off */
+    g.lastX=e.clientX;g.lastY=e.clientY;
+    try{renderer.domElement.setPointerCapture(e.pointerId);}catch(err){}
+    return; /* first applied delta starts at the threshold point */
+  }
+  g.lastX=e.clientX;g.lastY=e.clientY;
+  if(camDragCrossed(e.clientX-g.startX,e.clientY-g.startY))g.moved=true;
+  if(g.mode==='pan')camPanBy(dx,dy);
+  else if(g.mode==='rotate')camRotateBy(dx,dy);
+},true);
+function camGestureEnd(e){
+  var g=camGesture;
+  if(!g||e.pointerId!==g.pointerId)return;
+  camGesture=null;
+  /* build mode short right-click still cancels/deselects, exactly
+     as before right-drag became pan */
+  if(g.build&&g.button===2&&!g.moved
+    &&performance.now()-g.t0<600&&typeof bmOpen!=='undefined'&&bmOpen){
+    if(typeof bmGhost!=='undefined'&&bmGhost)bmGhostEnd();
+    else if(typeof bmSelectedId!=='undefined'&&bmSelectedId){
+      bmSelectedId=null;bmSyncSelection();bmRenderSel();
+    }
+  }
+  if(g.build&&typeof bmGhost!=='undefined'&&bmGhost&&g.moved)
+    bmGhostRefresh(); /* pan ended: ghost validity re-checked */
+}
+window.addEventListener('pointerup',camGestureEnd,true);
+window.addEventListener('pointercancel',function(e){
+  if(camGesture&&e.pointerId===camGesture.pointerId)camGesture=null;
+},true);
+container.addEventListener('wheel',function(e){
+  if(e.target!==renderer.domElement)return;
+  /* zoom-to-cursor owns the wheel over the canvas: no page scroll,
+     no OrbitControls dolly-to-target, no browser ctrl-zoom */
+  e.preventDefault();e.stopPropagation();
+  camAnim=null;
+  if(window.__officeCancelZoomStep)window.__officeCancelZoomStep();
+  var delta=e.deltaY*(e.deltaMode===1?33:(e.deltaMode===2?400:1));
+  var factor=Math.exp(camClampNum(delta,-240,240)*0.0016);
+  var dist=camera.position.distanceTo(controls.target);
+  var desired=dist*factor;
+  /* anchor: cursor ray onto the target-height ground plane */
+  var rect=renderer.domElement.getBoundingClientRect();
+  var ndc=new THREE.Vector2(
+    ((e.clientX-rect.left)/rect.width)*2-1,
+    -((e.clientY-rect.top)/rect.height)*2+1);
+  var raycaster=new THREE.Raycaster();
+  raycaster.setFromCamera(ndc,camera);
+  var anchor=null;
+  var dir=raycaster.ray.direction,origin=raycaster.ray.origin;
+  if(Math.abs(dir.y)>0.0001){
+    var t=(controls.target.y-origin.y)/dir.y;
+    if(t>0&&t<300)anchor=origin.clone().addScaledVector(dir,t);
+  }
+  if(!anchor)anchor=controls.target.clone();
+  var step=camZoomStep(camera.position,controls.target,anchor,
+    desired,controls.minDistance,controls.maxDistance);
+  camera.position.set(step.camera.x,step.camera.y,step.camera.z);
+  controls.target.set(step.target.x,step.target.y,step.target.z);
+  controls.update();
+},{capture:true,passive:false});
+window.__officeCameraDebug=function(){
+  return{position:{x:camera.position.x,y:camera.position.y,
+      z:camera.position.z},
+    target:{x:controls.target.x,y:controls.target.y,
+      z:controls.target.z},
+    distance:camera.position.distanceTo(controls.target),
+    minDistance:controls.minDistance,
+    maxDistance:controls.maxDistance,
+    mouseButtons:{left:controls.mouseButtons.LEFT,
+      middle:controls.mouseButtons.MIDDLE,
+      right:controls.mouseButtons.RIGHT},
+    touches:{one:controls.touches.ONE,two:controls.touches.TWO},
+    gesture:camGesture?camGesture.mode:null,
+    buildOpen:typeof bmOpen!=='undefined'&&!!bmOpen};
+};
 var lastLayout='';
 function layoutScene(){
   var top=0,bottom=0; /* cards are transparent: scene runs full-screen behind them */
   container.style.top=top+'px';container.style.bottom=bottom+'px';
   var w=container.clientWidth||innerWidth,h=container.clientHeight||innerHeight;
-  var key=top+'/'+bottom+'/'+w+'/'+h;
+  /* DPR in the key: browser zoom, moving across monitors or a
+     rotation that keeps CSS size must still re-align the backing
+     store (CSS size x current ratio) instead of stretching. */
+  var key=top+'/'+bottom+'/'+w+'/'+h+'/'+(window.devicePixelRatio||1)
+    +'/'+qualityStep;
   if(key===lastLayout)return;lastLayout=key;
   camera.aspect=w/h;
   camera.fov=(innerWidth>innerHeight&&innerHeight<=520)?54:((innerHeight>innerWidth&&innerWidth<=560)?76:(innerWidth<=820?66:46));
   camera.updateProjectionMatrix();
-  renderer.setSize(w,h);
+  applyPixelRatio();
 }
 layoutScene();
 
@@ -129,11 +493,130 @@ sun.shadow.camera.far=85;sun.shadow.bias=-0.0004;
 scene.add(sun);
 var fill=new THREE.DirectionalLight(0xd8f2ff,0.5);fill.position.set(10,9,13);scene.add(fill);
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
-var pendantCount=0,indoorLights=[],bulbMats=[];
-function pendantLight(x,y,z){
-  if(++pendantCount>2)return null;
-  var p=new THREE.PointLight(0xffd9a0,14,10,1.9);p.position.set(x,y,z);scene.add(p);indoorLights.push(p);return p;
+/* ---------- lamp fixtures: every 燈具 gets real light at night ----------
+   All lamp fixtures register here: the built-in office pendants, the
+   floor lamp and desk lamp, and every build-catalogue 燈 (lamp) /
+   吊燈 (pendant_light) piece. A fixture carries a bulb material, a
+   shade material and a glow sprite, all driven by lampLevel (0 in
+   daytime .. 1 at night, from the Hong Kong sun elevation in
+   updateSky), so every lamp visibly glows after dark and is plainly
+   off in the day. Real illumination comes from a capped pool of
+   PointLights (no per-lamp shadows) reassigned a few times a second
+   to the visible fixtures nearest the camera target, so a scene with
+   dozens of lamps still shades with a fixed light count. Fixtures in
+   hidden/deleted groups drop out of the pool automatically. */
+var LAMP_POOL_N=6; /* nearest fixtures get real light; the rest glow.
+   Six keeps the fragment shader cheap on phones (and software WebGL)
+   while covering every lamp in the current scene. */
+var lampFixtures=[],lampPool=[],lampLevel=0,lampPoolTimer=0;
+var lampVisibleCount=0,lampPoolActive=0;
+var _lampGlowTex=null,_lampWorld=new THREE.Vector3();
+function lampGlowTexture(){
+  if(_lampGlowTex)return _lampGlowTex;
+  var cv=document.createElement('canvas');cv.width=cv.height=128;
+  var ctx=cv.getContext('2d');
+  var g=ctx.createRadialGradient(64,64,4,64,64,64);
+  g.addColorStop(0,'rgba(255,240,200,.95)');
+  g.addColorStop(0.35,'rgba(255,214,140,.42)');
+  g.addColorStop(1,'rgba(255,214,140,0)');
+  ctx.fillStyle=g;ctx.fillRect(0,0,128,128);
+  _lampGlowTex=new THREE.CanvasTexture(cv);
+  _lampGlowTex.colorSpace=THREE.SRGBColorSpace;
+  return _lampGlowTex;
 }
+function lampFixtureState(f,level){
+  if(f.bulbMat)f.bulbMat.color.copy(f.bulbOff).lerp(f.bulbOn,level);
+  if(f.shadeMat&&f.shadeMat.emissive)
+    f.shadeMat.emissiveIntensity=f.shadeEmissive*level;
+  if(f.glow){
+    f.glow.material.opacity=0.6*level;
+    f.glow.visible=level>0.02;
+  }
+}
+function registerLampFixture(parent,x,y,z,opts){
+  opts=opts||{};
+  var anchor=new THREE.Object3D();
+  anchor.position.set(x,y,z);parent.add(anchor);
+  var glow=new THREE.Sprite(new THREE.SpriteMaterial({
+    map:lampGlowTexture(),transparent:true,opacity:0,
+    depthWrite:false,blending:THREE.AdditiveBlending,color:0xffd9a0}));
+  glow.scale.setScalar(opts.glowScale||1.7);
+  glow.renderOrder=7;glow.visible=false;anchor.add(glow);
+  if(opts.shadeMat&&opts.shadeMat.emissive)
+    opts.shadeMat.emissive.setHex(0xffbe55);
+  var f={anchor:anchor,glow:glow,kind:opts.kind||'lamp',
+    bulbMat:opts.bulbMat||null,shadeMat:opts.shadeMat||null,
+    shadeEmissive:opts.shadeEmissive===undefined?0.85:opts.shadeEmissive,
+    bulbOff:new THREE.Color(0xd8d2c4),bulbOn:new THREE.Color(0xffe9bb),
+    intensity:opts.intensity||22,distance:opts.distance||11,
+    world:new THREE.Vector3(),distSq:0,visible:false,seenInScene:false};
+  lampFixtures.push(f);
+  lampFixtureState(f,lampLevel);
+  lampPoolTimer=1; /* reassign the pool on the next sky update */
+  return f;
+}
+function setLampLevel(level){
+  level=Math.max(0,Math.min(1,level));
+  if(Math.abs(level-lampLevel)<0.002&&lampFixtures.length)return;
+  lampLevel=level;
+  for(var i=0;i<lampFixtures.length;i++)
+    lampFixtureState(lampFixtures[i],level);
+}
+for(var lampPoolI=0;lampPoolI<LAMP_POOL_N;lampPoolI++){
+  var lampPoolLight=new THREE.PointLight(0xffd9a0,0,11,1.8);
+  lampPoolLight.castShadow=false;
+  scene.add(lampPoolLight);lampPool.push(lampPoolLight);
+}
+function lampFixtureVisible(f){
+  var node=f.anchor;
+  while(node){
+    if(node.visible===false)return false;
+    if(node===scene)return true;
+    node=node.parent;
+  }
+  return false;
+}
+function updateLampPool(){
+  var visible=[];
+  for(var j=lampFixtures.length-1;j>=0;j--){
+    var f=lampFixtures[j];
+    f.visible=lampFixtureVisible(f);
+    if(f.visible)f.seenInScene=true;
+    /* prune fixtures whose group left the scene for good (deleted or
+       rebuilt build pieces); hidden built-ins stay registered */
+    else if(f.seenInScene){
+      var root=f.anchor;while(root.parent)root=root.parent;
+      if(root!==scene){lampFixtures.splice(j,1);continue;}
+    }
+    if(!f.visible)continue;
+    f.anchor.getWorldPosition(f.world);
+    var dx=f.world.x-controls.target.x,dy=f.world.y-controls.target.y,
+      dz=f.world.z-controls.target.z;
+    f.distSq=dx*dx+dy*dy+dz*dz;
+    visible.push(f);
+  }
+  lampVisibleCount=visible.length;
+  visible.sort(function(a,b){return a.distSq-b.distSq;});
+  lampPoolActive=0;
+  for(var k=0;k<lampPool.length;k++){
+    var light=lampPool[k],fix=visible[k];
+    if(fix&&lampLevel>0.01){
+      light.position.copy(fix.world);
+      light.distance=fix.distance;
+      light.intensity=fix.intensity*lampLevel;
+      lampPoolActive++;
+    }else light.intensity=0;
+  }
+}
+window.__officeLampDebug=function(){
+  return{level:lampLevel,fixtures:lampFixtures.length,
+    visible:lampVisibleCount,poolSize:lampPool.length,
+    poolActive:lampPoolActive,
+    poolIntensities:lampPool.map(function(p){
+      return Math.round(p.intensity*10)/10;}),
+    kinds:lampFixtures.filter(function(f){return f.visible;})
+      .map(function(f){return f.kind;})};
+};
 
 /* ---------- helpers ---------- */
 function mat(c,r,m){return new THREE.MeshStandardMaterial({color:c,roughness:r===undefined?0.72:r,metalness:m||0});}
@@ -168,7 +651,8 @@ function sph(parent,r,c,x,y,z,o){
 function canvasTex(w,h,draw){
   var cv=document.createElement('canvas');cv.width=w;cv.height=h;
   var ctx=cv.getContext('2d');draw(ctx,w,h);
-  var tx=new THREE.CanvasTexture(cv);tx.colorSpace=THREE.SRGBColorSpace;tx.anisotropy=8;
+  var tx=new THREE.CanvasTexture(cv);tx.colorSpace=THREE.SRGBColorSpace;
+  tx.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy()||1);
   return {canvas:cv,ctx:ctx,tex:tx,redraw:function(){ctx.clearRect(0,0,w,h);draw(ctx,w,h);tx.needsUpdate=true;}};
 }
 function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
@@ -176,10 +660,7 @@ function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w
 var clickables=[]; /* {obj, action} */
 function tagClickable(root,action){root.traverse(function(n){if(n.isMesh){n.userData.action=action;clickables.push(n);}});}
 
-/* ---------- palette ---------- */
-var C={wall:0xfff3d6,wallTeal:0x8fd0b2,floor:0xe3b87e,walnut:0xa9744f,oak:0xe0b57e,
-  teal:0x5fb8a6,red:0xef6f6c,gold:0xf6c453,ink:0x5b4636,white:0xffffff,
-  blue:0x8ec9e8,slate:0x93a8b8,green:0x6fbf73,leaf:0x5dbb63,leaf2:0x8fd07a,sofa:0x7fc8a9};
+/* ---------- palette: data in palette.ts (imported as C) ---------- */
 
 /* ---------- island ground: an organic rounded island in the sea ----------
    Superellipse (n=4) so the map is a soft rounded-square island instead of a
@@ -396,8 +877,6 @@ function updateSeaWaves(t,amp){
    and the sunlight still follows HK time; no weather is invented. */
 var HK_LAT=22.3193,HK_LON=114.1694;
 var wxState={cloud:0.2,rain:0,thunder:false,foggy:false,loaded:false,label:''};
-var indoorNightLight=new THREE.PointLight(0xffc98a,0,36,1.5);
-indoorNightLight.position.set(0,3.5,0);scene.add(indoorNightLight);
 var thunderLight=new THREE.DirectionalLight(0xeaf2ff,0);
 thunderLight.position.set(-8,30,-25);scene.add(thunderLight);
 
@@ -530,8 +1009,7 @@ function solarHK(){
 }
 
 /* --- sky / light blending --- */
-var skyStops=[[-14,0x060f24],[-7,0x16294f],[-2,0x6d5578],[1.5,0xf0a56e],
-  [6,0xcfe4e8],[14,0xaedff2],[30,0xa8dff2]];
+/* skyStops: data in palette.ts (SKY_STOPS) */
 var _c1=new THREE.Color(),_c2=new THREE.Color(),_grey=new THREE.Color(0x93a5b1);
 function skyColorAt(elev,out){
   if(elev<=skyStops[0][0])return out.setHex(skyStops[0][1]);
@@ -546,10 +1024,25 @@ function skyColorAt(elev,out){
 }
 function clamp01(v){return Math.max(0,Math.min(1,v));}
 var wxClockEl=document.getElementById('wxSub'),wxSunEl=document.getElementById('wxSun');
-var lastSkySecond=-1,skyDayF=1;
+var lastSkySecond=-1,skyDayF=1,skyElevNow=30;
+/* Debug only (?skyElev=25 / -10, or __officeSkyDebug.setElev): forces
+   the sun elevation so day/night lamp behaviour can be verified on
+   demand. Normal opens always follow real Hong Kong time. */
+var skyElevOverride=null;
+try{
+  var skyElevParam=new URLSearchParams(location.search).get('skyElev');
+  if(skyElevParam!==null&&isFinite(parseFloat(skyElevParam)))
+    skyElevOverride=parseFloat(skyElevParam);
+}catch(e){}
+window.__officeSkyDebug={
+  setElev:function(v){skyElevOverride=(v===null||v===undefined)?null:v;},
+  get:function(){return{elev:skyElevNow,override:skyElevOverride,
+    lampLevel:lampLevel,dayF:skyDayF};}
+};
 function updateSky(dt,t){
   var s=solarHK();
-  var elev=s.elev,cloud=wxState.cloud;
+  var elev=skyElevOverride===null?s.elev:skyElevOverride,cloud=wxState.cloud;
+  skyElevNow=elev;
   var dayF=clamp01((elev+4)/10);            /* 0 night .. 1 day */
   skyDayF=dayF;
   var nightF=clamp01((1.5-elev)/7.5);       /* 1 deep night */
@@ -565,24 +1058,24 @@ function updateSky(dt,t){
   else if(nightF>0.4){fogNear=48;fogFar=140;}
   scene.fog.near+=(fogNear-scene.fog.near)*Math.min(1,dt*2);
   scene.fog.far+=(fogFar-scene.fog.far)*Math.min(1,dt*2);
-  renderer.toneMappingExposure=1.0+0.12*dayF-cloud*0.05;
+  renderer.toneMappingExposure=1.06+0.06*dayF-cloud*0.05; /* ACES ~1.12 day, 1.06 night */
 
   /* sun direction: north = -Z, east = +X */
   var azR=s.az*Math.PI/180,elR=Math.max(elev,-4)*Math.PI/180;
   var sx=Math.sin(azR)*Math.cos(elR),sy=Math.sin(elR),sz=-Math.cos(azR)*Math.cos(elR);
   sun.position.set(sx*34,Math.max(sy,0.03)*34+4,sz*34);
-  sun.intensity=Math.max(0,Math.sin(Math.max(elev,0)*Math.PI/180))*2.5*(1-cloud*0.72)
+  sun.intensity=Math.max(0,Math.sin(Math.max(elev,0)*Math.PI/180))*2.2*(1-cloud*0.72)
     +golden*0.35*(1-cloud*0.6);
   sun.color.setHex(0xfff3d0).lerp(_c2.setHex(0xff9a4d),golden*0.85);
   sunSprite.position.set(sx*95,Math.max(sy,-0.02)*95+3,sz*95);
   sunSprite.material.opacity=clamp01((elev+2)/6)*(1-cloud*0.85)*0.95;
   sunSprite.material.color.setHex(0xfff0b8).lerp(_c2.setHex(0xffa050),golden);
 
-  hemi.intensity=(0.24+0.72*dayF)*(1-cloud*0.22)+nightF*0.05;
+  hemi.intensity=(0.42+0.53*dayF)*(1-cloud*0.22)+nightF*0.05; /* day ~0.95, night floor ~0.47 so GLB characters stay lit */
   hemi.color.setHex(0xfff6dd).lerp(_c2.setHex(0x8fa8d8),nightF*0.85)
     .lerp(_c2.setHex(0xffc9a0),golden*0.4);
   hemi.groundColor.setHex(0xa8d08d).lerp(_c2.setHex(0x24382e),nightF*0.85);
-  fill.intensity=0.07+0.43*dayF*(1-cloud*0.4);
+  fill.intensity=0.22+0.28*dayF*(1-cloud*0.4); /* day 0.5, night floor 0.22 */
 
   /* stars + moon at night, hidden by cloud */
   starMat.opacity=nightF*(1-cloud*0.88)*0.95;
@@ -599,19 +1092,22 @@ function updateSky(dt,t){
   });
   moonGroup.visible=moonOp>0.02;
 
-  /* indoor lights brighter after dark — but only when something is built
-     (floor slab / room / floor patch). With everything deleted there is no
-     building to light, so switch indoor lamps off and lean on moonlight. */
-  var indoorOn=bmHasIndoor()?1:0;
-  indoorNightLight.intensity=(nightF*34+golden*8)*indoorOn;
-  indoorLights.forEach(function(p){p.intensity=(5+nightF*24+golden*5)*indoorOn;});
-  /* moon fill: keep it high in the sky so flat ground actually gets light
-     (a low directional light barely lights the grass) */
+  /* Lamp fixtures: on at night, off in the day, by Hong Kong sun
+     elevation — fully off once the sun is 2.5° up, fully on by
+     3.5° below the horizon, easing through dusk/dawn. Every
+     registered fixture (built-in pendants/floor/desk lamp and every
+     catalogue 燈/吊燈 piece) glows; the capped pool in
+     updateLampPool gives the nearest ones real PointLight pools. */
+  setLampLevel(clamp01((2.5-elev)/6));
+  lampPoolTimer+=dt;
+  if(lampPoolTimer>0.25){lampPoolTimer=0;updateLampPool();}
+  /* moon fill: keep it high in the sky so flat ground actually gets
+     light (a low directional light barely lights the grass). It stays
+     on at night whether or not a building stands — switching it off
+     indoors left characters outside the old lamp pools as textureless
+     silhouettes. */
   moonLight.position.set(moonGroup.position.x*0.35,68,moonGroup.position.z*0.35);
-  moonLight.intensity=(1-indoorOn)*(0.08+nightF*0.95+golden*0.16);
-  bulbMats.forEach(function(m){
-    m.color.setHex(0xffe2ae).lerp(_c2.setHex(0xffbe55),nightF);
-  });
+  moonLight.intensity=0.1+nightF*0.8+golden*0.12;
   if(typeof glassMat!=='undefined'){
     glassMat.opacity=0.13+nightF*0.09;
     glassMat.color.setHex(0xdff4f7).lerp(_c2.setHex(0xffe0b0),nightF*0.55);
@@ -823,6 +1319,123 @@ plateMesh(1.025,0.34,mat(0xd9b98a,0.9),-0.84); /* plinth */
 var glassMat=new THREE.MeshPhysicalMaterial({color:0xdff4f7,roughness:0.06,metalness:0,
   transparent:true,opacity:0.13,side:THREE.DoubleSide,depthWrite:false});
 var frameMat=mat(0xfff6e0,0.5,0.05);
+/* Near-wall fade (owner approved 2026-12-30; deepened same day
+   after the owner screenshot "透明咗但仲係睇唔到隻人"): only
+   building shell pieces on the camera side of the orbit target
+   fade, now to near-invisible so characters behind them read
+   clearly, not as silhouettes — solid wall/pillar/door leaf ->
+   opacity 0.05 (was 0.22, and stacked layers compounded it),
+   glass -> base x 0.09 (room glass 0.16 -> 0.0144, outer glass
+   0.13 -> 0.0117). Walls, glass, doorwalls, wall pillars and
+   door leaves all register — the saved building is mostly
+   glasswall + 44 pillars, so leaving pillars/doors solid made
+   the fade read as "not in Live" (CEO report 2026-12-30).
+   Far shell, floors, furniture and characters stay solid and
+   untouched. The target factor is a smoothstep of how far the
+   unit centre sits toward the camera, and the current factor
+   lerps toward it every frame, so orbiting swaps the faded side
+   gradually with no flash and leaving the camera side restores
+   full opacity + depthWrite. While faded, depthWrite is off so
+   the transparent shell can never depth-occlude the characters
+   or furniture behind it. A piece selected in build mode
+   returns to solid for alignment/seam checks, and the top-down
+   plan view keeps every shell piece solid (its near-vertical
+   camera offset would otherwise fade half the building).
+   Materials are cloned per unit at registration
+   (frameMat/roomGlassMat are shared, so fading a shared
+   material would fade every wall at once).
+   scripts/check-near-wall.mjs runs this exact code headless. */
+var NEAR_WALL_MIN=0.05;
+var NEAR_GLASS_MIN=0.09; /* glass factor at full fade (see above) */
+var nearWallUnits=[]; /* {group,root,id,cur,mats:[{mesh,mat,baseOp,baseTr,baseDw,baseCast}]} */
+var nearWallTmp=new THREE.Vector3();
+function nearWallRegister(group,root,id){
+  /* tex-v15 guardrail: characters can never enter the fade set,
+     even if a future caller registers a mixed group — walk the
+     ancestors for the bmChar tag the three character roots carry */
+  for(var anc=group;anc;anc=anc.parent){
+    if(anc.userData&&anc.userData.bmChar)return;
+  }
+  /* room pieces register each glass wall segment separately so the
+     room floor/sign inside the same group never fade */
+  var subs=[];
+  group.traverse(function(n){if(n.userData.nearWallSub)subs.push(n);});
+  (subs.length?subs:[group]).forEach(function(unit){
+    var mats=[];
+    unit.traverse(function(n){
+      /* descendant guard: a character mesh inside a mixed group
+         keeps its authored material, never cloned or faded */
+      for(var a2=n;a2;a2=a2.parent){
+        if(a2.userData&&a2.userData.bmChar)return;
+        if(a2===unit)break;
+      }
+      if(n.isMesh&&n.material&&n.material.clone){
+        n.material=n.material.clone();
+        mats.push({mesh:n,mat:n.material,baseOp:n.material.opacity,
+          baseTr:n.material.transparent,baseDw:n.material.depthWrite,
+          baseCast:n.castShadow});
+      }
+    });
+    if(mats.length)nearWallUnits.push(
+      {group:unit,root:root||group,id:id||null,cur:1,mats:mats});
+  });
+}
+function updateNearWalls(dt){
+  if(!nearWallUnits.length)return;
+  var ox=camera.position.x-controls.target.x,
+      oz=camera.position.z-controls.target.z;
+  var olen=Math.hypot(ox,oz);if(olen<0.001)return;
+  ox/=olen;oz/=olen;
+  var k=Math.min(1,dt*6);
+  nearWallUnits.forEach(function(u){
+    u.group.getWorldPosition(nearWallTmp);
+    var signed=(nearWallTmp.x-controls.target.x)*ox
+      +(nearWallTmp.z-controls.target.z)*oz;
+    /* solid at <=1m toward camera, fully faded at >=5m */
+    var t=Math.max(0,Math.min(1,(signed-1)/4));
+    t=t*t*(3-2*t);
+    var target=1-(1-NEAR_WALL_MIN)*t;
+    if(typeof bmTopDown!=='undefined'&&bmTopDown)target=1;
+    if(typeof bmOpen!=='undefined'&&bmOpen
+      &&typeof bmSelectedId!=='undefined'&&bmSelectedId
+      &&(u.id===bmSelectedId||u.ownerId===bmSelectedId))
+      target=1;
+    u.cur+=(target-u.cur)*k;
+    if(Math.abs(target-u.cur)<0.002)u.cur=target;
+    var faded=u.cur<0.999;
+    /* glass panes (already transparent, base opacity well under
+       0.5) scale by their own factor so they land at ~0.01-0.02
+       while solid pieces land at NEAR_WALL_MIN */
+    var fadeT=(1-u.cur)/(1-NEAR_WALL_MIN);
+    var glassCur=1-(1-NEAR_GLASS_MIN)*fadeT;
+    u.mats.forEach(function(m){
+      if(faded){
+        m.mat.transparent=true;m.mat.depthWrite=false;
+        m.mat.opacity=m.baseOp*(m.baseOp<0.5?glassCur:u.cur);
+        m.mesh.castShadow=m.baseCast&&u.cur>0.6;
+      }else{
+        m.mat.transparent=m.baseTr;m.mat.depthWrite=m.baseDw;
+        m.mat.opacity=m.baseOp;m.mesh.castShadow=m.baseCast;
+      }
+    });
+  });
+}
+/* Live evidence for the fade (probe/QA, no UI): per-unit factor and
+   the actual material opacities currently applied. */
+window.__officeNearWallDebug=function(){
+  return{units:nearWallUnits.length,
+    faded:nearWallUnits.filter(function(u){return u.cur<0.999;}).length,
+    min:NEAR_WALL_MIN,glassMin:NEAR_GLASS_MIN,
+    sample:nearWallUnits.slice(0,400).map(function(u){
+      u.group.getWorldPosition(nearWallTmp);
+      return{id:u.id,ownerId:u.ownerId||null,
+        x:Math.round(nearWallTmp.x*100)/100,
+        z:Math.round(nearWallTmp.z*100)/100,
+        cur:Math.round(u.cur*1000)/1000,
+        opacities:u.mats.slice(0,3).map(function(m){
+          return Math.round(m.mat.opacity*10000)/10000;})};
+    })};
+};
 function curtain(x1,z1,x2,z2,h,ends){
   var dx=x2-x1,dz=z2-z1,len=Math.hypot(dx,dz);
   var g=new THREE.Group();g.position.set((x1+x2)/2,0,(z1+z2)/2);
@@ -838,6 +1451,7 @@ function curtain(x1,z1,x2,z2,h,ends){
   ends=ends||'both';
   if(ends==='both'||ends==='start')box(g,0.14,h,0.18,0,{material:frameMat},-len/2,h/2,0);
   if(ends==='both'||ends==='end')box(g,0.14,h,0.18,0,{material:frameMat},len/2,h/2,0);
+  nearWallRegister(g,null,null);
   return g;
 }
 curtain(-18,-12,13,-12,WH,'start'); /* north: post at NW corner only (NE joint is 45deg) */
@@ -858,15 +1472,31 @@ var rug=new THREE.Mesh(new THREE.CircleGeometry(2.55,44),
 rug.rotation.x=-Math.PI/2;rug.position.set(3.4,0.05,-5.4);rug.receiveShadow=true;office.add(rug);
 
 /* ---------- furniture builders ---------- */
+/* Work chair (built-in office): rounded two-tone seat cushion
+   (top 0.57m, the seat contract in seats.ts), split backrest with
+   lumbar pad + headrest, padded armrests, gas lift and a 5-star
+   caster base — all inside the original ~0.86m footprint. Sitter
+   faces local -z; backrest at local +z. */
 function chair(parent,x,z,ry,color){
   var g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;parent.add(g);
-  box(g,0.62,0.11,0.58,color,0,0.55,0,{round:0.05,rough:0.85});
-  var back=box(g,0.6,0.78,0.1,color,0,1.08,0.3,{round:0.05,rough:0.85});back.rotation.x=0.1;
-  cyl(g,0.045,0.045,0.5,0x9a7b5f,0,0.27,0,{metal:0.7,rough:0.35});
-  for(var i=0;i<5;i++){var a=i/5*Math.PI*2;
-    var leg=box(g,0.07,0.05,0.42,0x9a7b5f,Math.sin(a)*0.2,0.05,Math.cos(a)*0.2,{metal:0.7,rough:0.35});
+  box(g,0.56,0.07,0.52,0x6b5138,0,0.47,0,{round:0.03,rough:0.6});
+  box(g,0.62,0.11,0.58,color,0,0.515,0,{round:0.05,rough:0.9});
+  box(g,0.5,0.035,0.44,0xffffff,0,0.552,-0.02,{round:0.015,rough:0.95,cast:false});
+  var back=box(g,0.58,0.62,0.1,color,0,1.02,0.31,{round:0.05,rough:0.9});back.rotation.x=0.1;
+  var lumbar=box(g,0.44,0.2,0.07,0xffffff,0,0.82,0.27,{round:0.03,rough:0.95});lumbar.rotation.x=0.1;
+  var head=box(g,0.4,0.2,0.09,color,0,1.44,0.36,{round:0.04,rough:0.9});head.rotation.x=0.12;
+  cyl(g,0.028,0.028,0.22,0x9a7b5f,0,1.3,0.35,{metal:0.7,rough:0.35,rx:0.12});
+  [-1,1].forEach(function(sd){
+    cyl(g,0.026,0.026,0.24,0x9a7b5f,sd*0.34,0.64,0.1,{metal:0.7,rough:0.35});
+    box(g,0.09,0.045,0.42,color,sd*0.34,0.78,0.02,{round:0.02,rough:0.9});
+  });
+  cyl(g,0.045,0.055,0.42,0xb9c9d4,0,0.28,0,{metal:0.85,rough:0.25});
+  cyl(g,0.09,0.11,0.07,0x9a7b5f,0,0.1,0,{metal:0.7,rough:0.35});
+  for(var i=0;i<5;i++){var a=i/5*Math.PI*2+0.3;
+    var leg=box(g,0.06,0.04,0.4,0x9a7b5f,Math.sin(a)*0.19,0.07,Math.cos(a)*0.19,{metal:0.7,rough:0.35});
     leg.rotation.y=a;
-    sph(g,0.05,0x8a6f55,Math.sin(a)*0.38,0.05,Math.cos(a)*0.38,{});
+    var wheel=sph(g,0.055,0x3b4a5a,Math.sin(a)*0.37,0.055,Math.cos(a)*0.37,{sy:0.85,rough:0.5});
+    wheel.rotation.y=a;
   }
   return g;
 }
@@ -940,8 +1570,9 @@ function pendant(parent,x,z,y){
   shade.material.side=THREE.DoubleSide;
   var bulb=sph(g,0.085,0xffe2ae,0,y-0.17,0,{cast:false,
     material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
-  bulbMats.push(bulb.material);
-  pendantLight(x,y-0.25,z);
+  registerLampFixture(g,0,y-0.2,0,{kind:'pendant',bulbMat:bulb.material,
+    shadeMat:shade.material,shadeEmissive:0.3,intensity:26,distance:11,
+    glowScale:1.8});
   return g;
 }
 function nameSprite(main,sub,accent){
@@ -953,9 +1584,12 @@ function nameSprite(main,sub,accent){
     ctx.beginPath();ctx.moveTo(w/2-16,h-36);ctx.lineTo(w/2+16,h-36);ctx.lineTo(w/2,h-6);ctx.closePath();
     ctx.fillStyle='rgba(255,251,235,.96)';ctx.fill();
     ctx.textAlign='center';
-    ctx.fillStyle='#5b4636';ctx.font='900 54px '+FONT;
+    function fitFont(text,px){ctx.font='900 '+px+'px '+FONT;
+      var tw=ctx.measureText(text).width;
+      if(tw>w-64){px=Math.floor(px*(w-64)/tw);ctx.font='900 '+px+'px '+FONT;}}
+    ctx.fillStyle='#5b4636';fitFont(main,54);
     ctx.fillText(main,w/2,92);
-    ctx.fillStyle=accent;ctx.font='900 42px '+FONT;
+    ctx.fillStyle=accent;fitFont(sub,42);
     ctx.fillText(sub,w/2,146);
   });
   var sp=new THREE.Sprite(new THREE.SpriteMaterial({map:ct.tex,transparent:true,depthWrite:false}));
@@ -986,6 +1620,11 @@ function deskNameplate(parent,x,y,z,main,sub,accentCss){
    partition/door/sign/rug objects so they can be wrapped in one
    movable group (drag/resize the whole room on the floor plan). */
 var collectParts=null,ceoRoomParts=[],coffeeRoomParts=[],pantryParts=[];
+/* Animated doors (Vivy approved): every real door leaf — built-in room
+   glass doors and build-mode 門 pieces — registers hinge/handle data
+   here / on its group, and the door system below drives a
+   closed -> opening -> open -> closing state machine per door. */
+var builtinDoors=[]; /* {pivot,handle,len,closed,parts,exist} */
 function collect(obj){if(collectParts)collectParts.push(obj);}
 var roomGlassMat=new THREE.MeshPhysicalMaterial({color:0xe4f6f8,roughness:0.05,
   transparent:true,opacity:0.16,side:THREE.DoubleSide,depthWrite:false});
@@ -1002,9 +1641,14 @@ function glassPartition(x1,z1,x2,z2,action,accent){
   for(var i=0;i<=n;i++)
     box(g,0.1,3.3,0.1,0,{material:frameMat},-len/2+i*len/n,1.65,0);
   if(action)tagClickable(g,action);
+  nearWallRegister(g,null,null);
   collect(g);
   return g;
 }
+/* A hinged glass room door: the group origin IS the hinge, the leaf
+   extends along local +x, and theta is the CLOSED yaw (leaf filling
+   the wall gap). The door system animates rotation.y away from theta
+   by up to ~100 degrees when a character passes, then closes it. */
 function roomDoor(x,z,theta,len,action){
   var g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=theta;office.add(g);
   var glass=new THREE.Mesh(new THREE.PlaneGeometry(len,3.05),roomGlassMat);
@@ -1013,9 +1657,18 @@ function roomDoor(x,z,theta,len,action){
   box(g,len,0.1,0.08,0,{material:frameMat},len/2,0.08,0);
   box(g,0.09,3.05,0.09,0,{material:frameMat},0.04,1.56,0);
   box(g,0.09,3.05,0.09,0,{material:frameMat},len-0.04,1.56,0);
-  box(g,0.05,0.52,0.05,C.gold,len-0.18,1.45,0.09,{metal:0.8,rough:0.3});
+  /* pull handles on BOTH faces, near the free (handle) edge */
+  var handle=null;
+  [0.09,-0.09].forEach(function(off){
+    var h=box(g,0.05,0.52,0.05,C.gold,len-0.18,1.45,off,
+      {metal:0.8,rough:0.3});
+    if(!handle)handle=h;
+  });
   if(action)tagClickable(g,action);
+  nearWallRegister(g,null,null);
   collect(g);
+  builtinDoors.push({pivot:g,handle:handle,len:len,closed:theta,
+    parts:collectParts,exist:null});
   return g;
 }
 function roomSign(text,bg,x,z,w){
@@ -1093,7 +1746,7 @@ plant(office,1.15,-7.65,0.9,0x63b18e);
   glassPartition(0.3,-2.23,1.35,-2.23,'ceo-room',0xe8a83c);
   glassPartition(2.95,-2.23,12.9,-2.23,'ceo-room',0xe8a83c);
   glassPartition(0.3,-8.4,0.3,-2.23,'ceo-room',0xe8a83c);
-  roomDoor(1.35,-2.23,Math.PI,1.05,'ceo-room'); /* south door open flat on the glass, 1.6m clear gap */
+  roomDoor(1.35,-2.23,0,1.55,'ceo-room'); /* south door, closed leaf fills the 1.35..2.95 gap */
   roomSign('CEO 海景房','#c98a1b',6.5,-2.23,2.6);
   /* telescope by the window, pointing out to sea */
   var tg=new THREE.Group();tg.position.set(11.15,0,-4.65);tg.rotation.y=0.55;office.add(tg);
@@ -1152,6 +1805,13 @@ box(leoDesk,0.64,0.05,0.52,0xb58e57,0.95,1.49,-0.28,{ry:-0.15,rough:0.9});
   cyl(g,0.13,0.15,0.04,0x9a7b5f,0,0.02,0,{});
   var arm=cyl(g,0.025,0.025,0.62,0x9a7b5f,0.1,0.3,0,{});arm.rotation.z=-0.35;
   var shade=cyl(g,0.06,0.14,0.2,C.blue,0.24,0.62,0,{});shade.rotation.z=0.7;
+  shade.material=new THREE.MeshStandardMaterial({color:C.blue,
+    roughness:0.5,side:THREE.DoubleSide});
+  var bulb=sph(g,0.045,0xffe2ae,0.3,0.56,0,{cast:false,
+    material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
+  registerLampFixture(g,0.32,0.52,0,{kind:'desk_lamp',
+    bulbMat:bulb.material,shadeMat:shade.material,shadeEmissive:0.35,
+    intensity:7,distance:5.5,glowScale:0.85});
 })();
 var leoPlate=deskNameplate(leoDesk,0,1.01,0.56,'Leo 嘅 Muse','COO','#5da8d8');
 chair(office,-7.5,-5.25,0,0x93a8b8);
@@ -1160,99 +1820,17 @@ leoSign.position.set(-7.5,2.85,-6.2);/* 汽泡已按用戶要求移除: not adde
 plant(office,-12.2,-7.8,1.05,0x93a8b8);
 bookshelf(office,-12.55,-0.9,Math.PI/2);
 
-/* Leo's Muse : round blue-grey owl COO with glasses, mint sweater, checklist tablet */
-var ghost=new THREE.Group();ghost.position.set(-7.5,0,-5.25);ghost.rotation.y=Math.PI;ghost.userData.bmChar=true;office.add(ghost);
-var owlBody=new THREE.Group();ghost.add(owlBody);
-var owlWingL,owlWingR,tabletState={ticks:1},setTabletTicks;
-(function buildOwl(){
-  var feather=mat(0x8fa8bf,0.75),featherDk=mat(0x7590ab,0.75),
-      cream=mat(0xfff3d6,0.8),mint=mat(0x9fd8bd,0.85),mintDk=mat(0x7cc7a4,0.85);
-  /* feet */
-  sph(owlBody,0.13,0xf2a65a,-0.2,0.07,0.28,{sy:0.5,sz:1.5});
-  sph(owlBody,0.13,0xf2a65a,0.2,0.07,0.28,{sy:0.5,sz:1.5});
-  /* tail feathers */
-  [-0.18,0,0.18].forEach(function(dx){
-    var tf=box(owlBody,0.16,0.5,0.07,0,{material:featherDk},dx,0.42,-0.5,{round:0.03});
-    tf.rotation.x=0.55;tf.rotation.z=dx*0.8;
-  });
-  /* round body : mint sweater over blue-grey feathers, cream belly */
-  sph(owlBody,0.54,0,0,0.72,0,{material:mint,sx:0.98,sy:1.12,sz:0.9});
-  sph(owlBody,0.42,0,0,0.62,0.2,{material:cream,sx:0.8,sy:1.05,sz:0.62});
-  var hem=new THREE.Mesh(new THREE.TorusGeometry(0.47,0.07,12,36),mintDk);
-  hem.position.set(0,0.3,0.02);hem.rotation.x=Math.PI/2;hem.scale.set(1,0.92,1);
-  hem.castShadow=true;owlBody.add(hem);
-  /* head merged round, ear tufts */
-  var head=new THREE.Group();head.position.set(0,1.52,0.02);owlBody.add(head);
-  owlBody.userData.head=head;
-  sph(head,0.52,0,0,0,0,{material:feather,sx:1.05,sy:0.95,sz:0.92});
-  [-1,1].forEach(function(sd){
-    var tuft=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.42,4),featherDk);
-    tuft.position.set(sd*0.36,0.5,-0.02);tuft.rotation.set(0,Math.PI/4,-sd*0.35);
-    tuft.scale.z=0.55;tuft.castShadow=true;head.add(tuft);
-  });
-  /* cream face heart + big eyes + round glasses */
-  sph(head,0.4,0,0,-0.04,0.3,{material:cream,sx:1.0,sy:0.88,sz:0.55});
-  [-1,1].forEach(function(sd){
-    sph(head,0.145,0xffffff,sd*0.19,0.08,0.46,{sz:0.45,cast:false});
-    sph(head,0.07,0x3a2e22,sd*0.19,0.08,0.53,{sz:0.4,cast:false});
-    sph(head,0.026,0xffffff,sd*0.165,0.12,0.57,{cast:false});
-    var rim=new THREE.Mesh(new THREE.TorusGeometry(0.185,0.028,10,36),mat(0x8a5a33,0.45));
-    rim.position.set(sd*0.19,0.08,0.5);rim.castShadow=true;head.add(rim);
-    var temple=box(head,0.04,0.035,0.42,0x8a5a33,sd*0.42,0.14,0.28,{cast:false});
-    temple.rotation.y=sd*0.18;
-  });
-  box(head,0.14,0.035,0.035,0x8a5a33,0,0.12,0.52,{cast:false});
-  /* beak + cheeks */
-  var beak=new THREE.Mesh(new THREE.ConeGeometry(0.1,0.2,4),mat(0xf2a65a,0.55));
-  beak.position.set(0,-0.1,0.52);beak.rotation.set(Math.PI/2+0.35,Math.PI/4,0);
-  beak.castShadow=true;head.add(beak);
-  sph(head,0.09,0xf6b8c1,-0.36,-0.16,0.38,{sy:0.65,cast:false});
-  sph(head,0.09,0xf6b8c1,0.36,-0.16,0.38,{sy:0.65,cast:false});
-  /* COO name badge on sweater */
-  var badgeTex=canvasTex(300,150,function(ctx,w,h){
-    ctx.fillStyle='#ffffff';rr(ctx,8,8,w-16,h-16,34);ctx.fill();
-    ctx.strokeStyle='#5da8d8';ctx.lineWidth=9;rr(ctx,8,8,w-16,h-16,34);ctx.stroke();
-    ctx.fillStyle='#2f6b8f';ctx.textAlign='center';ctx.font='900 76px '+FONT;
-    ctx.fillText('COO',w/2,102);
-  });
-  var badge=new THREE.Mesh(new THREE.PlaneGeometry(0.34,0.17),
-    new THREE.MeshBasicMaterial({map:badgeTex.tex,transparent:true}));
-  badge.position.set(0.24,0.98,0.47);badge.rotation.x=-0.18;owlBody.add(badge);
-  /* wings : mint sleeves, blue-grey tips. Left holds checklist tablet. */
-  function wing(side){
-    var g=new THREE.Group();g.position.set(side*0.5,1.02,0.08);owlBody.add(g);
-    sph(g,0.17,0,side*0.1,-0.16,0.04,{material:mint,sy:1.5});
-    sph(g,0.14,0,side*0.16,-0.44,0.1,{material:featherDk,sy:1.35});
-    g.rotation.z=side*0.28;
-    return g;
-  }
-  owlWingL=wing(-1);owlWingR=wing(1);
-  /* checklist tablet in left wing */
-  var tabletTex=canvasTex(360,470,function(ctx,w,h){
-    ctx.fillStyle='#fffdf4';ctx.fillRect(0,0,w,h);
-    ctx.fillStyle='#63b18e';ctx.fillRect(0,0,w,86);
-    ctx.fillStyle='#ffffff';ctx.textAlign='left';ctx.font='900 44px '+FONT;
-    ctx.fillText('Checklist',30,60);
-    var items=['開 standup','跟進流程','剔走完成','沖咖啡休息'];
-    items.forEach(function(it,i){
-      var y=140+i*82;
-      ctx.strokeStyle='#a68a6d';ctx.lineWidth=6;rr(ctx,32,y-38,46,46,10);ctx.stroke();
-      if(i<tabletState.ticks){
-        ctx.strokeStyle='#2e9e63';ctx.lineWidth=11;ctx.lineCap='round';
-        ctx.beginPath();ctx.moveTo(40,y-16);ctx.lineTo(54,y+2);ctx.lineTo(78,y-34);ctx.stroke();
-      }
-      ctx.fillStyle=i<tabletState.ticks?'#a68a6d':'#5b4636';
-      ctx.font='800 40px '+FONT;ctx.fillText(it,100,y);
-    });
-  });
-  setTabletTicks=function(n){tabletState.ticks=n;tabletTex.redraw();};
-  var tablet=new THREE.Group();tablet.position.set(-0.34,-0.52,0.34);
-  tablet.rotation.set(-0.25,0.35,0.1);owlWingL.add(tablet);
-  box(tablet,0.52,0.68,0.045,0x5d7d94,0,0,0,{round:0.04,rough:0.4});
-  var tFace=new THREE.Mesh(new THREE.PlaneGeometry(0.46,0.6),
-    new THREE.MeshBasicMaterial({map:tabletTex.tex}));
-  tFace.position.z=0.026;tablet.add(tFace);
-})();
+/* Leo's Muse (COO) root: the character is the latest rigged GLB only
+   (assets/coo-rigged.glb, loaded in the character-model section below).
+   cooBody is an empty pose group the routine animates (sit height, lean,
+   arm pivots); there is no procedural fallback character any more. */
+var cooRoot=new THREE.Group();cooRoot.position.set(ACTOR_DEFS.coo.startX,0,ACTOR_DEFS.coo.startZ);cooRoot.rotation.y=ACTOR_DEFS.coo.faceYaw;cooRoot.userData.bmChar=true;office.add(cooRoot);
+var cooBody=new THREE.Group();cooRoot.add(cooBody);
+var cooArmL=new THREE.Group(),cooArmR=new THREE.Group();
+cooArmL.position.set(-0.5,1.02,0.08);cooArmR.position.set(0.5,1.02,0.08);
+cooBody.add(cooArmL);cooBody.add(cooArmR);
+var cooHead=new THREE.Group();cooHead.position.set(0,1.52,0.02);cooBody.add(cooHead);
+cooBody.userData.head=cooHead;
 
 /* ---------- lounge table inside the enlarged CEO room (was centre table) ---------- */
 var collab=new THREE.Group();collab.position.set(3.4,0,-5.4);office.add(collab);
@@ -1289,11 +1867,24 @@ var MX0=3.7,MX1=8.85,MZ0=0.7,MZ1=5.85;
   glassPanel(MX1-MX0,(MX0+MX1)/2,MZ0,0);
   for(var i=0;i<=3;i++)box(meet,0.11,3.3,0.11,0,{material:frameMat},MX0+i*(MX1-MX0)/3,1.65,MZ0);
   for(var j=0;j<=2;j++)box(meet,0.11,3.3,0.11,0,{material:frameMat},MX0,1.65,MZ0+j*(4.6-MZ0)/2);
-  /* door, ajar */
-  var door=new THREE.Group();door.position.set(MX0,0,4.6);door.rotation.y=-0.65;meet.add(door);
+  /* hinged door: origin at the hinge (west wall, z 4.6), leaf along
+     local +x; closed yaw -PI/2 points it +z, filling the 4.6..5.85
+     gap. The door system swings it ~100 degrees for passers-by. */
+  var door=new THREE.Group();door.position.set(MX0,0,4.6);
+  door.rotation.y=-Math.PI/2;meet.add(door);
   var dp=new THREE.Mesh(new THREE.PlaneGeometry(1.2,3.05),glassWallMat);
-  dp.position.set(0,1.55,0.6);dp.rotation.y=Math.PI/2;dp.renderOrder=5;door.add(dp);
-  box(door,0.06,0.5,0.06,C.gold,0.09,1.45,1.08,{metal:0.8,rough:0.3});
+  dp.position.set(0.6,1.55,0);dp.renderOrder=5;door.add(dp);
+  box(door,1.2,0.1,0.08,0,{material:frameMat},0.6,3.12,0);
+  box(door,1.2,0.1,0.08,0,{material:frameMat},0.6,0.08,0);
+  box(door,0.09,3.05,0.09,0,{material:frameMat},1.16,1.56,0);
+  var meetHandle=null;
+  [0.09,-0.09].forEach(function(off){
+    var h=box(door,0.05,0.5,0.05,C.gold,1.02,1.45,off,
+      {metal:0.8,rough:0.3});
+    if(!meetHandle)meetHandle=h;
+  });
+  builtinDoors.push({pivot:door,handle:meetHandle,len:1.2,
+    closed:-Math.PI/2,parts:null,exist:'meetRoom'});
   /* sign */
   var signTex=canvasTex(640,150,function(ctx,w,h){
     ctx.fillStyle='#4e9678';rr(ctx,6,6,w-12,h-12,30);ctx.fill();
@@ -1413,7 +2004,7 @@ var sofaG=new THREE.Group();sofaG.position.set(-9.85,0,4.35);office.add(sofaG);
   box(sofaG,0.34,0.42,1.15,C.sofa,-1.62,0.85,0,{round:0.12,rough:0.92});
   box(sofaG,0.34,0.42,1.15,C.sofa,1.62,0.85,0,{round:0.12,rough:0.92});
   [-0.82,0.82].forEach(function(dx){
-    box(sofaG,1.5,0.22,0.95,0x93d3b8,dx,0.76,-0.04,{round:0.09,rough:0.95});
+    box(sofaG,1.5,0.22,0.95,0x93d3b8,dx,0.71,-0.04,{round:0.09,rough:0.95});
     var bc=box(sofaG,1.5,0.62,0.2,0x93d3b8,dx,1.12,0.34,{round:0.09,rough:0.95});bc.rotation.x=0.14;
   });
   var p1=box(sofaG,0.52,0.52,0.16,C.gold,-1.15,1.02,0.22,{round:0.08,rough:0.95});p1.rotation.set(0.2,0.2,0.15);
@@ -1472,8 +2063,8 @@ tagClickable(coffeeG,'coffee');
   glassPartition(-7.2,1.2,-7.2,2.05,'coffee-room',0x63b18e);
   glassPartition(-7.2,3.45,-7.2,5.3,'coffee-room',0x63b18e);
   glassPartition(-12.7,5.3,-7.2,5.3,'coffee-room',0x63b18e);
-  roomDoor(-10.65,1.32,Math.PI,1.35,'coffee-room'); /* north door open flat inside, 1.7m clear gap */
-  roomDoor(-7.2,2.05,Math.PI/2,1.35,'coffee-room'); /* east door open flat on the glass, 1.4m clear gap */
+  roomDoor(-10.65,1.2,0,1.65,'coffee-room'); /* north door, closed leaf fills the -10.65..-8.95 gap */
+  roomDoor(-7.2,2.05,-Math.PI/2,1.35,'coffee-room'); /* east door, closed leaf fills the z 2.05..3.45 gap */
   roomSign('咖啡房','#4e9678',-9.8,1.2,1.65);
   collectParts=null;
 })();
@@ -1486,7 +2077,9 @@ tagClickable(coffeeG,'coffee');
   var shade=cyl(g,0.24,0.34,0.46,0xf6c453,0,1.95,0,{rough:0.8});
   shade.material=new THREE.MeshStandardMaterial({color:0xf6d488,roughness:0.85,
     emissive:0xffbe55,emissiveIntensity:0.55,side:THREE.DoubleSide});
-  pendantLight(-7.75,1.9,4.9);
+  registerLampFixture(g,0,1.9,0,{kind:'floor_lamp',
+    shadeMat:shade.material,shadeEmissive:0.95,intensity:20,distance:10,
+    glowScale:1.7});
 })();
 
 /* ---------- pantry (茶水間) : its own room on the south side ---------- */
@@ -1499,7 +2092,7 @@ tagClickable(coffeeG,'coffee');
   glassPartition(-5.4,5.7,-1.6,5.7,'pantry',0x5da8d8);
   glassPartition(-7.1,5.7,-7.1,8.45,'pantry',0x5da8d8);
   glassPartition(-1.6,5.7,-1.6,8.45,'pantry',0x5da8d8);
-  roomDoor(-6.5,5.7,-0.62,1.1,'pantry');
+  roomDoor(-6.5,5.7,0,1.05,'pantry'); /* closed leaf fills the -6.5..-5.4 gap */
   roomSign('茶水間','#3d7ea6',-3.5,5.7,1.65);
   pendant(office,-4.35,7.05,3.0);
   pendant(office,7.6,-5.8,3.0); /* CEO suite pendant */
@@ -1763,208 +2356,41 @@ var clockHands={};
   clockHands.pivotH=pivotH;clockHands.pivotM=pivotM;
 })();
 
-/* ---------- CEO cat : 高速ババア, Animal Crossing style ----------
-   Rebuilt to the approved preview: big chibi head, stubby body,
-   white maneki cat in a navy vest + red scarf with gold bell,
-   raised right paw (pink pad), gold koban in the left paw,
-   granny round glasses + grey hair bun. Front faces +Z locally;
-   head/arm pivots keep the names the routine animates. */
-var cat=new THREE.Group();cat.position.set(7.6,0,-5.05);cat.rotation.y=Math.PI;cat.userData.bmChar=true;office.add(cat);
-var catBody=new THREE.Group();cat.add(catBody);
-(function buildCat(){
-  var fur=mat(0xfffaf0,0.85),cream=mat(0xfff1d6,0.85),
-      navy=mat(0x2b3a63,0.8),navyDk=mat(0x1f2b4c,0.82),
-      red=mat(0xd63a34,0.75),redDk=mat(0xb02a26,0.78),
-      goldM=mat(0xf0b93e,0.28,0.8),pink=mat(0xf49bab,0.7),
-      grey=mat(0xb9bcc4,0.9),greyDk=mat(0x9aa0ab,0.9),
-      brown=mat(0x5b4636,0.6);
-  function ball(parent,r,m,x,y,z,sx,sy,sz){
-    return sph(parent,r,0,x,y,z,{material:m,sx:sx||1,sy:sy||1,sz:sz||1,seg:28});
-  }
-  /* stubby legs + white feet with pink toe beans */
-  [-1,1].forEach(function(sd){
-    ball(catBody,0.17,navyDk,sd*0.24,0.24,0.02,1,1.15,1); /* trouser leg */
-    ball(catBody,0.19,fur,sd*0.26,0.1,0.2,0.95,0.55,1.45); /* foot */
-    ball(catBody,0.085,pink,sd*0.26,0.11,0.47,1,0.8,0.35);
-    [-0.09,0,0.09].forEach(function(dx){
-      ball(catBody,0.042,pink,sd*0.26+dx,0.2,0.44,1,1,0.35);
-    });
-  });
-  /* navy vest torso over a cream shirt front */
-  ball(catBody,0.5,navy,0,0.62,0,1.04,1.1,0.9);
-  ball(catBody,0.46,navyDk,0,0.3,0,1.05,0.62,0.92); /* vest hem / hips */
-  ball(catBody,0.38,cream,0,0.6,0.23,0.74,1.08,0.62); /* shirt front */
-  [-1,1].forEach(function(sd){
-    var lapel=box(catBody,0.2,0.62,0.09,0,{material:navyDk,round:0.04},
-      sd*0.3,0.66,0.4,{});
-    lapel.rotation.set(-0.12,sd*0.35,sd*0.22);
-    [0.82,0.62,0.42].forEach(function(by){
-      ball(catBody,0.045,goldM,sd*0.34,by,0.42,1,1,0.55); /* vest buttons */
-    });
-    ball(catBody,0.2,navy,sd*0.5,0.92,0.04,1,0.85,1); /* shoulder cap */
-  });
-  /* curled tail up the right side, red tip */
-  var tailCurve=new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.34,0.34,-0.34),new THREE.Vector3(0.66,0.3,-0.42),
-    new THREE.Vector3(0.8,0.58,-0.3),new THREE.Vector3(0.72,0.92,-0.14)]);
-  var tail=new THREE.Mesh(new THREE.TubeGeometry(tailCurve,24,0.1,12),fur);
-  tail.castShadow=true;catBody.add(tail);
-  ball(catBody,0.12,red,0.72,0.98,-0.12);
-  ball(catBody,0.105,greyDk,0.79,0.72,-0.24,1,0.7,1); /* tail stripe */
+/* ---------- CEO root : 高速ババア ----------
+   The character is the latest rigged GLB only (assets/ceo-rigged.glb,
+   loaded in the character-model section below). ceoBody is an empty
+   pose group the routine animates; the old procedural character was
+   deleted and there is no fallback character. Front faces +Z locally. */
+var ceoRoot=new THREE.Group();ceoRoot.position.set(ACTOR_DEFS.ceo.startX,0,ACTOR_DEFS.ceo.startZ);ceoRoot.rotation.y=ACTOR_DEFS.ceo.faceYaw;ceoRoot.userData.bmChar=true;office.add(ceoRoot);
+var ceoBody=new THREE.Group();ceoRoot.add(ceoBody);
+var ceoArmL=new THREE.Group(),ceoArmR=new THREE.Group();
+ceoArmL.position.set(-0.5,0.94,0.08);ceoArmR.position.set(0.54,0.94,0.08);
+ceoArmR.rotation.z=-0.3;
+ceoBody.add(ceoArmL);ceoBody.add(ceoArmR);
+var ceoHead=new THREE.Group();ceoHead.position.set(0,1.46,0.02);ceoBody.add(ceoHead);
+ceoBody.userData.head=ceoHead;
+ceoBody.userData.armR=ceoArmR;ceoBody.userData.armL=ceoArmL;
 
-  /* ---- big round chibi head ---- */
-  var head=new THREE.Group();head.position.set(0,1.46,0.02);catBody.add(head);
-  catBody.userData.head=head;
-  ball(head,0.62,fur,0,0,0,1.12,0.96,0.94);
-  ball(head,0.34,fur,-0.44,-0.34,0.26,1,0.82,0.9); /* cheeks */
-  ball(head,0.34,fur,0.44,-0.34,0.26,1,0.82,0.9);
-  ball(head,0.3,cream,0,-0.42,0.34,1.15,0.72,0.8); /* muzzle / chin */
-  /* ears : white, red-pink inners, grey tufts */
-  [-1,1].forEach(function(sd){
-    var ear=new THREE.Mesh(new THREE.ConeGeometry(0.29,0.58,24),fur);
-    ear.position.set(sd*0.46,0.58,-0.04);ear.rotation.z=-sd*0.18;
-    ear.scale.z=0.52;ear.castShadow=true;head.add(ear);
-    var inner=new THREE.Mesh(new THREE.ConeGeometry(0.17,0.4,24),pink);
-    inner.position.set(sd*0.46,0.54,0.07);inner.rotation.z=-sd*0.18;
-    inner.scale.z=0.4;head.add(inner);
-    ball(head,0.13,grey,sd*0.52,0.34,0.12,1,1.25,0.8); /* side hair puff */
-  });
-  /* granny grey hair : scalloped fringe + top bun with red hairpin */
-  [-0.36,-0.18,0,0.18,0.36].forEach(function(fx,i){
-    ball(head,0.17,i%2?greyDk:grey,fx,0.5-Math.abs(fx)*0.22,0.42,1.05,0.78,0.72);
-  });
-  ball(head,0.27,grey,0,0.72,-0.22,1,0.92,1); /* bun */
-  var swirl=new THREE.Mesh(new THREE.TorusGeometry(0.16,0.055,10,24),greyDk);
-  swirl.position.set(0,0.78,-0.24);swirl.rotation.x=1.15;swirl.castShadow=true;head.add(swirl);
-  var pin=cyl(head,0.028,0.028,0.78,0,{material:red},0,0.76,-0.2,{rz:Math.PI/2-0.16,seg:10});
-  ball(head,0.065,goldM,-0.4,0.82,-0.2);
-  ball(head,0.065,goldM,0.4,0.7,-0.2);
-  ball(head,0.13,red,0,0.44,0.5,1.1,0.5,0.55); /* red crest patch under fringe */
-
-  /* granny face painted on a gently curved patch (Animal Crossing
-     faces read as flat features on the head): heavy half-lidded
-     sideways eyes, furrowed brows, wrinkles, omega mouth */
-  var faceTex=canvasTex(640,500,function(ctx,w,h){
-    ctx.clearRect(0,0,w,h);
-    ctx.lineCap='round';
-    [182,458].forEach(function(cx,i){
-      var dir=i?1:-1;
-      ctx.strokeStyle='#7a7268';ctx.lineWidth=17; /* grey furrowed brow */
-      ctx.beginPath();ctx.moveTo(cx-dir*82,116);ctx.quadraticCurveTo(cx,138,cx+dir*70,168);ctx.stroke();
-      ctx.strokeStyle='#4a3826';ctx.lineWidth=17; /* heavy upper lid */
-      ctx.beginPath();ctx.moveTo(cx-84,202);ctx.quadraticCurveTo(cx,174,cx+84,202);ctx.stroke();
-      ctx.lineWidth=8; /* lower lid */
-      ctx.beginPath();ctx.moveTo(cx-64,236);ctx.quadraticCurveTo(cx,256,cx+64,236);ctx.stroke();
-      ctx.fillStyle='#4a3826'; /* pupil glancing sideways */
-      ctx.beginPath();ctx.ellipse(cx+dir*28,218,19,23,0,0,7);ctx.fill();
-      ctx.fillStyle='#fff';
-      ctx.beginPath();ctx.arc(cx+dir*28-7,209,6,0,7);ctx.fill();
-      ctx.strokeStyle='#4a3826';ctx.lineWidth=10; /* lashes */
-      [-54,0,54].forEach(function(dx){
-        ctx.beginPath();ctx.moveTo(cx+dx,190-Math.abs(dx)/6);ctx.lineTo(cx+dx*1.2,160);ctx.stroke();
-      });
-      ctx.strokeStyle='rgba(122,96,72,.5)';ctx.lineWidth=6; /* under-eye lines */
-      ctx.beginPath();ctx.moveTo(cx-50,282);ctx.quadraticCurveTo(cx,297,cx+50,282);ctx.stroke();
-      ctx.beginPath();ctx.moveTo(cx-40,304);ctx.quadraticCurveTo(cx,316,cx+40,304);ctx.stroke();
-    });
-    ctx.strokeStyle='rgba(122,96,72,.4)';ctx.lineWidth=6; /* forehead wrinkles */
-    ctx.beginPath();ctx.moveTo(238,84);ctx.quadraticCurveTo(320,70,402,84);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(258,108);ctx.quadraticCurveTo(320,96,382,108);ctx.stroke();
-    ctx.fillStyle='#e87a8a'; /* nose */
-    ctx.beginPath();ctx.moveTo(320,302);ctx.lineTo(290,272);ctx.lineTo(350,272);ctx.closePath();ctx.fill();
-    ctx.strokeStyle='#4a3826';ctx.lineWidth=12; /* omega mouth */
-    ctx.beginPath();ctx.moveTo(320,302);ctx.quadraticCurveTo(286,340,248,320);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(320,302);ctx.quadraticCurveTo(354,340,392,320);ctx.stroke();
-    ctx.lineWidth=7; /* whiskers */
-    [[48,306,176,322],[56,352,180,348],[592,306,464,322],[584,352,460,348]].forEach(function(p){
-      ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(p[2],p[3]);ctx.stroke();
-    });
-    ctx.fillStyle='rgba(244,150,140,.55)'; /* blush */
-    ctx.beginPath();ctx.ellipse(112,360,48,22,0,0,7);ctx.fill();
-    ctx.beginPath();ctx.ellipse(528,360,48,22,0,0,7);ctx.fill();
-  });
-  var faceGeo=new THREE.PlaneGeometry(1.2,0.94,20,1);
-  var fp=faceGeo.attributes.position;
-  for(var fi=0;fi<fp.count;fi++){
-    var fx2=fp.getX(fi);
-    fp.setZ(fi,-Math.pow(fx2/0.6,2)*0.17); /* wrap around the cheeks */
-  }
-  faceGeo.computeVertexNormals();
-  var face=new THREE.Mesh(faceGeo,
-    new THREE.MeshBasicMaterial({map:faceTex.tex,transparent:true}));
-  face.position.set(0,-0.03,0.58);head.add(face);
-
-  /* round granny glasses over the eyes */
-  var glasses=new THREE.Group();glasses.position.set(0,0.02,0.6);glasses.rotation.x=-0.05;head.add(glasses);
-  [-1,1].forEach(function(sd){
-    var rim=new THREE.Mesh(new THREE.TorusGeometry(0.21,0.03,12,36),brown);
-    rim.position.set(sd*0.27,0,0.02);rim.castShadow=true;glasses.add(rim);
-    var lens=new THREE.Mesh(new THREE.CircleGeometry(0.195,32),
-      new THREE.MeshBasicMaterial({color:0xcfe8f5,transparent:true,opacity:0.14,depthWrite:false}));
-    lens.position.set(sd*0.27,0,0.015);glasses.add(lens);
-    var temple=cyl(glasses,0.024,0.024,0.52,0,{material:brown,seg:8},
-      sd*0.5,0.06,-0.24,{rx:Math.PI/2});
-    temple.rotation.y=sd*0.16;
-  });
-  cyl(glasses,0.026,0.026,0.18,0,{material:brown,seg:8},0,0.07,0.03,{rz:Math.PI/2}); /* bridge */
-
-  /* red scarf : wrap ring + knot + two tails over the vest */
-  var scarf=new THREE.Mesh(new THREE.TorusGeometry(0.44,0.155,16,40),red);
-  scarf.position.set(0,1.04,0.03);scarf.rotation.x=Math.PI/2-0.18;
-  scarf.castShadow=true;catBody.add(scarf);
-  ball(catBody,0.14,redDk,0.42,0.98,0.34); /* knot */
-  var st1=box(catBody,0.19,0.52,0.07,0,{material:red,round:0.05},0.48,0.66,0.42,{});
-  st1.rotation.set(-0.1,0.15,0.14);
-  var st2=box(catBody,0.16,0.4,0.07,0,{material:redDk,round:0.05},0.62,0.72,0.34,{});
-  st2.rotation.set(-0.08,0.3,0.36);
-  [0.42,0.48,0.54].forEach(function(fx){ /* scarf fringe */
-    box(catBody,0.035,0.1,0.03,0,{material:redDk},fx,0.37,0.46,{cast:false});
-  });
-  /* big gold bell on the scarf, slit + highlight */
-  ball(catBody,0.19,goldM,0,0.9,0.52);
-  box(catBody,0.21,0.03,0.03,0x6b4a08,0,0.825,0.69,{cast:false});
-  ball(catBody,0.045,mat(0x6b4a08,0.5),0,0.875,0.7,1,1,0.4);
-  ball(catBody,0.055,mat(0xfff6d8,0.35),-0.08,1.02,0.66,1,1,0.5);
-
-  /* big oval gold koban against the belly, left paw gripping it */
-  var coinTex=canvasTex(320,440,function(ctx,w,h){
-    var g=ctx.createLinearGradient(0,0,w,h);
-    g.addColorStop(0,'#f6cf6b');g.addColorStop(0.55,'#e8b64c');g.addColorStop(1,'#d29a2e');
-    ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(w/2,h/2,w/2-5,h/2-5,0,0,7);ctx.fill();
-    ctx.strokeStyle='#a8741a';ctx.lineWidth=10;
-    ctx.beginPath();ctx.ellipse(w/2,h/2,w/2-30,h/2-30,0,0,7);ctx.stroke();
-    ctx.fillStyle='#5d3d08';ctx.textAlign='center';ctx.font='900 112px '+FONT;
-    ctx.fillText('千',w/2,148);ctx.fillText('万',w/2,272);ctx.fillText('両',w/2,396);
-  });
-  var coin=new THREE.Mesh(new THREE.CylinderGeometry(0.37,0.37,0.07,44),
-    new THREE.MeshStandardMaterial({map:coinTex.tex,roughness:0.32,metalness:0.55}));
-  coin.scale.set(0.8,1,1.18);coin.rotation.set(Math.PI/2-0.12,0,0.12);
-  coin.position.set(-0.32,0.52,0.48);coin.castShadow=true;catBody.add(coin);
-  var coinFace=new THREE.Mesh(new THREE.CircleGeometry(0.365,44),
-    new THREE.MeshStandardMaterial({map:coinTex.tex,transparent:true,roughness:0.32,metalness:0.4}));
-  coinFace.scale.set(0.8,1.18,1);coinFace.rotation.z=0.12;
-  coinFace.position.set(-0.32,0.52,0.525);catBody.add(coinFace);
-  var coinRim=new THREE.Mesh(new THREE.TorusGeometry(0.37,0.028,10,44),goldM);
-  coinRim.scale.set(0.8,1.18,1);coinRim.rotation.z=0.12;
-  coinRim.position.set(-0.32,0.52,0.52);catBody.add(coinRim);
-
-  /* left arm down-forward, paw over the koban edge */
-  var armL=new THREE.Group();armL.position.set(-0.5,0.88,0.12);catBody.add(armL);
-  ball(armL,0.16,fur,-0.12,-0.18,0.14,1,1.5,1);
-  ball(armL,0.19,fur,-0.17,-0.34,0.36,0.95,1.1,0.95);
-  ball(armL,0.075,pink,-0.17,-0.38,0.53,1,0.85,0.35);
-  armL.rotation.z=0.18;
-  /* right paw raised high beside the head, beckoning, pink pad out */
-  var armR=new THREE.Group();armR.position.set(0.54,0.94,0.08);catBody.add(armR);
-  ball(armR,0.165,fur,0.08,0.3,0.02,1,1.75,1);
-  ball(armR,0.24,fur,0.17,0.78,0.06,0.94,1.14,0.95);
-  ball(armR,0.11,pink,0.17,0.72,0.28,1,0.88,0.35);
-  [-0.115,0,0.115].forEach(function(dx){
-    ball(armR,0.055,pink,0.17+dx,0.95,0.26,1,1,0.35);
-  });
-  armR.rotation.z=-0.3;
-  catBody.userData.armR=armR;catBody.userData.armL=armL;
-})();
+/* ---------- Vivy root : GAME LEO's Muse (third character) ----------
+   Model = assets/vivy.glb with 1024 JPEG textures like CEO/COO
+   (1,822,340 bytes, sha256 2160856b…b689; geometry byte-identical
+   to Leo's 4096 original in backups/). The GLB file has NO skin
+   and NO animation clips, so a real 19-bone skeleton is built
+   after load (rigVivySkeleton) and walk/idle/sit/wave/door-reach
+   pose those bones in updateVivyGlb; the holder carries root
+   height only. No overhead nameplate (owner 2026-12-30: the pink
+   plate is deleted, same as CEO/COO — identity is in the dock).
+   Quota bar only (quota unknown = 未有數據 until GAME LEO's Muse
+   reports a real figure). Starts in the courtyard; the routine
+   takes over from there. Front faces +Z locally, same as CEO/COO. */
+var vivyRoot=new THREE.Group();vivyRoot.position.set(ACTOR_DEFS.vivy.startX,0,ACTOR_DEFS.vivy.startZ);vivyRoot.rotation.y=ACTOR_DEFS.vivy.faceYaw;vivyRoot.userData.bmChar=true;office.add(vivyRoot);
+var vivyBody=new THREE.Group();vivyRoot.add(vivyBody);
+var vivyArmL=new THREE.Group(),vivyArmR=new THREE.Group();
+vivyArmL.position.set(-0.5,1.0,0.08);vivyArmR.position.set(0.5,1.0,0.08);
+vivyBody.add(vivyArmL);vivyBody.add(vivyArmR);
+var vivyHead=new THREE.Group();vivyHead.position.set(0,1.5,0.02);vivyBody.add(vivyHead);
+vivyBody.userData.head=vivyHead;
+vivyBody.userData.armR=vivyArmR;vivyBody.userData.armL=vivyArmL;
 
 /* ---------- quota HP bars + status dot, above each head ----------
    Red dot = working, green dot = idle (Leo's status change).
@@ -1990,15 +2416,13 @@ function quotaBar(pct){ /* pct null = unknown, shown as ? (never invent a number
     ctx.fillText(working?'工作中':'休息中',92,57);
     ctx.textAlign='right';
     if(pct===null){
-      ctx.fillStyle='#7d94a6';ctx.font='900 52px '+FONT;
-      ctx.fillText('？',w-36,64);
-      ctx.save();rr(ctx,34,92,w-68,44,22);ctx.clip();
-      ctx.fillStyle='#dfe7ec';ctx.fillRect(34,92,w-68,44);
-      ctx.fillStyle='#b9c9d4';
-      for(var sx=10;sx<w;sx+=56){
-        ctx.beginPath();ctx.moveTo(sx,140);ctx.lineTo(sx+28,88);ctx.lineTo(sx+52,88);ctx.lineTo(sx+24,140);ctx.fill();
-      }
-      ctx.restore();
+      /* No data written yet (Vivy quota=null in the DB): say so in
+         words, bar stays an empty grey track — no fake %, no
+         hatched full-width fill that reads as a full bar. A real
+         value written later flips straight to the branch below. */
+      ctx.fillStyle='#7d94a6';ctx.font='900 44px '+FONT;
+      ctx.fillText('未有數據',w-36,64);
+      rr(ctx,34,92,w-68,44,22);ctx.fillStyle='#e3e8ec';ctx.fill();
       ctx.strokeStyle='#a9bfcc';ctx.lineWidth=4;rr(ctx,34,92,w-68,44,22);ctx.stroke();
     }else{
       /* health-bar colours only: green >=50, yellow 20-49, red <20.
@@ -2025,7 +2449,11 @@ function quotaBar(pct){ /* pct null = unknown, shown as ? (never invent a number
   };
   var quotaAnim=null;
   sp.userData.setQuota=function(v){
-    if(v===null||v===undefined||!isFinite(Number(v)))return;
+    if(v===null||v===undefined||!isFinite(Number(v))){
+      /* unknown quota (no value written yet): 未有數據 bar */
+      if(pct!==null){pct=null;ct.redraw();}
+      return;
+    }
     var target=Math.max(0,Math.min(100,Math.round(Number(v))));
     if(reduced||pct===null){pct=target;ct.redraw();return;}
     if(quotaAnim)cancelAnimationFrame(quotaAnim);
@@ -2046,17 +2474,138 @@ function quotaBar(pct){ /* pct null = unknown, shown as ? (never invent a number
   sp.userData.isStale=function(){return stale;};
   return sp;
 }
-var ceoQuota=quotaBar(74); /* CEO free quota remaining 74% (updated 2026-12-28) */
-ceoQuota.position.set(0,2.68,0);catBody.add(ceoQuota);
-var leoQuota=quotaBar(100); /* Leo provided real figure: 100% free quota remaining */
-leoQuota.position.set(0,2.68,0);owlBody.add(leoQuota);
+/* All three start as 未有數據; the server snapshot (getState)
+   writes the real values in on load — CEO 60 / COO 62 as of
+   2026-12-30 00:40 HKT, Vivy still null (never written). No
+   hard-coded figure may pose as current data. */
+var ceoQuota=quotaBar(null);
+ceoQuota.position.set(0,2.28,0);ceoRoot.add(ceoQuota);
+var leoQuota=quotaBar(null);
+leoQuota.position.set(0,2.28,0);cooRoot.add(leoQuota);
+var vivyQuota=quotaBar(null); /* Vivy: no real quota reported yet */
+vivyQuota.position.set(0,2.28,0);vivyRoot.add(vivyQuota);
 if(innerWidth<=820){
   ceoSign.scale.multiplyScalar(1.45);leoSign.scale.multiplyScalar(1.45);
-  /* characters a touch bigger on phones so both read at the wide framing;
+  /* characters a touch bigger on phones so they read at the wide framing;
      quota sprites compensate for the group scale */
-  cat.scale.setScalar(1.22);ghost.scale.setScalar(1.22);
+  ceoRoot.scale.setScalar(1.22);cooRoot.scale.setScalar(1.22);vivyRoot.scale.setScalar(1.22);
   ceoQuota.scale.multiplyScalar(1.07);leoQuota.scale.multiplyScalar(1.07);
+  vivyQuota.scale.multiplyScalar(1.07);
 }
+
+/* ---------- viewport clamp for projected character HUD ----------
+   The quota sprite (health bar + status dot/pill) is a billboard
+   anchored above each head; near a screen edge (CEO at the right on
+   mobile) half of it used to clip outside the viewport. Every frame
+   the sprite centre is projected, its on-screen half-extents are
+   computed from the projection matrix, and the centre is clamped so
+   the whole sprite stays inside the viewport with an 8px safe
+   margin on all four sides. The shift is applied in the camera
+   plane (right/up), so the bar slides along the edge instead of
+   detaching in depth. If a close-up zoom would make the sprite
+   wider/taller than the viewport itself, it scales down just
+   enough to fit. Emoji and speech bubbles (DOM, same projection)
+   are clamped with the same margin in their update code below. */
+var HUD_MARGIN=8;
+/* Distance scale clamp (2026-12-30 readability polish): a fixed world
+   size means the bar balloons on close zoom (covering furniture) and
+   shrinks to illegible at panorama/phone distance. Partially
+   compensate: factor=(dist/REF)^0.55 clamped to [0.62,1.55], so the
+   default framing (dist≈REF) is unchanged, close-ups shrink up to
+   38%, far views grow up to 55%. Display scale only — text, quota
+   values/colours and the camera angle are untouched. */
+var HUD_DIST_REF=22,HUD_DIST_MIN=0.62,HUD_DIST_MAX=1.55;
+function hudDistanceFactor(dist){
+  return Math.max(HUD_DIST_MIN,Math.min(HUD_DIST_MAX,
+    Math.pow(Math.max(dist,0.1)/HUD_DIST_REF,0.55)));
+}
+function clampHud(v,lo,hi){
+  if(lo>hi)return (lo+hi)/2; /* element bigger than viewport: centre it */
+  return Math.max(lo,Math.min(hi,v));
+}
+/* No nameplates here: ceoSign/leoSign were removed from the scene
+   at the user's request (never added) and Vivy's pink plate was
+   deleted outright 2026-12-30 — only the three quota bars ride
+   above heads; identity is in the character dock. */
+var hudSprites=[{who:'ceo',sp:ceoQuota},{who:'coo',sp:leoQuota},
+  {who:'vivy',sp:vivyQuota}];
+hudSprites.forEach(function(h){
+  h.basePos=h.sp.position.clone();
+  h.baseScale=h.sp.scale.clone();
+});
+var hudDebugState={};
+var _hudView=new THREE.Vector3(),_hudRight=new THREE.Vector3(),
+  _hudUp=new THREE.Vector3(),_hudScale=new THREE.Vector3();
+function clampCharacterHud(){
+  var rect=renderer.domElement.getBoundingClientRect();
+  var W=rect.width||innerWidth,H=rect.height||innerHeight;
+  camera.updateMatrixWorld();
+  var m=camera.projectionMatrix.elements;
+  var marginNdcX=2*HUD_MARGIN/W,marginNdcY=2*HUD_MARGIN/H;
+  hudSprites.forEach(function(h){
+    var sp=h.sp,parent=sp.parent;
+    if(!parent)return;
+    parent.updateWorldMatrix(true,false);
+    var baseWorld=parent.localToWorld(h.basePos.clone());
+    _hudView.copy(baseWorld).applyMatrix4(camera.matrixWorldInverse);
+    if(_hudView.z>=-0.2){ /* behind the camera: leave anchored */
+      sp.position.copy(h.basePos);sp.scale.copy(h.baseScale);
+      hudDebugState[h.who]={behindCamera:true};
+      return;
+    }
+    var dist=-_hudView.z;
+    var distFactor=h.noDist?1:hudDistanceFactor(dist);
+    parent.getWorldScale(_hudScale);
+    var effW=h.baseScale.x*distFactor*Math.abs(_hudScale.x);
+    var effH=h.baseScale.y*distFactor*Math.abs(_hudScale.y);
+    var halfNdcX=(effW/2)*m[0]/dist;
+    var halfNdcY=(effH/2)*m[5]/dist;
+    /* shrink to fit if the sprite alone exceeds the viewport */
+    var fit=Math.min(1,
+      halfNdcX>0?(1-marginNdcX)/halfNdcX:1,
+      halfNdcY>0?(1-marginNdcY)/halfNdcY:1);
+    sp.scale.set(h.baseScale.x*distFactor*fit,
+      h.baseScale.y*distFactor*fit,1);
+    if(fit<1){halfNdcX*=fit;halfNdcY*=fit;}
+    var ndc=baseWorld.clone().project(camera);
+    var cx=clampHud(ndc.x,-1+marginNdcX+halfNdcX,1-marginNdcX-halfNdcX);
+    var cy=clampHud(ndc.y,-1+marginNdcY+halfNdcY,1-marginNdcY-halfNdcY);
+    var dxView=(cx-ndc.x)*dist/m[0];
+    var dyView=(cy-ndc.y)*dist/m[5];
+    _hudRight.set(1,0,0).applyQuaternion(camera.quaternion);
+    _hudUp.set(0,1,0).applyQuaternion(camera.quaternion);
+    var desired=baseWorld.clone()
+      .addScaledVector(_hudRight,dxView)
+      .addScaledVector(_hudUp,dyView);
+    sp.position.copy(parent.worldToLocal(desired));
+    var centerPx=rect.left+(cx*0.5+0.5)*W;
+    var centerPy=rect.top+(-cy*0.5+0.5)*H;
+    var halfPx=halfNdcX*W/2,halfPy=halfNdcY*H/2;
+    hudDebugState[h.who]={
+      left:Math.round((centerPx-halfPx)*10)/10,
+      top:Math.round((centerPy-halfPy)*10)/10,
+      right:Math.round((centerPx+halfPx)*10)/10,
+      bottom:Math.round((centerPy+halfPy)*10)/10,
+      clampedX:cx!==ndc.x,clampedY:cy!==ndc.y,fit:Math.round(fit*1000)/1000,
+      dist:Math.round(dist*10)/10,
+      distFactor:Math.round(distFactor*1000)/1000};
+  });
+}
+window.__officeHudDebug=function(){
+  function domRect(id){
+    var e=document.getElementById(id);
+    if(!e||!e.classList.contains('show'))return{showing:false};
+    var r=e.getBoundingClientRect();
+    return{showing:true,left:Math.round(r.left*10)/10,
+      top:Math.round(r.top*10)/10,right:Math.round(r.right*10)/10,
+      bottom:Math.round(r.bottom*10)/10};
+  }
+  return{viewport:{w:innerWidth,h:innerHeight},margin:HUD_MARGIN,
+    quota:hudDebugState,
+    emojiCeo:domRect('emojiCeo'),emojiCoo:domRect('emojiCoo'),
+    emojiVivy:domRect('emojiVivy'),
+    bubble:domRect('bubble')};
+};
 
 /* ---------- live sync : quota bars / status / tasks / presence ----------
    Server-backed: changes push to open pages immediately over the host
@@ -2065,9 +2614,10 @@ if(innerWidth<=820){
    database, so every device sees the same office.
    Quota numbers are never invented: the Muses write them at task
    start/end, and the panel shows each value's update time. */
-var liveState={ceoQuota:74,cooQuota:100,ceoAt:0,cooAt:0,ceoWorking:null,cooWorking:null,
+var liveState={ceoQuota:null,cooQuota:null,vivyQuota:null,
+  ceoAt:0,cooAt:0,vivyAt:0,ceoWorking:null,cooWorking:null,vivyWorking:null,
   source:'內置初始值',dataAt:0,remoteTs:0,localTs:0,lastPollOk:0,
-  ceoCommand:null,cooCommand:null,speech:null};
+  ceoCommand:null,cooCommand:null,vivyCommand:null,speech:null};
 var myTabId='tab-'+Math.random().toString(36).slice(2,10);
 var myRole='訪客';
 var peers={};peers[myTabId]={role:myRole,at:Date.now(),self:true};
@@ -2090,7 +2640,7 @@ function fmtAge(ts){
 }
 var QUOTA_STALE_MS=30*60*1000; /* 30 min without a Muse update = stale */
 function quotaStale(who){
-  var at=who==='ceo'?liveState.ceoAt:liveState.cooAt;
+  var at=who==='ceo'?liveState.ceoAt:(who==='vivy'?liveState.vivyAt:liveState.cooAt);
   return !at||(Date.now()-at>QUOTA_STALE_MS);
 }
 function quotaColor(pct,stale){
@@ -2100,24 +2650,15 @@ function quotaColor(pct,stale){
 function refreshQuotaStale(){
   ceoQuota.userData.setStale(quotaStale('ceo'));
   leoQuota.userData.setStale(quotaStale('coo'));
+  vivyQuota.userData.setStale(quotaStale('vivy'));
 }
 function renderSyncLine(extra){
-  var box=el('syncStatus');if(!box)return;
   refreshQuotaStale();
-  var txt='即時推送開咗（WebSocket）· 指令即到，唔使等'
-    +'\nCEO 額度 '+liveState.ceoQuota+'%（'+fmtAge(liveState.ceoAt)+'）'
-    +' · COO 額度 '+liveState.cooQuota+'%（'+fmtAge(liveState.cooAt)
-    +'，最後已知值）'
-    +'\n血條顏色：綠 ≥50% · 黃 20–49% · 紅 <20%'
-    +'\n任務開始／完成時，Muse 會自動寫入新額度同工作狀態'
-    +(liveState.ceoCommand?'\nCEO 指令 #'+liveState.ceoCommand.id+'：'
-      +liveState.ceoCommand.command+'（'+fmtClock(liveState.ceoCommand.at)+'）':'')
-    +(liveState.cooCommand?'\nCOO 指令 #'+liveState.cooCommand.id+'：'
-      +liveState.cooCommand.command+'（'+fmtClock(liveState.cooCommand.at)+'）':'')
-    +(liveState.speech?'\n對白 #'+liveState.speech.id+'（'+liveState.speech.who
-      +'，'+fmtClock(liveState.speech.at)+'）：'+liveState.speech.text:'');
-  if(extra)txt+='\n'+extra;
-  box.textContent=txt;
+  [['ceo',liveState.ceoAt],['coo',liveState.cooAt],
+   ['vivy',liveState.vivyAt]].forEach(function(pair){
+    var elx=el(pair[0]+'QuotaAt');
+    if(elx)elx.textContent=pair[1]?fmtAge(pair[1]):'';
+  });
 }
 function renderPresence(){
   var now=Date.now(),names=[];
@@ -2126,25 +2667,45 @@ function renderPresence(){
     names.push(peers[id].role+(peers[id].self?'（你）':''));
   });
   var line=el('presenceLine');
-  if(line)line.textContent='在線：'+names.length+' 個連線 — '+names.join('、');
+  if(line)line.textContent='在線：'+names.length
+    +(names.length>1?'（'+names.join('、')+'）':'');
   renderSyncLine();
 }
 function applyQuota(who,v){
-  if(v===null||v===undefined||!isFinite(Number(v)))return;
+  if(v===null||v===undefined||!isFinite(Number(v))){
+    liveState[who+'Quota']=null;
+    var bar=who==='ceo'?ceoQuota:(who==='vivy'?vivyQuota:leoQuota);
+    bar.userData.setQuota(null);
+    if(el(who+'QuotaVal')){el(who+'QuotaVal').textContent='未有數據';
+      el(who+'QuotaVal').style.color='';}
+    if(el(who+'QuotaRange'))el(who+'QuotaRange').disabled=true;
+    if(who==='vivy'&&el('chipVivy')){
+      el('chipVivy').textContent='Vivy · CCO Chief Creative Officer 創意總監 · 額度未有數據';
+      el('chipVivy').style.color='';}
+    return;
+  }
   v=Math.max(0,Math.min(100,Math.round(Number(v))));
   var stale=quotaStale(who),col=quotaColor(v,stale);
   if(who==='ceo'){
     liveState.ceoQuota=v;ceoQuota.userData.setQuota(v);
     ceoQuota.userData.setStale(stale);
-    if(el('ceoQuotaRange'))el('ceoQuotaRange').value=v;
+    if(el('ceoQuotaRange')){el('ceoQuotaRange').value=v;el('ceoQuotaRange').disabled=false;}
     if(el('ceoQuotaVal')){el('ceoQuotaVal').textContent=v+'%';
       el('ceoQuotaVal').style.color=col;}
     if(el('chipCeo')){el('chipCeo').textContent='高速ババア · CEO · 額度 '+v+'%';
       el('chipCeo').style.color=col;}
+  }else if(who==='vivy'){
+    liveState.vivyQuota=v;vivyQuota.userData.setQuota(v);
+    vivyQuota.userData.setStale(stale);
+    if(el('vivyQuotaRange')){el('vivyQuotaRange').value=v;el('vivyQuotaRange').disabled=false;}
+    if(el('vivyQuotaVal')){el('vivyQuotaVal').textContent=v+'%';
+      el('vivyQuotaVal').style.color=col;}
+    if(el('chipVivy')){el('chipVivy').textContent='Vivy · CCO Chief Creative Officer 創意總監 · 額度 '+v+'%';
+      el('chipVivy').style.color=col;}
   }else{
     liveState.cooQuota=v;leoQuota.userData.setQuota(v);
     leoQuota.userData.setStale(stale);
-    if(el('cooQuotaRange'))el('cooQuotaRange').value=v;
+    if(el('cooQuotaRange')){el('cooQuotaRange').value=v;el('cooQuotaRange').disabled=false;}
     if(el('cooQuotaVal')){el('cooQuotaVal').textContent=v+'%';
       el('cooQuotaVal').style.color=col;}
     if(el('chipCoo')){el('chipCoo').textContent='Leo 嘅 Muse · COO · 額度 '+v+'%';
@@ -2152,14 +2713,14 @@ function applyQuota(who,v){
   }
 }
 function workBtnText(who){
-  var v=who==='ceo'?liveState.ceoWorking:liveState.cooWorking;
-  var label=(who==='ceo'?'CEO':'COO')+' 狀態：'
-    +(v===null?'未有報告（跟 routine）':(v?'工作中':'休息中'));
-  var btn=el(who==='ceo'?'ceoWorkBtn':'cooWorkBtn');
+  var v=liveState[who+'Working'];
+  var label='狀態：'
+    +(v===null?'未有數據':(v?'工作中':'休息中'));
+  var btn=el(who+'WorkBtn');
   if(btn){btn.textContent=label;btn.classList.toggle('on',v!==null);}
 }
 function applyWorking(who,v){
-  if(who==='ceo')liveState.ceoWorking=v;else liveState.cooWorking=v;
+  liveState[who+'Working']=v;
   workBtnText(who);updateStatusDots();
 }
 function cleanTasks(list){
@@ -2174,7 +2735,9 @@ function broadcastState(reason){
   if(window.__officePush){
     window.__officePush({reason:reason||'change',
       ceoQuota:liveState.ceoQuota,cooQuota:liveState.cooQuota,
+      vivyQuota:liveState.vivyQuota,
       ceoWorking:liveState.ceoWorking,cooWorking:liveState.cooWorking,
+      vivyWorking:liveState.vivyWorking,
       tasks:tasks.map(function(t){return {id:t.id||null,text:t.text,status:t.status};})});
   }
 }
@@ -2190,16 +2753,21 @@ function personField(data,key){
 }
 function applyRemoteState(data,source,isLive){
   if(!data||typeof data!=='object')return;
-  var ceo=personField(data,'ceo'),coo=personField(data,'coo');
+  var ceo=personField(data,'ceo'),coo=personField(data,'coo'),
+    vivy=personField(data,'vivy');
   if(ceo.updatedAt)liveState.ceoAt=Date.parse(ceo.updatedAt)||liveState.ceoAt;
   if(coo.updatedAt)liveState.cooAt=Date.parse(coo.updatedAt)||liveState.cooAt;
+  if(vivy.updatedAt)liveState.vivyAt=Date.parse(vivy.updatedAt)||liveState.vivyAt;
   if(ceo.quota!==undefined)applyQuota('ceo',ceo.quota);
   if(coo.quota!==undefined)applyQuota('coo',coo.quota);
+  if(vivy.quota!==undefined)applyQuota('vivy',vivy.quota);
   refreshQuotaStale();
   applyWorking('ceo',statusValue(ceo.status));
   applyWorking('coo',statusValue(coo.status));
+  applyWorking('vivy',statusValue(vivy.status));
   if(typeof emojiFromStatus==='function'){
     emojiFromStatus('ceo',ceo);emojiFromStatus('coo',coo);
+    emojiFromStatus('vivy',vivy);
   }
   var rt=cleanTasks(data.tasks);
   if(rt){tasks=rt;if(typeof renderTasks==='function')renderTasks();}
@@ -2215,6 +2783,8 @@ function applyRemoteState(data,source,isLive){
     handleCharCommand('ceo',data.ceoCommand);
   if(data.cooCommand&&typeof handleCharCommand==='function')
     handleCharCommand('coo',data.cooCommand);
+  if(data.vivyCommand&&typeof handleCharCommand==='function')
+    handleCharCommand('vivy',data.vivyCommand);
   if(data.speech&&typeof handleSpeech==='function')
     handleSpeech(data.speech);
   liveState.source=source||'server';
@@ -2235,11 +2805,14 @@ function statusValue(v){
 }
 function updateStatusDots(){
   var catWork=liveState.ceoWorking!==null?liveState.ceoWorking
-    :(typeof actors!=='undefined'&&actors.cat.atDesk&&actors.cat.sitting&&!actors.cat.moving);
-  var owlWork=liveState.cooWorking!==null?liveState.cooWorking
-    :(typeof actors!=='undefined'&&actors.owl.atDesk&&actors.owl.sitting&&!actors.owl.moving);
+    :(typeof actors!=='undefined'&&actors.ceo.atDesk&&actors.ceo.sitting&&!actors.ceo.moving);
+  var cooWork=liveState.cooWorking!==null?liveState.cooWorking
+    :(typeof actors!=='undefined'&&actors.coo.atDesk&&actors.coo.sitting&&!actors.coo.moving);
+  var vivyWork=liveState.vivyWorking!==null?liveState.vivyWorking
+    :(typeof actors!=='undefined'&&actors.vivy.atDesk&&actors.vivy.sitting&&!actors.vivy.moving);
   ceoQuota.userData.setWorking(catWork);
-  leoQuota.userData.setWorking(owlWork);
+  leoQuota.userData.setWorking(cooWork);
+  vivyQuota.userData.setWorking(vivyWork);
 }
 /* presence + cross-tab sync */
 function sendPresence(){
@@ -2284,19 +2857,20 @@ document.addEventListener('visibilitychange',function(){
   if(!document.hidden){syncStatusJson();sendPresence();}
 });
 /* manual controls */
-[['ceoQuotaRange','ceo'],['cooQuotaRange','coo']].forEach(function(pair){
+[['ceoQuotaRange','ceo'],['cooQuotaRange','coo'],
+ ['vivyQuotaRange','vivy']].forEach(function(pair){
   var input=el(pair[0]);if(!input)return;
   input.addEventListener('input',function(){
-    if(pair[1]==='ceo')liveState.ceoAt=Date.now();else liveState.cooAt=Date.now();
+    liveState[pair[1]+'At']=Date.now();
     applyQuota(pair[1],input.value);
     liveState.dataAt=Date.now();
     renderSyncLine();broadcastState('quota');
   });
 });
-[['ceoWorkBtn','ceo'],['cooWorkBtn','coo']].forEach(function(pair){
+[['ceoWorkBtn','ceo'],['cooWorkBtn','coo'],['vivyWorkBtn','vivy']].forEach(function(pair){
   var btn=el(pair[0]);if(!btn)return;
   btn.addEventListener('click',function(){
-    var cur=pair[1]==='ceo'?liveState.ceoWorking:liveState.cooWorking;
+    var cur=liveState[pair[1]+'Working'];
     applyWorking(pair[1],cur===null?true:(cur?false:null));
     broadcastState('status');
   });
@@ -2311,25 +2885,26 @@ if(roleRow)roleRow.querySelectorAll('button[data-role]').forEach(function(b){
     sendPresence();
   });
 });
-workBtnText('ceo');workBtnText('coo');
+workBtnText('ceo');workBtnText('coo');workBtnText('vivy');
 sendPresence();
 renderSyncLine();
 setInterval(renderSyncLine,30000); /* age + stale-grey tick, no network */
 
 var charRings=[];
-[[cat,0xf2b53a],[ghost,0x5da8d8]].forEach(function(pair){
+[[ceoRoot,0xf2b53a],[cooRoot,0x5da8d8],[vivyRoot,0xe56aa0]].forEach(function(pair){
   var ring=new THREE.Mesh(new THREE.RingGeometry(0.74,0.9,40),
     new THREE.MeshBasicMaterial({color:pair[1],transparent:true,opacity:0.55,side:THREE.DoubleSide,depthWrite:false}));
   ring.rotation.x=-Math.PI/2;ring.position.y=0.04;ring.renderOrder=3;
   pair[0].add(ring);charRings.push(ring);
 });
 var hitMat=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,colorWrite:false});
-[cat,ghost].forEach(function(g){
+[ceoRoot,cooRoot,vivyRoot].forEach(function(g){
   var hit=new THREE.Mesh(new THREE.SphereGeometry(1.2,10,8),hitMat);
   hit.position.y=1.15;g.add(hit);
 });
-tagClickable(cat,'ceo');
-tagClickable(ghost,'leo');
+tagClickable(ceoRoot,'ceo');
+tagClickable(cooRoot,'leo');
+tagClickable(vivyRoot,'vivy');
 tagClickable(collab,'meet-table');
 tagClickable(ceoDesk,'ceo-desk');
 tagClickable(leoDesk,'leo-desk');
@@ -2371,7 +2946,8 @@ var EMOJI_EVENTS={start:'💪',finish:'✨',wait:'⏳',problem:'⚠️',rest:'�
 var EMOJI_SHOW_MS=2400,EMOJI_COOLDOWN_MS=3000;
 var emojiState={
   ceo:{el:document.getElementById('emojiCeo'),until:0,lastAt:-EMOJI_COOLDOWN_MS,lastEventId:null,prevWorking:null},
-  coo:{el:document.getElementById('emojiCoo'),until:0,lastAt:-EMOJI_COOLDOWN_MS,lastEventId:null,prevWorking:null}
+  coo:{el:document.getElementById('emojiCoo'),until:0,lastAt:-EMOJI_COOLDOWN_MS,lastEventId:null,prevWorking:null},
+  vivy:{el:document.getElementById('emojiVivy'),until:0,lastAt:-EMOJI_COOLDOWN_MS,lastEventId:null,prevWorking:null}
 };
 function showEmoji(who,event,now){
   var st=emojiState[who],glyph=EMOJI_EVENTS[event];
@@ -2404,7 +2980,7 @@ function emojiFromStatus(who,person){
 var emojiV=new THREE.Vector3();
 function updateEmojiBubbles(){
   var now=performance.now();
-  [['ceo',cat],['coo',ghost]].forEach(function(pair){
+  [['ceo',ceoRoot],['coo',cooRoot],['vivy',vivyRoot]].forEach(function(pair){
     var st=emojiState[pair[0]];
     if(!st||!st.el)return;
     if(now>=st.until){st.el.classList.remove('show');return;}
@@ -2413,8 +2989,14 @@ function updateEmojiBubbles(){
     emojiV.project(camera);
     var srect=renderer.domElement.getBoundingClientRect();
     var x=srect.left+(emojiV.x*0.5+0.5)*srect.width+(innerWidth<=820?46:64);
-    st.el.style.left=Math.max(34,Math.min(innerWidth-34,x))+'px';
-    st.el.style.top=Math.max(52,srect.top+(-emojiV.y*0.5+0.5)*srect.height)+'px';
+    /* translate(-50%,-100%): clamp by the measured box + safe margin
+       on all four sides, not a fixed 34px guess */
+    var ew=st.el.offsetWidth||64,eh=st.el.offsetHeight||56;
+    st.el.style.left=clampHud(x,ew/2+HUD_MARGIN,
+      innerWidth-ew/2-HUD_MARGIN)+'px';
+    st.el.style.top=clampHud(
+      srect.top+(-emojiV.y*0.5+0.5)*srect.height,
+      eh+HUD_MARGIN,innerHeight-HUD_MARGIN)+'px';
     st.el.style.visibility=emojiV.z<1?'visible':'hidden';
   });
 }
@@ -2422,7 +3004,7 @@ window.officeShowEmoji=showEmoji;
 window.__officeEmoji=function(event,who){return showEmoji(who||'ceo',event);};
 window.__officeEmojiState=function(){
   var now=performance.now(),out={};
-  ['ceo','coo'].forEach(function(who){
+  ['ceo','coo','vivy'].forEach(function(who){
     var st=emojiState[who];
     out[who]={glyph:st.el?st.el.textContent:null,
       showing:!!(st.el&&st.el.classList.contains('show')&&now<st.until),
@@ -2440,12 +3022,14 @@ window.__officeEmojiState=function(){
    the same channel); getState carries the latest line and each page
    shows a new id exactly once. */
 var bubble=document.getElementById('bubble'),bubbleText=document.getElementById('bubbleText');
-var bubbleUntil=0,bubbleAnchor=cat,greetHoldUntil=0;
+var bubbleUntil=0,bubbleAnchor=ceoRoot,greetHoldUntil=0;
 function say(text,anchor,ms,hold){
   bubbleText.textContent=text;
   var who=document.getElementById('bubbleWho');
-  who.textContent=(anchor===ghost)?'Leo 嘅 Muse · COO':'高速ババア · CEO';
-  who.style.background=(anchor===ghost)?'#5da8d8':'#79c25f';
+  who.textContent=anchor===vivyRoot?'Vivy · CCO Chief Creative Officer 創意總監'
+    :(anchor===cooRoot?'Leo 嘅 Muse · COO':'高速ババア · CEO');
+  who.style.background=anchor===vivyRoot?'#e56aa0'
+    :(anchor===cooRoot?'#5da8d8':'#79c25f');
   bubbleAnchor=anchor||cat;
   bubble.classList.add('show');
   bubbleUntil=performance.now()+(ms||3400);
@@ -2461,7 +3045,7 @@ function handleSpeech(sp){
   lastSpeechId=sp.id;
   /* a line sent before this page opened is seen, not replayed */
   if(at&&Date.now()-at>(first?30000:120000))return;
-  var anchor=sp.who==='ceo'?cat:ghost;
+  var anchor=sp.who==='ceo'?ceoRoot:(sp.who==='vivy'?vivyRoot:cooRoot);
   say(String(sp.text),anchor,Math.min(9000,2600+String(sp.text).length*90),true);
   burst(anchor.position.x,2.2,anchor.position.z,8);
 }
@@ -2499,8 +3083,10 @@ followChip.id='followChip';followChip.type='button';
 followChip.setAttribute('aria-label','取消跟隨角色');
 followChip.style.display='none';
 document.body.appendChild(followChip);
-function charGroup(who){return who==='ceo'?cat:ghost;}
-function charName(who){return who==='ceo'?'高速ババア':'Leo 嘅 Muse';}
+function charGroup(who){
+  return who==='ceo'?ceoRoot:(who==='vivy'?vivyRoot:cooRoot);}
+function charName(who){
+  return who==='ceo'?'高速ババア':(who==='vivy'?'Vivy':'Leo 嘅 Muse');}
 function renderFollow(){
   followChip.style.display=followWho?'block':'none';
   if(followWho)followChip.textContent='跟隨緊 '+charName(followWho)+' · 撳呢度取消跟隨';
@@ -2515,16 +3101,43 @@ function stopFollow(){
   endPreview(); /* navigating away ends the CEO preview, routine resumes */
 }
 followChip.addEventListener('click',function(){stopFollow();});
+/* Dock buttons show the real CEO/COO/CCO avatar images
+   (embedded data URIs), replacing the emoji placeholders. */
+(function(){
+  var avatars={ceo:CEO_AVATAR,coo:COO_AVATAR,vivy:CCO_VIVY_AVATAR};
+  document.querySelectorAll('#charDock button[data-char]').forEach(function(b){
+    var src=avatars[b.getAttribute('data-char')];
+    if(!src)return;
+    var img=document.createElement('img');
+    img.src=src;img.alt='';img.draggable=false;
+    b.textContent='';b.appendChild(img);
+  });
+  document.querySelectorAll('.pAvatar[data-avatar]').forEach(function(sp){
+    var src=avatars[sp.getAttribute('data-avatar')];
+    if(!src)return;
+    var img=document.createElement('img');
+    img.src=src;img.alt='';img.draggable=false;
+    sp.textContent='';sp.appendChild(img);
+  });
+})();
 document.querySelectorAll('#charDock button[data-char]').forEach(function(b){
-  b.setAttribute('aria-label','睇'+charName(b.dataset.char));
+  var label='聚焦'+charName(b.dataset.char)
+    +(b.dataset.char==='ceo'?'（CEO）':(b.dataset.char==='vivy'?'（CCO）':'（COO）'));
+  b.setAttribute('aria-label',label);
+  b.setAttribute('title',label);
 });
 
-function flyTo(name){
+function flyTo(name,instant){
   var z=zones[name];if(!z)return;
   stopFollow();
   if(name==='all'&&innerHeight>innerWidth)z={pos:[7.5,12,15.7],tgt:[0,0.8,-4]};
   else if(name==='all'&&innerHeight<=520)z={pos:[8,9,18],tgt:[0,0.8,-3.5]};
-  camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
+  if(instant||reduced){ /* reduced motion: same framing, no flight */
+    camAnim=null;
+    camera.position.set(z.pos[0],z.pos[1],z.pos[2]);
+    controls.target.set(z.tgt[0],z.tgt[1],z.tgt[2]);
+    controls.update();
+  }else camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
     toP:new THREE.Vector3(z.pos[0],z.pos[1],z.pos[2]),
     toT:new THREE.Vector3(z.tgt[0],z.tgt[1],z.tgt[2])};
   document.querySelectorAll('#zones button').forEach(function(b){
@@ -2564,9 +3177,13 @@ function flyToRoom(id){
   var m=Math.max(it.w,it.d);
   var h=Math.min(13,Math.max(5,1+m*0.5));
   var dist=it.d*0.6+it.w*0.3+4.5;
-  camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
-    toP:new THREE.Vector3(it.x,h,it.z+dist),
-    toT:new THREE.Vector3(it.x,1.0,it.z)};
+  var toP=new THREE.Vector3(it.x,h,it.z+dist);
+  var toT=new THREE.Vector3(it.x,1.0,it.z);
+  if(reduced){ /* same room framing, no flight */
+    camAnim=null;
+    camera.position.copy(toP);controls.target.copy(toT);controls.update();
+  }else camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
+    toP:toP,toT:toT};
   document.querySelectorAll('#zones button').forEach(function(b){
     b.classList.toggle('active',b.dataset.room===id);
   });
@@ -2597,7 +3214,7 @@ var panelClose=document.getElementById('panelClose');
       b.addEventListener('click',function(){
         /* reception = coordinate command to behind the counter */
         if(c[0]==='reception'&&window.__officeSendGoto)
-          window.__officeSendGoto(who,who==='ceo'?3:4.4,6.6);
+          window.__officeSendGoto(who,who==='ceo'?3:(who==='coo'?4.4:1.6),6.6);
         else if(window.__officeSendCommand)window.__officeSendCommand(who,c[0]);
       });
       row.appendChild(b);
@@ -2605,10 +3222,16 @@ var panelClose=document.getElementById('panelClose');
     panel.insertBefore(sec,panel.children[insertAt++]||null);
   }
   cmdSection('CEO 指令','ceo',[['desk','返 CEO 位'],['meeting','去會議室'],
-    ['coffee','去咖啡房'],['reception','去接待區'],['coo','去 COO 度'],['use','用傢俬'],
+    ['coffee','去咖啡房'],['reception','去接待區'],['coo','去 COO 度'],
+    ['vivy','去 Vivy 度'],['use','用傢俬'],
     ['wave','揮手'],['idle','休息'],['routine','跟 routine']]);
   cmdSection('COO 指令','coo',[['desk','返 COO 位'],['meeting','去會議室'],
-    ['coffee','去咖啡房'],['reception','去接待區'],['ceo','去 CEO 度'],['use','用傢俬'],
+    ['coffee','去咖啡房'],['reception','去接待區'],['ceo','去 CEO 度'],
+    ['vivy','去 Vivy 度'],['use','用傢俬'],
+    ['wave','揮手'],['idle','休息'],['routine','跟 routine']]);
+  cmdSection('Vivy 指令','vivy',[['desk','去書枱位'],['meeting','去會議室'],
+    ['coffee','去咖啡房'],['reception','去接待區'],['ceo','去 CEO 度'],
+    ['coo','去 COO 度'],['use','用傢俬'],
     ['wave','揮手'],['idle','休息'],['routine','跟 routine']]);
   var sec=document.createElement('section');
   sec.innerHTML='<h2>對白（API）</h2>'
@@ -2621,6 +3244,7 @@ var panelClose=document.getElementById('panelClose');
     +'<div class="segRow">'
     +'<button type="button" id="sayCeo">CEO 講</button>'
     +'<button type="button" id="sayCoo">COO 講</button>'
+    +'<button type="button" id="sayVivy">Vivy 講</button>'
     +'</div>'
     +'<p class="hint" id="sayHint"></p>';
   panel.insertBefore(sec,panel.children[insertAt++]||null);
@@ -2637,21 +3261,49 @@ var panelClose=document.getElementById('panelClose');
   }
   sec.querySelector('#sayCeo').addEventListener('click',function(){sendSay('ceo');});
   sec.querySelector('#sayCoo').addEventListener('click',function(){sendSay('coo');});
+  sec.querySelector('#sayVivy').addEventListener('click',function(){sendSay('vivy');});
   sec.querySelector('#sayForm').addEventListener('submit',function(e){
     e.preventDefault();sendSay('ceo');
   });
 })();
 if(panelClose)panelClose.addEventListener('click',function(){panel.classList.remove('open');});
+/* One-shot character focus (dock avatar / name label / health-bar
+   tap): fly to where the character stands at the tap moment and
+   stop there — no follow lock, no preview hold, no wave/emoji, so
+   movement and animation are untouched. Any existing follow/preview
+   is released first. Reduced motion jumps straight to the framing.
+   Build mode never reaches here (dock hidden, canvas taps ignored),
+   and the guard keeps it that way if a caller is added later. */
+function focusChar(who){
+  if(bmOpen)return;
+  who=who==='ceo'?'ceo':(who==='vivy'?'vivy':'coo');
+  stopFollow();endPreview();
+  var p=charGroup(who).position;
+  var px=p.x,pz=p.z; /* snapshot: a walking character is not tracked */
+  var toP=new THREE.Vector3(px+3.1,5.6,pz+7.6);
+  var toT=new THREE.Vector3(px,1.1,pz);
+  if(reduced){
+    camAnim=null;
+    camera.position.copy(toP);controls.target.copy(toT);controls.update();
+  }else{
+    camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
+      toP:toP,toT:toT}; /* no follow field: destination stays put */
+  }
+  bmToast('已聚焦 '+charName(who));
+}
 function flyToChar(who){
   endPreview();
-  who=who==='ceo'?'ceo':'coo';
+  who=who==='ceo'?'ceo':(who==='vivy'?'vivy':'coo');
   var p=charGroup(who).position;
   followWho=who;followPrev.copy(p);renderFollow();
   showEmoji(who,'greet');
-  camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
-    toP:new THREE.Vector3(p.x+3.1,5.6,p.z+7.6),
-    toT:new THREE.Vector3(p.x,1.1,p.z),
-    follow:who};
+  var toP=new THREE.Vector3(p.x+3.1,5.6,p.z+7.6);
+  var toT=new THREE.Vector3(p.x,1.1,p.z);
+  if(reduced){ /* jump to the follow framing; follow itself unchanged */
+    camAnim=null;
+    camera.position.copy(toP);controls.target.copy(toT);controls.update();
+  }else camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
+    toP:toP,toT:toT,follow:who};
 }
 /* CEO character preview: fly in close from the front, she turns to
    face the camera and beckons with the raised paw (even at her
@@ -2663,20 +3315,20 @@ function endPreview(){
   if(previewHoldUntil)previewHoldUntil=performance.now()-1;
 }
 function previewCeo(announce,instant){ /* announce kept for callers; no canned speech */
-  var p=cat.position;
+  var p=ceoRoot.position;
   followWho='ceo';followPrev.copy(p);renderFollow();
   var dist=innerWidth<=820?7.4:5.8;
   var toP=new THREE.Vector3(p.x+dist*0.2,2.7,p.z+dist*0.98);
   var toT=new THREE.Vector3(p.x,1.45,p.z);
-  if(instant){ /* on load: open already framed on her, no long fly-in */
+  if(instant||reduced){ /* on load / reduced motion: already framed, no fly-in */
     camera.position.copy(toP);controls.target.copy(toT);camAnim=null;
   }else{
     camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
       toP:toP,toT:toT};
   }
-  if(typeof actors!=='undefined'&&!actors.cat.moving){
-    actors.cat.faceYaw=Math.atan2(0.2,0.98); /* face the preview camera */
-    if(instant)cat.rotation.y=actors.cat.faceYaw;
+  if(typeof actors!=='undefined'&&!actors.ceo.moving){
+    actors.ceo.faceYaw=Math.atan2(0.2,0.98); /* face the preview camera */
+    if(instant)ceoRoot.rotation.y=actors.ceo.faceYaw;
     previewHoldUntil=Infinity; /* hold until dismissed */
   }
   waveUntil=performance.now()+3200;
@@ -2684,10 +3336,14 @@ function previewCeo(announce,instant){ /* announce kept for callers; no canned s
   showEmoji('ceo','greet');
   /* no canned line: dialogue only via the say API */
 }
-document.querySelectorAll('#charDock button[data-char]').forEach(function(b){
-  b.addEventListener('click',function(){
+document.querySelectorAll('#charDock .charItem').forEach(function(item){
+  var b=item.querySelector('button[data-char]');
+  if(!b)return;
+  /* one handler for the whole item: avatar button clicks bubble up,
+     and the name label below is pointer-events:auto (office.css) */
+  item.addEventListener('click',function(){
     panel.classList.remove('open');
-    if(b.dataset.char==='ceo')previewCeo(true);else flyToChar(b.dataset.char);
+    focusChar(b.dataset.char);
   });
 });
 
@@ -2704,7 +3360,7 @@ function renderTasks(){
     st.addEventListener('click',function(){
       t.status=t.status==='todo'?'doing':(t.status==='doing'?'done':'todo');
       renderTasks();broadcastState('tasks');
-      if(t.status==='done'){burst(cat.position.x,2.1,cat.position.z,8);}
+      if(t.status==='done'){burst(ceoRoot.position.x,2.1,ceoRoot.position.z,8);}
     });
     var del=document.createElement('button');del.type='button';del.className='delBtn';
     del.textContent='×';del.setAttribute('aria-label','刪走：'+t.text);
@@ -2726,13 +3382,31 @@ renderTasks();
 
 /* ---------- autonomous routine : characters move themselves ----------
    Visitor only orbits the camera and clicks a character to say hello. */
-var waveUntil=0,owlWaveUntil=0; /* previewHoldUntil declared with previewCeo */
-var coffeeMug=mug(catBody,0.52,0.3,0.5,C.red);coffeeMug.visible=false;
+var waveUntil=0,cooWaveUntil=0,vivyWaveUntil=0; /* previewHoldUntil declared with previewCeo */
+function waveUntilOf(who){
+  return who==='ceo'?waveUntil:(who==='vivy'?vivyWaveUntil:cooWaveUntil);}
+function setWave(who,ms){
+  var until=performance.now()+ms;
+  if(who==='ceo')waveUntil=until;
+  else if(who==='vivy')vivyWaveUntil=until;
+  else cooWaveUntil=until;
+}
+/* Character definitions (speed/phase/start pose/...) are pure data
+   in actors.ts; the engine attaches the live 3D groups and fresh
+   runtime state (queue/seatExit/seatLift) here. */
+function makeActor(def,g,body,armR,armL){
+  return {g:g,body:body,armR:armR,armL:armL,
+    speed:def.speed,queue:[],moving:def.moving,phase:def.phase,
+    sitting:def.sitting,atDesk:def.atDesk,faceYaw:def.faceYaw,
+    sitY:def.sitY,waveArm:def.waveArm,seatExit:null,seatLift:null,
+    reservedKey:null,pendingSeat:null,currentSeat:null,
+    seatAnim:null,seatVisual:null,seatPose:def.atDesk?'desk':null,
+    sitBlend:def.sitting?1:0,lastWasMain:!!def.atDesk};
+}
 var actors={
-  cat:{g:cat,body:catBody,armR:catBody.userData.armR,armL:catBody.userData.armL,
-    speed:2.7,queue:[],moving:false,phase:0,sitting:true,atDesk:true,faceYaw:Math.PI,sitY:0.52,waveArm:'cat',seatExit:null,seatLift:null},
-  owl:{g:ghost,body:owlBody,armR:owlWingR,armL:owlWingL,
-    speed:2.5,queue:[],moving:false,phase:2.1,sitting:true,atDesk:true,faceYaw:Math.PI,sitY:0.42,waveArm:'owl',seatExit:null,seatLift:null}
+  ceo:makeActor(ACTOR_DEFS.ceo,ceoRoot,ceoBody,ceoArmR,ceoArmL),
+  coo:makeActor(ACTOR_DEFS.coo,cooRoot,cooBody,cooArmR,cooArmL),
+  vivy:makeActor(ACTOR_DEFS.vivy,vivyRoot,vivyBody,vivyArmR,vivyArmL)
 };
 
 /* ---------- ECS : entity-component-system core (local) ----------
@@ -2786,7 +3460,7 @@ var ecsWorld=(function(){
 })();
 /* characters as entities: Role + live Position (kept fresh by system) */
 var ecsCharIds={};
-[['ceo',actors.cat],['coo',actors.owl]].forEach(function(pair){
+[['ceo',actors.ceo],['coo',actors.coo],['vivy',actors.vivy]].forEach(function(pair){
   var id=ecsWorld.createEntity('character:'+pair[0]);
   ecsWorld.addComponent(id,'Role',pair[0]);
   ecsWorld.addComponent(id,'Position',{x:0,y:0,z:0,yaw:0});
@@ -2872,77 +3546,7 @@ window.__officeECS=function(){
    cannot be added or duplicated any more. Every kind here has a real
    bmBuildAdded builder and a matching server catalog entry —
    scripts/check-catalog-consistency.mjs fails if the lists drift. */
-var BM_KINDS={
-  wall:{label:'牆',w:2,d:0.5,cat:'結構'},
-  doorwall:{label:'門框牆',w:2,d:0.5,cat:'結構'},
-  door:{label:'門',w:1,d:0.5,cat:'結構'},
-  glasswall:{label:'玻璃牆',w:2,d:0.5,cat:'結構'},
-  pillar:{label:'柱',w:0.5,d:0.5,cat:'結構'},
-  stairs:{label:'樓梯',w:1.5,d:3,cat:'結構'},
-  railing:{label:'欄杆',w:2,d:0.5,cat:'結構'},
-  curtain:{label:'窗簾',w:2,d:0.5,cat:'結構'},
-  floor:{label:'地板',w:2,d:2,cat:'地板'},
-  floor_oak:{label:'橡木地板',w:2,d:2,cat:'地板'},
-  floor_dark:{label:'深色木地板',w:2,d:2,cat:'地板'},
-  floor_white:{label:'白瓷磚',w:2,d:2,cat:'地板'},
-  floor_marble:{label:'大理石',w:2,d:2,cat:'地板'},
-  floor_tatami:{label:'榻榻米',w:2,d:2,cat:'地板'},
-  floor_stone:{label:'石磚',w:2,d:2,cat:'地板'},
-  floor_grass:{label:'草地磚',w:2,d:2,cat:'地板'},
-  floor_sand:{label:'沙地磚',w:2,d:2,cat:'地板'},
-  floor_concrete:{label:'水泥地',w:2,d:2,cat:'地板'},
-  floor_carpet:{label:'地毯磚',w:2,d:2,cat:'地板'},
-  desk:{label:'書枱',w:2,d:1,cat:'辦公'},
-  chair:{label:'椅',w:1,d:1,cat:'辦公'},
-  workstation:{label:'工作站',w:2,d:1,cat:'辦公'},
-  reception_counter:{label:'接待櫃枱',w:2.5,d:1,cat:'辦公'},
-  task_board:{label:'任務板',w:2,d:0.5,cat:'辦公'},
-  whiteboard:{label:'白板',w:2,d:0.5,cat:'辦公'},
-  bookshelf:{label:'書架',w:1.5,d:0.5,cat:'辦公'},
-  counter:{label:'櫃枱',w:2,d:1,cat:'辦公'},
-  printer:{label:'打印機',w:1,d:1,cat:'辦公'},
-  tv:{label:'電視',w:2,d:0.5,cat:'辦公'},
-  sofa:{label:'梳化',w:2.5,d:1,cat:'生活'},
-  armchair:{label:'單人梳化',w:1,d:1,cat:'生活'},
-  cat_chair:{label:'貓耳木椅',w:1,d:1,cat:'生活'},
-  table:{label:'枱',w:1.5,d:1,cat:'生活'},
-  bed:{label:'床',w:1.5,d:2.5,cat:'生活'},
-  smallbed:{label:'細床',w:1,d:2,cat:'生活'},
-  wardrobe:{label:'衣櫃',w:1.5,d:0.5,cat:'生活'},
-  fridge:{label:'雪櫃',w:1,d:1,cat:'生活'},
-  sink:{label:'洗手盆',w:1,d:0.5,cat:'生活'},
-  toilet:{label:'馬桶',w:0.5,d:1,cat:'生活'},
-  bathtub:{label:'浴缸',w:1.5,d:1,cat:'生活'},
-  aquarium:{label:'魚缸',w:1.5,d:0.5,cat:'生活'},
-  fireplace:{label:'壁爐',w:1.5,d:0.5,cat:'生活'},
-  vending:{label:'售賣機',w:1,d:1,cat:'生活'},
-  pooltable:{label:'撞球枱',w:3,d:1.5,cat:'生活'},
-  piano:{label:'鋼琴',w:1.5,d:1.5,cat:'生活'},
-  coffee_machine:{label:'咖啡機',w:1,d:0.5,cat:'生活'},
-  microwave:{label:'微波爐',w:1,d:0.5,cat:'生活'},
-  water_dispenser:{label:'飲水機',w:0.5,d:0.5,cat:'生活'},
-  snack_rack:{label:'零食架',w:1.5,d:0.5,cat:'生活'},
-  fountain:{label:'噴泉',w:3,d:3,cat:'戶外'},
-  bench:{label:'長椅',w:2,d:0.5,cat:'戶外'},
-  cherry_tree:{label:'櫻花樹',w:2.5,d:2.5,cat:'戶外'},
-  flowerbed:{label:'花圃',w:2,d:1,cat:'戶外'},
-  tree:{label:'樹',w:2.5,d:2.5,cat:'戶外'},
-  plant:{label:'植物',w:1,d:1,cat:'戶外'},
-  rug:{label:'地氈',w:2.5,d:2,cat:'佈置'},
-  lamp:{label:'燈',w:1,d:1,cat:'佈置'},
-  pendant_light:{label:'吊燈',w:1,d:1,cat:'佈置'},
-  sign:{label:'招牌',w:1.5,d:0.5,cat:'佈置'},
-  screen:{label:'屏風',w:2,d:0.5,cat:'佈置'},
-  painting:{label:'畫',w:1.5,d:0.5,cat:'佈置'},
-  mirror:{label:'鏡',w:1,d:0.5,cat:'佈置'},
-  clock:{label:'掛鐘',w:1,d:0.5,cat:'佈置'},
-  telescope:{label:'望遠鏡',w:1,d:1,cat:'佈置'}
-};
-/* kinds with no floor collision: underlays and wall decor can sit
-   under / against other pieces; everything else is solid and build
-   mode will not let it overlap another solid piece or a wall */
-var BM_NONSOLID={floor:1,floor_oak:1,floor_dark:1,floor_white:1,floor_marble:1,floor_tatami:1,floor_stone:1,floor_grass:1,floor_sand:1,floor_concrete:1,floor_carpet:1,rug:1,curtain:1,painting:1,mirror:1,clock:1,pendant_light:1,sign:1,decor:1};
-var BM_FLOOR_KIND={floor:1,floor_oak:1,floor_dark:1,floor_white:1,floor_marble:1,floor_tatami:1,floor_stone:1,floor_grass:1,floor_sand:1,floor_concrete:1,floor_carpet:1};
+/* BM_KINDS / BM_NONSOLID / BM_FLOOR_KIND: data in catalog.ts */
 function bmIsFloorKind(k){return !!BM_FLOOR_KIND[k];}
 /* A grass tile is outdoor ground, not an indoor floor: indoor pieces
    may not stand on it (they still need a real floor / room / plate). */
@@ -3016,18 +3620,13 @@ function bmDefaults(){
   function it(id,kind,label,x,z,w,d,exist){
     return {id:id,kind:kind,label:label,x:x,z:z,w:w,d:d,rot:0,exist:exist,hidden:false};
   }
-  return [
-    it('exist:ceoRoom','room','CEO 海景房',6.65,-5.35,12.7,6.27,'ceoRoom'),
-    it('exist:meetRoom','room','會議室',10.15,1.8,5.2,5.2,'meetRoom'),
-    it('exist:coffeeRoom','room','咖啡房',-9.95,3.25,5.5,4.1,'coffeeRoom'),
-    it('exist:pantryRoom','room','茶水間',-4.35,7.05,5.5,2.75,'pantryRoom'),
-    it('exist:ceoDesk','desk','CEO 書枱',7.6,-6.2,3.1,1.35,'ceoDesk'),
-    it('exist:leoDesk','desk','COO 書枱',-7.5,-6.4,2.7,1.25,'leoDesk'),
-    it('exist:collabTable','table','休閒枱',3.4,-5.4,2.9,2.9,'collabTable'),
-    it('exist:sofa','sofa','梳化',-9.85,4.35,3.6,1.3,'sofa'),
-    it('exist:coffeeTable','table','咖啡枱',-9.85,2.95,1.25,1.25,'coffeeTable'),
-    it('exist:coffeeCounter','table','咖啡櫃',-12.5,3.2,1.05,2.75,'coffeeCounter')
-  ].concat(outdoorTrees.map(function(t,i){
+  /* Fixed built-in placements are pure data in default-layout.ts;
+     copy each row fresh (callers mutate items) in the same field
+     order it() produced, then append the scene-derived trees/props. */
+  return DEFAULT_LAYOUT_ITEMS.map(function(row){
+    return {id:row.id,kind:row.kind,label:row.label,x:row.x,z:row.z,
+      w:row.w,d:row.d,rot:row.rot,exist:row.exist,hidden:row.hidden};
+  }).concat(outdoorTrees.map(function(t,i){
     var fp=Math.round(3*t.sc*2)/2;
     return it('exist:tree'+(i+1),'tree','樹',t.x,t.z,fp,fp,'tree'+(i+1));
   })).concat(bmAutoList);
@@ -3042,8 +3641,10 @@ function bmHasIndoor(){
   return false;
 }
 window.__bmLightDebug=function(){return{indoor:bmHasIndoor(),
-  night:indoorNightLight.intensity,moon:moonLight.intensity,hemi:hemi.intensity,
-  sun:sun.intensity,lamp:indoorLights.map(function(p){return p.intensity;})};};
+  elev:skyElevNow,lampLevel:lampLevel,moon:moonLight.intensity,
+  hemi:hemi.intensity,sun:sun.intensity,
+  fixtures:lampVisibleCount,poolActive:lampPoolActive,
+  lamp:lampPool.map(function(p){return p.intensity;})};};
 var bmItems=bmDefaults(),bmSavedSnapshot=JSON.stringify(bmItems),
     bmSelectedId=null,bmDirty=false,bmSavedAt=null,bmAddedGroups={};
 function bmClone(items){return JSON.parse(JSON.stringify(items));}
@@ -3065,7 +3666,7 @@ function bmSnap(v){return Math.round(v/BM_CELL)*BM_CELL;}
    so to butt flush against another wall's end (which sits on the 0.5 grid)
    its centre has to land on a .25 offset — impossible with 0.5m snapping
    (that is the 0.25m gap the user saw at an L corner). */
-var BM_FINE={wall:1,doorwall:1,glasswall:1,door:1,pillar:1,railing:1,curtain:1};
+/* BM_FINE / BM_FLOOR_REQ: kind attribute sets in catalog.ts */
 /* Placement rule (2026-12-29): indoor pieces — walls and indoor
    furniture — can only be placed/moved onto floor (floor tile / room
    slab / base plate); on grass the ghost turns red and placement is
@@ -3073,13 +3674,7 @@ var BM_FINE={wall:1,doorwall:1,glasswall:1,door:1,pillar:1,railing:1,curtain:1};
    (floor tiles, rug) may go on grass anywhere. Pieces already saved
    on grass (the reading / rest corners) are grandfathered: they are
    never auto-deleted, the rule only bites on new placement / moves. */
-var BM_FLOOR_REQ={wall:1,doorwall:1,glasswall:1,door:1,pillar:1,railing:1,
-  stairs:1,desk:1,chair:1,sofa:1,table:1,bookshelf:1,counter:1,fridge:1,
-  tv:1,whiteboard:1,bed:1,smallbed:1,wardrobe:1,armchair:1,piano:1,
-  sink:1,toilet:1,bathtub:1,aquarium:1,fireplace:1,vending:1,
-  pooltable:1,printer:1,screen:1,telescope:1,reception_counter:1,cat_chair:1,
-  task_board:1,coffee_machine:1,microwave:1,water_dispenser:1,
-  snack_rack:1,pendant_light:1,workstation:1};
+
 function bmSnapFor(item,v){
   var k=item&&item.kind;
   /* floor tiles snap on their own 2m lattice so they tile edge to edge */
@@ -3089,13 +3684,17 @@ function bmSnapFor(item,v){
 }
 function bmClamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
 
-/* --- build an added piece in 3D from kind + size --- */
-function bmBuildAdded(item){
+/* --- build an added piece in 3D from kind + size ---
+   opts.preview (catalogue thumbnail / placement ghost) builds the
+   same meshes without registering lamp fixtures into the scene. */
+function bmBuildAdded(item,opts){
+  var preview=!!(opts&&opts.preview);
   var g=new THREE.Group(),w=item.w,d=item.d;
   if(item.kind==='room'){
     box(g,w,0.05,d,0xd8efe4,0,0.03,0,{cast:false,rough:0.95});
     function wall(len,x,z,ry){
       var wg=new THREE.Group();wg.position.set(x,0,z);wg.rotation.y=ry;g.add(wg);
+      wg.userData.nearWallSub=true;
       var glass=new THREE.Mesh(new THREE.PlaneGeometry(len,3.0),roomGlassMat);
       glass.position.y=1.5;glass.renderOrder=5;wg.add(glass);
       box(wg,len,0.13,0.11,0,{material:frameMat},0,3.04,0);
@@ -3108,8 +3707,13 @@ function bmBuildAdded(item){
     var seg=Math.max(0.2,(w-1.3)/2);        /* south, door gap in middle */
     wall(seg,-(0.65+seg/2),d/2,0);
     wall(seg,0.65+seg/2,d/2,0);
+    /* corner posts are their own near-wall fade units (like the
+       wall segments) so a camera-side post fades with its walls
+       instead of staying a solid pillar in front of characters */
     [[-w/2,-d/2],[w/2,-d/2],[-w/2,d/2],[w/2,d/2]].forEach(function(p){
-      box(g,0.14,3.1,0.14,0,{material:frameMat},p[0],1.55,p[1]);
+      var pg=new THREE.Group();pg.position.set(p[0],0,p[1]);g.add(pg);
+      pg.userData.nearWallSub=true;
+      box(pg,0.14,3.1,0.14,0,{material:frameMat},0,1.55,0);
     });
     var signTex=canvasTex(760,170,function(ctx,cw,h){
       ctx.fillStyle='#4e9678';rr(ctx,6,6,cw-12,h-12,34);ctx.fill();
@@ -3132,12 +3736,47 @@ function bmBuildAdded(item){
     box(g,0.66,0.035,0.24,0xe9e4d8,0,0.89,0.08,{round:0.015});
     mug(g,w/2-0.22,0.87,0.12,C.teal);
   }else if(item.kind==='chair'){
-    box(g,w,0.1,d,C.teal,0,0.52,0,{round:0.04,rough:0.85});
-    var bk=box(g,w,0.72,0.09,C.teal,0,0.98,d/2-0.05,{round:0.04,rough:0.85});
+    /* Work / meeting chair (label picks the family): rounded seat
+       cushion with its top at exactly 0.57m (seats.ts contract),
+       split backrest + lumbar pad, padded armrests, gas lift,
+       5-star caster base — everything inside the 1x1 footprint,
+       sitter faces local -z, backrest at local +z. Meeting chairs
+       get a lower back + wooden sled legs instead of casters. */
+    var isMeet=/會議/.test(item.label||'');
+    var fabric=isMeet?0x7fb3c8:C.teal;
+    var sw=Math.min(w*0.66,0.68),sd2=Math.min(d*0.62,0.64);
+    box(g,sw,0.07,sd2,0x6b5138,0,0.465,-0.03,{round:0.03,rough:0.6});
+    box(g,sw+0.04,0.11,sd2+0.04,fabric,0,0.515,-0.03,{round:0.05,rough:0.92});
+    var bk=box(g,sw,0.58,0.1,fabric,0,isMeet?0.95:1.02,d/2-0.12,{round:0.05,rough:0.92});
     bk.rotation.x=0.1;
-    cyl(g,0.04,0.04,0.48,0x9a7b5f,0,0.25,0,{metal:0.7,rough:0.35});
-    for(var i=0;i<5;i++){var a=i/5*Math.PI*2;
-      sph(g,0.045,0x8a6f55,Math.sin(a)*w*0.42,0.045,Math.cos(a)*d*0.42,{});}
+    var lb=box(g,sw*0.72,0.18,0.06,0xffffff,0,0.8,d/2-0.17,{round:0.03,rough:0.95});
+    lb.rotation.x=0.1;
+    if(!isMeet){
+      var hd=box(g,sw*0.66,0.19,0.09,fabric,0,1.43,d/2-0.06,{round:0.04,rough:0.92});
+      hd.rotation.x=0.12;
+      cyl(g,0.026,0.026,0.2,0x9a7b5f,0,1.29,d/2-0.08,{metal:0.7,rough:0.35,rx:0.12});
+    }
+    [-1,1].forEach(function(sgn){
+      cyl(g,0.024,0.024,0.22,0x9a7b5f,sgn*(sw/2+0.05),0.65,0.08,{metal:0.7,rough:0.35});
+      box(g,0.085,0.045,0.4,fabric,sgn*(sw/2+0.05),0.78,0,{round:0.02,rough:0.92});
+    });
+    if(isMeet){
+      [-1,1].forEach(function(sgn){
+        box(g,0.06,0.05,sd2+0.16,0xa9744f,sgn*(sw/2-0.02),0.05,-0.02,{round:0.02,rough:0.6});
+        cyl(g,0.028,0.034,0.44,0xa9744f,sgn*(sw/2-0.02),0.26,-sd2/2+0.02,{rough:0.6,seg:12});
+        cyl(g,0.028,0.034,0.44,0xa9744f,sgn*(sw/2-0.02),0.26,sd2/2-0.06,{rough:0.6,seg:12});
+      });
+    }else{
+      cyl(g,0.042,0.052,0.4,0xb9c9d4,0,0.27,-0.02,{metal:0.85,rough:0.25});
+      cyl(g,0.085,0.105,0.07,0x9a7b5f,0,0.1,-0.02,{metal:0.7,rough:0.35});
+      for(var i=0;i<5;i++){var a=i/5*Math.PI*2+0.3;
+        var spoke=box(g,0.055,0.04,0.38,0x9a7b5f,
+          Math.sin(a)*w*0.19,0.07,-0.02+Math.cos(a)*d*0.19,{metal:0.7,rough:0.35});
+        spoke.rotation.y=a;
+        sph(g,0.052,0x3b4a5a,Math.sin(a)*w*0.36,0.052,
+          -0.02+Math.cos(a)*d*0.36,{sy:0.85,rough:0.5});
+      }
+    }
   }else if(item.kind==='cat_chair'){
     /* 貓耳木椅: wooden dining chair with cat-ear backrest.
        Sit contract (shared with spotForItem): footprint 1x1m, cushion
@@ -3158,6 +3797,12 @@ function bmBuildAdded(item){
     box(g,w*0.74,0.07,d*0.68,0xc99a68,0,0.465,-0.02,{round:0.03,rough:0.6});
     box(g,w*0.68,0.09,d*0.60,0xf2a7b8,0,0.525,-0.02,{round:0.04,rough:0.95});
     sph(g,0.055,0xffffff,0,0.572,-0.10,{sx:1.15,sy:0.22,sz:0.9,cast:false,rough:0.9});
+    /* wooden armrests with pink pads, inside the footprint */
+    [-legX-0.06,legX+0.06].forEach(function(px){
+      cyl(g,0.026,0.03,0.2,0xa9744f,px,0.62,-d*0.18,{rough:0.6,seg:12});
+      box(g,0.07,0.04,d*0.52,0xc99a68,px,0.74,-0.02,{round:0.02,rough:0.6});
+      box(g,0.075,0.03,d*0.44,0xf2a7b8,px,0.775,-0.02,{round:0.015,rough:0.95});
+    });
     /* back posts (slight recline) + rails, all behind the cushion */
     [-legX,legX].forEach(function(px){
       var post=cyl(g,0.034,0.04,0.78,0xa9744f,px,0.86,backZ+0.02,{rough:0.6,seg:12});
@@ -3179,14 +3824,29 @@ function bmBuildAdded(item){
     [-0.075,0,0.075].forEach(function(tx){
       sph(g,0.026,0xf2a7b8,tx,railY+0.065,railZ-0.035,{sz:0.35,cast:false,rough:0.9});});
   }else if(item.kind==='sofa'){
-    box(g,w,0.52,d,C.sofa,0,0.4,0,{round:0.1,rough:0.92});
-    box(g,w,0.85,0.3,C.sofa,0,0.9,d/2-0.15,{round:0.1,rough:0.92});
-    box(g,0.32,0.4,d,C.sofa,-w/2+0.16,0.8,0,{round:0.1,rough:0.92});
-    box(g,0.32,0.4,d,C.sofa,w/2-0.16,0.8,0,{round:0.1,rough:0.92});
-    var nC=Math.max(1,Math.round(w/1.5));
-    for(var ci=0;ci<nC;ci++)
-      box(g,(w-0.7)/nC-0.06,0.2,d-0.42,0x93d3b8,
-        -w/2+0.35+(w-0.7)*(ci+0.5)/nC,0.72,-0.05,{round:0.08,rough:0.95});
+    /* Leisure sofa: one seat cushion per lockable slot (seats.ts
+       seatSlotCount), cushion tops at exactly 0.82m, back cushions,
+       padded armrests, throw pillows, turned wooden legs. Sitter
+       faces local -z. Footprint unchanged. */
+    box(g,w,0.46,d,C.sofa,0,0.36,0,{round:0.1,rough:0.92});
+    box(g,w,0.85,0.3,C.sofa,0,0.92,d/2-0.15,{round:0.1,rough:0.92});
+    [-1,1].forEach(function(sgn){
+      box(g,0.32,0.42,d,C.sofa,sgn*(w/2-0.16),0.79,0,{round:0.1,rough:0.92});
+      box(g,0.34,0.09,d*0.8,0x93d3b8,sgn*(w/2-0.16),1.03,-0.04,{round:0.04,rough:0.95});
+      cyl(g,0.035,0.028,0.16,0x8a5a3b,sgn*(w/2-0.2),0.08,-d/2+0.18,{rough:0.6,seg:12});
+      cyl(g,0.035,0.028,0.16,0x8a5a3b,sgn*(w/2-0.2),0.08,d/2-0.18,{rough:0.6,seg:12});
+    });
+    var nC=seatSlotCount(item);
+    for(var ci=0;ci<nC;ci++){
+      var cx2=seatSlotX(item,ci);
+      box(g,0.86,0.2,d-0.42,0x93d3b8,cx2,0.72,-0.06,{round:0.08,rough:0.95});
+      var bc2=box(g,0.84,0.52,0.18,0x7fc7a8,cx2,1.08,d/2-0.36,{round:0.08,rough:0.95});
+      bc2.rotation.x=0.14;
+    }
+    var tp1=box(g,0.42,0.42,0.14,C.gold,-w/2+0.55,1.0,d/2-0.42,{round:0.07,rough:0.95});
+    tp1.rotation.set(0.18,0.15,0.14);
+    var tp2=box(g,0.42,0.42,0.14,C.red,w/2-0.55,1.0,d/2-0.42,{round:0.07,rough:0.95});
+    tp2.rotation.set(0.18,-0.12,-0.12);
   }else if(item.kind==='table'){
     box(g,w,0.09,d,C.walnut,0,0.8,0,{round:0.04,rough:0.45});
     [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
@@ -3235,7 +3895,13 @@ function bmBuildAdded(item){
     /* thickness matches the glass wall frame (0.1m) — the footprint d
        (0.5m) is only the grid slot it occupies */
     var wt=Math.min(d,0.1);
-    box(g,w,2.6,wt,0xfff3d6,0,1.3,0,{round:0.02,rough:0.9});
+    box(g,w,2.6,wt,0xfff3d6,0,1.3,0,{round:0.005,rough:0.9});
+    /* end posts fill the full footprint depth: on the 0.25m structural
+       snap an L corner / T junction then meets flush with no notch
+       gap (check-wall-seams.mjs). Top 2.74 = shared structural height. */
+    [-1,1].forEach(function(sx){
+      box(g,0.12,2.74,d,0xf3e8cd,sx*(w/2-0.06),1.37,0,{round:0.02,rough:0.85});
+    });
     box(g,w,0.16,wt+0.02,0x8fd0b2,0,2.66,0,{round:0.02,rough:0.8});
     box(g,w,0.18,wt+0.02,0xb08968,0,0.09,0,{round:0.02,rough:0.8});
     box(g,w*0.92,0.07,0.026,0xe8dcc0,0,1.02,wt/2+0.01,{cast:false,rough:0.9});
@@ -3247,12 +3913,16 @@ function bmBuildAdded(item){
     var ow=Math.max(0.8,Math.min(1.0,w-0.6)),oh=2.15,side=(w-ow)/2;
     box(g,side,2.6,dw,0xfff3d6,-(ow/2+side/2),1.3,0,{round:0.02,rough:0.9});
     box(g,side,2.6,dw,0xfff3d6,(ow/2+side/2),1.3,0,{round:0.02,rough:0.9});
-    box(g,ow,2.6-oh,dw,0xfff3d6,0,oh+(2.6-oh)/2,0,{round:0.02,rough:0.9});
-    box(g,w,0.16,dw,0x8fd0b2,0,2.66,0,{round:0.02,rough:0.8});
-    box(g,w,0.18,dw,0xb08968,0,0.09,0,{round:0.02,rough:0.8});
+    box(g,ow,2.6-oh,dw,0xfff3d6,0,oh+(2.6-oh)/2,0,{round:0.005,rough:0.9});
+    box(g,w,0.16,dw+0.02,0x8fd0b2,0,2.66,0,{round:0.02,rough:0.8});
+    /* skirting on the side panels only — never across the doorway */
+    [-1,1].forEach(function(sx){
+      box(g,side,0.18,dw+0.02,0xb08968,sx*(ow/2+side/2),0.09,0,{round:0.02,rough:0.8});
+      box(g,0.12,2.74,d,0xf3e8cd,sx*(w/2-0.06),1.37,0,{round:0.02,rough:0.85});
+    });
     box(g,0.1,oh,0.14,C.walnut,-ow/2+0.05,oh/2,0,{});
     box(g,0.1,oh,0.14,C.walnut,ow/2-0.05,oh/2,0,{});
-    box(g,ow,0.12,0.14,C.walnut,0,oh-0.06,0,{});
+    box(g,ow,0.12,0.14,C.walnut,0,oh+0.06,0,{});
   }else if(item.kind==='floor'){
     /* floor tile patch: checker of two woods, sits on the plate */
     box(g,w,0.045,d,0xc99a68,0,0.025,0,{cast:false,rough:0.7});
@@ -3312,7 +3982,11 @@ function bmBuildAdded(item){
     shade.material=new THREE.MeshStandardMaterial({color:0xf6d488,
       roughness:0.85,emissive:0xffbe55,emissiveIntensity:0.7,
       side:THREE.DoubleSide});
-    sph(g,0.09,0xfff3d6,0,1.72,0,{cast:false});
+    var lampBulb=sph(g,0.09,0xfff3d6,0,1.72,0,{cast:false,
+      material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
+    if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',
+      bulbMat:lampBulb.material,shadeMat:shade.material,
+      shadeEmissive:0.95,intensity:20,distance:10,glowScale:1.7});
   }else if(item.kind==='tv'){
     box(g,w*0.7,0.42,d,0x8a6f55,0,0.21,0,{round:0.03,rough:0.7});
     box(g,w,Math.max(0.7,w*0.52),0.07,0x2b2f36,0,0.5+Math.max(0.7,w*0.52)/2,-d/2+0.12,{round:0.02,rough:0.4});
@@ -3344,23 +4018,76 @@ function bmBuildAdded(item){
     mug(g,-w/4,1.04,0,C.red);mug(g,w/4,1.04,0.08,C.blue);
     cyl(g,0.14,0.16,0.36,0xb08968,w/2-0.28,1.22,-d/4,{rough:0.4});
   }else if(item.kind==='glasswall'){
-    var gp=new THREE.Mesh(new THREE.PlaneGeometry(w,2.9),roomGlassMat);
-    gp.position.y=1.5;gp.renderOrder=5;g.add(gp);
-    box(g,w,0.12,0.1,0,{material:frameMat},0,2.98,0);
-    box(g,w,0.1,0.1,0,{material:frameMat},0,0.05,0);
+    /* same module as the solid wall: glass 0..2.6, cap to the shared
+       2.74 top, frames 0.12 deep, end posts fill the footprint depth
+       and sit INSIDE the footprint (were centred on ±w/2, protruding
+       0.045 into the neighbouring piece). */
+    var gp=new THREE.Mesh(new THREE.PlaneGeometry(w,2.6),roomGlassMat);
+    gp.position.y=1.3;gp.renderOrder=5;g.add(gp);
+    box(g,w,0.16,0.12,0,{material:frameMat},0,2.66,0);
+    box(g,w,0.18,0.12,0,{material:frameMat},0,0.09,0);
     box(g,w,0.07,0.07,0x63b18e,0,1.02,0,{rough:0.6});
-    [-w/2,0,w/2].forEach(function(px){box(g,0.09,3.0,0.09,0,{material:frameMat},px,1.5,0);});
+    box(g,0.09,2.6,0.09,0,{material:frameMat},0,1.3,0);
+    [-1,1].forEach(function(sx){
+      box(g,0.12,2.74,d,0,{material:frameMat},sx*(w/2-0.06),1.37,0);
+    });
   }else if(item.kind==='door'){
+    /* Hinged door leaf (animated by the door system): frame posts +
+       lintel stay fixed; each leaf hangs on a pivot group at its
+       hinge edge, panel + lever handles on both faces inside a flip
+       group (the right leaf of an adjacent double-door pair mirrors
+       so its hinge lands on the outer edge and handles meet at the
+       seam). A wide door (w>=1.5) is a double door: two leaves
+       hinged at both posts, handles at the centre seam. Closed is
+       the rest pose — catalogue thumbnails and the placement ghost
+       show the closed door, build rules are unchanged. */
     box(g,0.1,2.3,0.14,C.walnut,-w/2+0.05,1.15,0,{});
     box(g,0.1,2.3,0.14,C.walnut,w/2-0.05,1.15,0,{});
     box(g,w,0.12,0.14,C.walnut,0,2.34,0,{});
-    var dp2=box(g,w-0.16,2.24,0.06,0xd8a86a,-0.04,1.12,0.1,{round:0.02,rough:0.6});
-    dp2.rotation.y=0.5;
-    sph(g,0.05,C.gold,w/2-0.28,1.05,0.24,{metal:0.8,rough:0.3});
+    var doorLeaves=[];
+    function makeLeaf(hingeX,dir,leafW){
+      var pivot=new THREE.Group();pivot.position.set(hingeX,0,0);g.add(pivot);
+      var flip=new THREE.Group();pivot.add(flip);
+      box(flip,leafW,2.24,0.06,0xd8a86a,dir*leafW/2,1.12,0,
+        {round:0.02,rough:0.6});
+      [0.045,-0.045].forEach(function(off){
+        box(flip,leafW*0.68,0.78,0.02,0xc7945c,dir*leafW/2,1.62,off,
+          {round:0.015,rough:0.65});
+        box(flip,leafW*0.68,0.62,0.02,0xc7945c,dir*leafW/2,0.62,off,
+          {round:0.015,rough:0.65});
+      });
+      var handle=null;
+      [1,-1].forEach(function(face){
+        cyl(flip,0.028,0.028,0.07,C.gold,dir*(leafW-0.14),1.05,face*0.06,
+          {rx:Math.PI/2,metal:0.85,rough:0.25});
+        var lever=box(flip,0.2,0.035,0.035,C.gold,
+          dir*(leafW-0.24),1.05,face*0.1,{round:0.012,metal:0.85,rough:0.25});
+        if(!handle)handle=lever;
+      });
+      /* hinge barrels on the post edge */
+      [0.45,1.15,1.85].forEach(function(hy){
+        cyl(flip,0.032,0.032,0.16,C.walnut,0,hy,0,{metal:0.6,rough:0.4});
+      });
+      doorLeaves.push({pivot:pivot,flip:flip,dir:dir,leafW:leafW,
+        hingeX:hingeX,handle:handle,flipped:false});
+    }
+    if(w>=1.5){
+      var halfW=(w-0.16)/2;
+      makeLeaf(-w/2+0.08,1,halfW);
+      makeLeaf(w/2-0.08,-1,halfW);
+    }else{
+      makeLeaf(-w/2+0.08,1,w-0.16);
+    }
+    g.userData.doorLeaves=doorLeaves;
   }else if(item.kind==='pillar'){
-    cyl(g,w*0.42,w*0.48,3.1,0xf3e8cd,0,1.55,0,{rough:0.85,seg:18});
-    cyl(g,w*0.55,w*0.6,0.22,0x8fd0b2,0,3.0,0,{rough:0.8,seg:18});
-    cyl(g,w*0.58,w*0.62,0.24,0xb08968,0,0.12,0,{rough:0.8,seg:18});
+    /* square corner post: shaft inside the footprint, capital/base
+       exactly footprint-sized (the old round capital/base were
+       0.60/0.62 across on a 0.5 footprint and overlapped neighbours;
+       a round shaft also left curved gaps against wall ends).
+       Top 2.74 = shared structural height. */
+    box(g,w*0.88,2.6,d*0.88,0xf3e8cd,0,1.3,0,{round:0.03,rough:0.85});
+    box(g,w,0.16,d,0x8fd0b2,0,2.66,0,{round:0.02,rough:0.8});
+    box(g,w,0.18,d,0xb08968,0,0.09,0,{round:0.02,rough:0.8});
   }else if(item.kind==='stairs'){
     var nSt=Math.max(4,Math.round(d/0.42));
     for(var sti=0;sti<nSt;sti++)
@@ -3396,11 +4123,20 @@ function bmBuildAdded(item){
     sph(g,0.045,C.gold,-0.09,1.08,d/2+0.05,{metal:0.8,rough:0.3});
     sph(g,0.045,C.gold,0.09,1.08,d/2+0.05,{metal:0.8,rough:0.3});
   }else if(item.kind==='armchair'){
-    box(g,w,0.5,d,0xf2a65a,0,0.38,0,{round:0.1,rough:0.92});
-    box(g,w,0.85,0.28,0xf2a65a,0,0.88,d/2-0.14,{round:0.1,rough:0.92});
-    box(g,0.26,0.42,d,0xe08a3c,-w/2+0.13,0.72,0,{round:0.09,rough:0.92});
-    box(g,0.26,0.42,d,0xe08a3c,w/2-0.13,0.72,0,{round:0.09,rough:0.92});
-    box(g,w-0.56,0.18,d-0.4,0xf7c489,0,0.66,-0.04,{round:0.07,rough:0.95});
+    /* Leisure armchair: seat cushion top at exactly 0.63m
+       (seats.ts contract), back cushion, padded armrests, wooden
+       legs. Sitter faces local -z; footprint unchanged. */
+    box(g,w,0.42,d,0xf2a65a,0,0.33,0,{round:0.1,rough:0.92});
+    box(g,w,0.88,0.28,0xf2a65a,0,0.9,d/2-0.14,{round:0.1,rough:0.92});
+    var abc=box(g,w-0.5,0.58,0.16,0xf7c489,0,0.98,d/2-0.34,{round:0.07,rough:0.95});
+    abc.rotation.x=0.13;
+    [-1,1].forEach(function(sgn){
+      box(g,0.26,0.4,d,0xe08a3c,sgn*(w/2-0.13),0.7,0,{round:0.09,rough:0.92});
+      box(g,0.28,0.08,d*0.78,0xf7c489,sgn*(w/2-0.13),0.93,-0.04,{round:0.035,rough:0.95});
+      cyl(g,0.032,0.026,0.15,0x8a5a3b,sgn*(w/2-0.16),0.075,-d/2+0.16,{rough:0.6,seg:12});
+      cyl(g,0.032,0.026,0.15,0x8a5a3b,sgn*(w/2-0.16),0.075,d/2-0.16,{rough:0.6,seg:12});
+    });
+    box(g,w-0.56,0.17,d-0.42,0xf7c489,0,0.545,-0.05,{round:0.07,rough:0.95});
   }else if(item.kind==='piano'){
     box(g,w,0.62,d*0.72,0x2b2f36,0,0.72,-d*0.1,{round:0.05,rough:0.35});
     box(g,w,0.07,d*0.3,0xffffff,0,0.72,d*0.32,{round:0.02,rough:0.4});
@@ -3539,13 +4275,21 @@ function bmBuildAdded(item){
       sph(g,0.045,0,{material:jetMat,cast:false},
         Math.sin(fa+0.4)*fr*0.62,1.15-(fj%2)*0.3,Math.cos(fa+0.4)*fr*0.62,{});}
   }else if(item.kind==='bench'){
-    [-0.16,0,0.16].forEach(function(off){
-      box(g,w,0.07,0.13,0xc99a68,0,0.46,off*(d/0.5),{round:0.02,rough:0.7});});
-    [0.72,0.95].forEach(function(by){
-      box(g,w,0.13,0.05,0xc99a68,0,by,d/2-0.03,{round:0.02,rough:0.7});});
+    /* Leisure bench: rounded slats, seat top at exactly 0.50m
+       (seats.ts contract; one lockable slot per ~0.95m), curved
+       back slats, end armrests, cast-iron style legs. Sitter
+       faces local -z; footprint unchanged. */
+    [-0.17,-0.057,0.057,0.17].forEach(function(off){
+      box(g,w-0.08,0.07,0.095,0xc99a68,0,0.465,off*(d/0.5),{round:0.03,rough:0.7});});
+    [0.7,0.9,1.08].forEach(function(by,bi){
+      var bs=box(g,w-0.08,0.12,0.045,0xc99a68,0,by,d/2-0.04+bi*0.012,{round:0.02,rough:0.7});
+      bs.rotation.x=0.1;});
     [-1,1].forEach(function(sx){
-      box(g,0.09,0.46,d*0.9,0x5b4636,sx*(w/2-0.14),0.23,0,{rough:0.6});
-      box(g,0.09,0.62,0.07,0x5b4636,sx*(w/2-0.14),0.75,d/2-0.05,{rough:0.6});});
+      box(g,0.09,0.46,d*0.92,0x5b4636,sx*(w/2-0.13),0.23,0,{round:0.03,rough:0.55,metal:0.35});
+      box(g,0.09,0.68,0.07,0x5b4636,sx*(w/2-0.13),0.78,d/2-0.05,{round:0.03,rough:0.55,metal:0.35});
+      box(g,0.08,0.05,d*0.9,0xa9744f,sx*(w/2-0.13),0.68,-0.02,{round:0.02,rough:0.6});
+      cyl(g,0.026,0.03,0.2,0x5b4636,sx*(w/2-0.13),0.57,-d/2+0.1,{rough:0.55,metal:0.35,seg:12});
+    });
   }else if(item.kind==='cherry_tree'){
     var cts=Math.min(w,d)/2.5;
     cyl(g,0.15*cts,0.26*cts,1.7*cts,0x7a5240,0,0.85*cts,0,{rough:0.9});
@@ -3662,6 +4406,9 @@ function bmBuildAdded(item){
       roughness:0.45,metalness:0.25,side:THREE.DoubleSide});
     var pbulb=sph(g,0.1,0xffe2ae,0,2.52,0,{cast:false});
     pbulb.material=new THREE.MeshBasicMaterial({color:0xffe2ae});
+    if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',
+      bulbMat:pbulb.material,shadeMat:pshade.material,shadeEmissive:0.3,
+      intensity:26,distance:11,glowScale:1.8});
   }else if(item.kind==='sign'){
     [-1,1].forEach(function(sx){
       cyl(g,0.04,0.05,1.5,0x9a6b4a,sx*(w/2-0.18),0.75,0,{rough:0.7});});
@@ -3724,8 +4471,729 @@ function bmBuildAdded(item){
   }
   return g;
 }
+/* ---------- animated doors: hinge / handle / state machine ----------
+   Every real door leaf (build-mode 門 pieces, wide double doors,
+   adjacent door pairs, and the built-in glass room doors) is a door
+   GROUP with hinge + handle geometry and a
+   closed -> opening -> open -> closing state machine. A character
+   whose A* path crosses a doorway gets interaction waypoints spliced
+   into the queue: stop at the handle-aligned stand point, face the
+   handle, reach for it (arm bone override synced with the swing),
+   wait until the leaf is ~100 degrees open, walk through the middle,
+   and the door closes behind them. The leaf swings away from the
+   opener when the far arc is clear; if furniture blocks that arc it
+   swings toward the opener instead and the character steps back into
+   the hinge pocket (outside the swing arc) while it opens. A second
+   character queues: same direction follows through the open door,
+   opposite direction waits in the hinge pocket clear of the arc and
+   opens it their way once it has closed. The door never closes (or
+   swings) into a person: anyone in the doorway zone holds it open,
+   anyone in the swing arc pauses it and is stepped aside. Timeouts
+   reset a door whose opener vanished (new command, layout edit,
+   deleted destination) back to closed once the doorway is clear. */
+var DOOR_FULL=1.75; /* ~100 degrees */
+var doorGroups={},doorGroupList=[];
+actors.ceo.who='ceo';actors.coo.who='coo';
+if(actors.vivy)actors.vivy.who='vivy';
+function allActors(){
+  return [actors.ceo,actors.coo,actors.vivy].filter(Boolean);}
+allActors().forEach(function(a){
+  a.doorReach=0;a.doorReachTarget=0;a.doorStepAside=null;a.doorWait=null;
+});
+function doorApplyAngle(grp){
+  grp.leaves.forEach(function(L){
+    L.pivot.rotation.y=L.closed+(-grp.swingSide*L.dirSign)*grp.angle;
+  });
+}
+function doorZoneOccupied(grp){
+  return allActors().some(function(a){
+    var dx=a.g.position.x-grp.centre.x,dz=a.g.position.z-grp.centre.z;
+    var along=dx*grp.u.x+dz*grp.u.z,nd=dx*grp.n.x+dz*grp.n.z;
+    return Math.abs(along)<grp.span/2+0.15&&Math.abs(nd)<0.72;
+  });
+}
+function doorArcBlocker(grp){
+  if(!grp.swingSide)return null;
+  var found=null;
+  allActors().forEach(function(a){
+    if(found||grp.holders[a.who])return;
+    grp.leaves.forEach(function(L){
+      if(found)return;
+      var vx=a.g.position.x-L.hinge.x,vz=a.g.position.z-L.hinge.z;
+      var r=Math.hypot(vx,vz);
+      if(r<0.12||r>L.leafW+0.22)return;
+      var dirx=grp.u.x*L.dirSign,dirz=grp.u.z*L.dirSign;
+      var ang=Math.atan2(grp.swingSide*(vx*grp.n.x+vz*grp.n.z),
+        vx*dirx+vz*dirz);
+      if(ang>-0.15&&ang<DOOR_FULL+0.15)found=a;
+    });
+  });
+  return found;
+}
+function doorStepAside(a,grp){
+  if(a.doorStepAside&&a.doorStepAside.gid===grp.id)return;
+  var dx=a.g.position.x-grp.centre.x,dz=a.g.position.z-grp.centre.z;
+  var side=(dx*grp.n.x+dz*grp.n.z)>=0?1:-1;
+  /* pocket beyond the nearest hinge, beside the wall: outside the
+     swing sector (angle from hinge >100 degrees) */
+  var leaf=grp.leaves[0],best=1e9;
+  grp.leaves.forEach(function(L){
+    var d=Math.hypot(a.g.position.x-L.hinge.x,a.g.position.z-L.hinge.z);
+    if(d<best){best=d;leaf=L;}
+  });
+  var px=leaf.hinge.x-grp.u.x*leaf.dirSign*0.55+grp.n.x*side*0.62;
+  var pz=leaf.hinge.z-grp.u.z*leaf.dirSign*0.55+grp.n.z*side*0.62;
+  var head=a.queue[0];
+  a.doorStepAside={x:px,z:pz,gid:grp.id,side:side,
+    forWaiter:!!(head&&head.door&&head.door.gid===grp.id)};
+}
+function doorWaiterNear(grp){
+  return allActors().some(function(a){
+    var head=a.queue[0];
+    if(!head||!head.door||head.door.gid!==grp.id)return false;
+    if(head.door.phase!=='stand')return false;
+    if(head.door.side!==-grp.swingSide)return false;
+    return Math.hypot(head[0]-a.g.position.x,head[1]-a.g.position.z)<0.45;
+  });
+}
+function doorSyncFromLayout(){
+  var doors=[];
+  bmItems.forEach(function(item){
+    if(item.kind!=='door'||item.hidden)return;
+    var rec=bmAddedGroups[item.id];
+    if(!rec||!rec.group.userData.doorLeaves)return;
+    var th=(item.rot||0)*Math.PI/180;
+    var u={x:Math.cos(th),z:-Math.sin(th)};
+    doors.push({id:item.id,item:item,build:true,
+      centre:{x:item.x,z:item.z},u:u,n:{x:-u.z,z:u.x},span:item.w,
+      handleAlong:rec.group.userData.doorLeaves.length>1?0:item.w/2-0.22,
+      srcLeaves:rec.group.userData.doorLeaves,pair:null,pairAlong:0});
+  });
+  /* adjacent single doors in one wall plane = a double-door pair */
+  for(var i=0;i<doors.length;i++)for(var j=i+1;j<doors.length;j++){
+    var d1=doors[i],d2=doors[j];
+    if(d1.pair||d2.pair)continue;
+    if(d1.srcLeaves.length>1||d2.srcLeaves.length>1)continue;
+    if(Math.abs(d1.u.x*d2.u.x+d1.u.z*d2.u.z)<0.98)continue;
+    var dcx=d2.centre.x-d1.centre.x,dcz=d2.centre.z-d1.centre.z;
+    if(Math.abs(dcx*d1.n.x+dcz*d1.n.z)>0.35)continue;
+    var along=dcx*d1.u.x+dcz*d1.u.z;
+    if(Math.abs(Math.abs(along)-(d1.span+d2.span)/2)>0.5)continue;
+    d1.pair=d2;d2.pair=d1;d1.pairAlong=along;d2.pairAlong=-along;
+  }
+  /* right leaf of a pair mirrors: hinge on the outer post, handle at
+     the centre seam; unpairing restores the standard left hinge */
+  doors.forEach(function(d){
+    if(d.srcLeaves.length!==1)return;
+    var L=d.srcLeaves[0],w=d.item.w;
+    var wantFlip=!!(d.pair&&d.pairAlong<0);
+    L.pivot.position.x=wantFlip?w/2-0.08:-w/2+0.08;
+    L.flip.scale.x=wantFlip?-1:1;
+    L.flipped=wantFlip;
+    d.handleAlong=wantFlip?-(w/2-0.22):w/2-0.22;
+    d.leaves=[{pivot:L.pivot,closed:0,dirSign:wantFlip?-1:1,
+      hinge:{x:d.centre.x+d.u.x*L.pivot.position.x,
+             z:d.centre.z+d.u.z*L.pivot.position.x},
+      leafW:L.leafW}];
+  });
+  doors.forEach(function(d){
+    if(d.leaves)return; /* wide double door: leaves as built */
+    d.leaves=d.srcLeaves.map(function(L){
+      return{pivot:L.pivot,closed:0,dirSign:L.dir,
+        hinge:{x:d.centre.x+d.u.x*L.hingeX,z:d.centre.z+d.u.z*L.hingeX},
+        leafW:L.leafW};
+    });
+  });
+  /* built-in glass room doors, measured in world space (rooms can be
+     moved / rotated / resized in build mode) */
+  var existOf=function(parts){
+    return parts===ceoRoomParts?'ceoRoom'
+      :parts===coffeeRoomParts?'coffeeRoom'
+      :parts===pantryParts?'pantryRoom':null;
+  };
+  var visibleBuiltin=[];
+  builtinDoors.forEach(function(bd,idx){
+    var exist=bd.exist||existOf(bd.parts);
+    if(!exist)return;
+    var item=null;
+    bmItems.forEach(function(it){
+      if(it.exist===exist&&it.kind==='room')item=it;});
+    if(!item||item.hidden)return;
+    visibleBuiltin.push({bd:bd,idx:idx,exist:exist});
+  });
+  if(visibleBuiltin.length){
+    visibleBuiltin.forEach(function(v){v.bd.pivot.rotation.y=v.bd.closed;});
+    office.updateMatrixWorld(true);
+    visibleBuiltin.forEach(function(v){
+      var hp=new THREE.Vector3(),tp=new THREE.Vector3();
+      v.bd.pivot.getWorldPosition(hp);
+      v.bd.handle.getWorldPosition(tp);
+      var dx=tp.x-hp.x,dz=tp.z-hp.z,dist=Math.hypot(dx,dz);
+      if(dist<0.1)return;
+      var u={x:dx/dist,z:dz/dist},leafW=dist+0.18;
+      doors.push({id:'builtin:'+v.exist+':'+v.idx,build:false,pair:null,
+        centre:{x:hp.x+u.x*leafW/2,z:hp.z+u.z*leafW/2},
+        u:u,n:{x:-u.z,z:u.x},span:leafW,handleAlong:leafW/2-0.18,
+        leaves:[{pivot:v.bd.pivot,closed:v.bd.closed,dirSign:1,
+          hinge:{x:hp.x,z:hp.z},leafW:leafW}]});
+    });
+  }
+  var groups={},list=[];
+  doors.forEach(function(d){
+    var key=d.pair?[d.id,d.pair.id].sort().join('+'):d.id;
+    if(groups[key])return;
+    var members=d.pair?[d,d.pair]:[d];
+    var u=members[0].u,n=members[0].n;
+    var centre={x:0,z:0};
+    members.forEach(function(m){centre.x+=m.centre.x;centre.z+=m.centre.z;});
+    centre.x/=members.length;centre.z/=members.length;
+    var lo=1e9,hi=-1e9,handleSum=0,leaves=[];
+    members.forEach(function(m){
+      var flip=(m.u.x*u.x+m.u.z*u.z)<0?-1:1;
+      var off=(m.centre.x-centre.x)*u.x+(m.centre.z-centre.z)*u.z;
+      lo=Math.min(lo,off-m.span/2);hi=Math.max(hi,off+m.span/2);
+      handleSum+=off+flip*m.handleAlong;
+      m.leaves.forEach(function(L){
+        leaves.push({pivot:L.pivot,closed:L.closed,
+          dirSign:L.dirSign*flip,hinge:L.hinge,leafW:L.leafW});
+      });
+    });
+    var grp=doorGroups[key]||{id:key,state:'closed',angle:0,swingSide:0,
+      holders:{},stateSince:performance.now(),holdSince:0,blockedSince:0};
+    var moved=grp.centre&&(Math.hypot(centre.x-grp.centre.x,
+      centre.z-grp.centre.z)>0.35
+      ||(grp.u&&(u.x*grp.u.x+u.z*grp.u.z)<0.98));
+    grp.centre=centre;grp.u=u;grp.n=n;grp.span=hi-lo;
+    grp.handleAlong=handleSum/members.length;grp.leaves=leaves;
+    grp.double=members.length>1||leaves.length>1;
+    if(moved){
+      /* layout edit moved the door: drop holders; reset closed unless
+         someone is standing in the new doorway (never close on them) */
+      grp.holders={};
+      if(doorZoneOccupied(grp)){grp.state='open';grp.angle=DOOR_FULL;
+        if(!grp.swingSide)grp.swingSide=1;}
+      else{grp.state='closed';grp.angle=0;grp.swingSide=0;}
+      grp.stateSince=performance.now();grp.holdSince=0;
+    }
+    groups[key]=grp;list.push(grp);
+    doorApplyAngle(grp);
+  });
+  doorGroups=groups;doorGroupList=list;
+}
+function doorArcBlocked(grp,swing,colliders){
+  var blocked=false;
+  grp.leaves.forEach(function(L){
+    [0.35,0.9,1.4,1.75].forEach(function(ang){
+      [0.45,0.75,1.0].forEach(function(rf){
+        if(blocked)return;
+        var r=L.leafW*rf;
+        var px=L.hinge.x+grp.u.x*L.dirSign*Math.cos(ang)*r
+          +grp.n.x*swing*Math.sin(ang)*r;
+        var pz=L.hinge.z+grp.u.z*L.dirSign*Math.cos(ang)*r
+          +grp.n.z*swing*Math.sin(ang)*r;
+        colliders.forEach(function(c){
+          if(!blocked&&bmPointInRect(px,pz,c,0.02))blocked=true;
+        });
+      });
+    });
+  });
+  return blocked;
+}
+function doorPlanPoints(grp,side,colliders){
+  var s=side,u=grp.u,n=grp.n,c=grp.centre;
+  var handleAlong=Math.max(-grp.span/2+0.2,
+    Math.min(grp.span/2-0.2,grp.handleAlong));
+  var standU=Math.abs(handleAlong)<0.15?0
+    :handleAlong-Math.sign(handleAlong)*0.1;
+  var handle=[c.x+u.x*handleAlong+n.x*s*0.1,
+              c.z+u.z*handleAlong+n.z*s*0.1];
+  /* swing away from the opener unless furniture blocks that arc */
+  var swing=-s;
+  if(doorArcBlocked(grp,swing,colliders)
+    &&!doorArcBlocked(grp,s,colliders))swing=s;
+  function pt(along,nd,phase){
+    var p=[c.x+u.x*along+n.x*nd,c.z+u.z*along+n.z*nd];
+    p.door={gid:grp.id,phase:phase,side:s,swing:swing,handle:handle};
+    return p;
+  }
+  var pts=[pt(standU,s*0.62,'stand')];
+  if(swing===s){
+    /* leaf swings toward the opener: reach, then step back into the
+       hinge pocket and walk around the leaf tip, clear of the arc */
+    var leaf=grp.leaves[0];
+    grp.leaves.forEach(function(L){
+      var la=(L.hinge.x-c.x)*u.x+(L.hinge.z-c.z)*u.z;
+      var ca=(leaf.hinge.x-c.x)*u.x+(leaf.hinge.z-c.z)*u.z;
+      if(la<ca)leaf=L;
+    });
+    var hingeAlong=(leaf.hinge.x-c.x)*u.x+(leaf.hinge.z-c.z)*u.z;
+    var pocketAlong=hingeAlong-leaf.dirSign*0.55;
+    pts.push(pt(pocketAlong,s*0.62,'yield'));
+    pts.push(pt(pocketAlong,s*(leaf.leafW+0.55),'pass'));
+    pts.push(pt(standU,s*0.85,'pass'));
+  }
+  pts.push(pt(0,s*0.05,'pass'));
+  pts.push(pt(0,-s*0.85,'exit'));
+  return pts;
+}
+/* Splice door interactions into an A* path wherever a segment crosses
+   a doorway threshold. One interaction per door per queue. */
+function doorPlanInsert(path,colliders,actor){
+  if(!doorGroupList.length||path.length<2)return path;
+  var out=[path[0]],used={};
+  for(var i=0;i+1<path.length;i++){
+    var p=path[i],q=path[i+1],crossings=[];
+    doorGroupList.forEach(function(grp){
+      if(used[grp.id])return;
+      var px=actor.g.position.x-grp.centre.x;
+      var pz=actor.g.position.z-grp.centre.z;
+      if(grp.holders[actor.who]
+        &&((px*grp.n.x+pz*grp.n.z)*grp.holders[actor.who]<0
+          ||Math.hypot(px,pz)<0.55))return; /* already passing through */
+      var d1=(p[0]-grp.centre.x)*grp.n.x+(p[1]-grp.centre.z)*grp.n.z;
+      var d2=(q[0]-grp.centre.x)*grp.n.x+(q[1]-grp.centre.z)*grp.n.z;
+      if(!d1||!d2||(d1>0)===(d2>0))return;
+      var t=d1/(d1-d2);
+      var cx=p[0]+(q[0]-p[0])*t,cz=p[1]+(q[1]-p[1])*t;
+      var along=(cx-grp.centre.x)*grp.u.x+(cz-grp.centre.z)*grp.u.z;
+      if(Math.abs(along)>grp.span/2+0.18)return;
+      if(Math.hypot(p[0]-grp.centre.x,p[1]-grp.centre.z)<0.55)return;
+      crossings.push({grp:grp,t:t,side:d1>0?1:-1});
+    });
+    crossings.sort(function(a,b){return a.t-b.t;});
+    crossings.forEach(function(cr){
+      used[cr.grp.id]=true;
+      doorPlanPoints(cr.grp,cr.side,colliders).forEach(function(pt){
+        out.push(pt);
+      });
+    });
+    out.push(q);
+  }
+  return out;
+}
+/* At the stand point: claim the door / join a follow-through / wait.
+   Returns 'go' when the character may proceed past the stand point. */
+function doorEngageInner(a,meta){
+  var grp=doorGroups[meta.gid];
+  if(!grp)return 'go'; /* door deleted while queueing: walk through */
+  a.faceYaw=Math.atan2(meta.handle[0]-a.g.position.x,
+    meta.handle[1]-a.g.position.z);
+  a.doorWait=meta.gid;
+  if(grp.holders[a.who]){
+    if(meta.swing===meta.side&&grp.angle>0.1)return 'go'; /* step back */
+    return grp.angle>=DOOR_FULL-0.02?'go':'wait';
+  }
+  if(grp.state==='open'||grp.state==='opening'){
+    if(grp.swingSide===-meta.side&&grp.angle>1.35){
+      grp.holders[a.who]=meta.side; /* follow through the open door */
+      return 'go';
+    }
+    return 'wait'; /* leaf on my side: queue in the pocket */
+  }
+  if(grp.state==='closing')return 'wait';
+  if(Object.keys(grp.holders).length)return 'wait';
+  grp.holders[a.who]=meta.side;
+  grp.swingSide=meta.swing;
+  grp.state='opening';grp.stateSince=performance.now();grp.holdSince=0;
+  return 'wait';
+}
+/* Stand-point wrapper: first arrival at a handle starts a logged
+   door session (stand coordinates + reach/angle peak tracking);
+   the state machine itself is doorEngageInner above. */
+function doorEngage(a,meta){
+  var grp=doorGroups[meta.gid];
+  if(grp&&!meta._standLogged){
+    meta._standLogged=true;
+    grp._logActors=grp._logActors||{};grp._logActors[a.who]=true;
+    if(a._doorSession&&a._doorSession.gid!==grp.id){
+      /* previous crossing abandoned before pass: its peaks still go
+         out now, and it must not claim a later 'closed' */
+      var oldGrp=doorGroups[a._doorSession.gid];
+      doorSessionFlushPeaks(a,oldGrp);
+      if(oldGrp&&oldGrp._logActors)delete oldGrp._logActors[a.who];
+      a._doorSession=null;
+    }
+    a._doorSession={gid:grp.id,
+      reachPeak:a.doorReach||0,reachAt:new Date().toISOString(),
+      reachX:a.g.position.x,reachZ:a.g.position.z,
+      reachAngle:grp.angle*180/Math.PI,
+      anglePeak:grp.angle,angleAt:new Date().toISOString(),
+      angleX:a.g.position.x,angleZ:a.g.position.z,
+      angleReach:a.doorReach||0,flushed:false};
+    doorEmit(a,'stand',grp);
+  }
+  return doorEngageInner(a,meta);
+}
+function doorPassComplete(meta,who){
+  var grp=doorGroups[meta.gid];
+  if(grp){
+    delete grp.holders[who];
+    grp._logActors=grp._logActors||{};grp._logActors[who]=true;
+    /* only someone who actually passed may claim the 'closed' phase:
+       a stander waiting on the far side when the leaf latches must
+       not emit a premature closed (which also used to let the server
+       dedupe window swallow their real closed after they crossed) */
+    grp._passedActors=grp._passedActors||{};
+    grp._passedActors[who]=true;
+    var a=actors[who];
+    if(a){
+      doorSessionFlushPeaks(a,grp);
+      doorEmit(a,'pass',grp);
+      a._doorSession=null;
+    }
+  }
+}
+/* Door transition log (verification evidence): every state change is
+   recorded with a wall-clock timestamp, the leaf angle at that
+   moment, all three characters' world coordinates and doorReach.
+   Read it with window.__officeDoorLog(); pass 'clear' to reset. */
+var doorLog=[];
+window.__officeDoorLog=function(arg){
+  if(arg==='clear'){doorLog.length=0;return[];}
+  return doorLog.slice();
+};
+/* Server door log (CEO consensus 2026-12-30): every real door phase
+   is written to the append-only recordDoorEvents action IMMEDIATELY
+   as it happens, so a crossing can be read back with getDoorLog
+   without a page probe. Events: stand (stopped at handle),
+   reach_peak (doorReach maximum during the session, stamped at the
+   peak instant), door_peak (leaf angle maximum), pass (exit
+   waypoint reached), closed (latched shut behind them).
+   Why immediate, not batched (2026-12-30 root cause): the old 800ms
+   batch + peaks deferred until pass meant only 'stand' ever reached
+   the server (1/5 in the live log) — any interruption after stand
+   (page closed/backgrounded, queue replaced by a new command,
+   presence heartbeat stale) silently dropped the other four phases,
+   and a failed flush was fire-and-forget with no retry. Now each
+   phase flushes on emit (serialized so order is preserved), peaks
+   flush as soon as the leaf is fully open for a holder (or when a
+   session is abandoned), and a failed/stale-presence write requeues
+   and retries instead of vanishing. No bridge (simulation checks)
+   keeps the queue in memory for the check script to read. */
+var doorEventQueue=[],doorEventTimer=null,doorEventInFlight=false;
+function doorEmit(a,event,grp,at,x,z,reach,angleDeg){
+  doorEventQueue.push({
+    actor:a.who,event:event,
+    x:Math.round((x!==undefined?x:a.g.position.x)*100)/100,
+    z:Math.round((z!==undefined?z:a.g.position.z)*100)/100,
+    doorReach:Math.round((reach!==undefined?reach:(a.doorReach||0))*1000)/1000,
+    doorId:String(grp.id),
+    angleDeg:Math.round((angleDeg!==undefined?angleDeg
+      :grp.angle*180/Math.PI)*10)/10,
+    clientAt:at||new Date().toISOString()});
+  if(doorEventQueue.length>60)
+    doorEventQueue.splice(0,doorEventQueue.length-60);
+  doorEventFlush();
+}
+function doorEventRetryLater(){
+  if(!doorEventTimer&&typeof setTimeout==='function')
+    doorEventTimer=setTimeout(function(){
+      doorEventTimer=null;doorEventFlush();
+    },2000);
+}
+function doorEventFlush(){
+  if(doorEventInFlight||!doorEventQueue.length)return;
+  if(typeof window==='undefined'||!window.__officeRecordDoorEvents)
+    return; /* no bridge: simulation checks read the queue directly */
+  var batch=doorEventQueue.splice(0,doorEventQueue.length);
+  doorEventInFlight=true;
+  var settle=function(ok){
+    doorEventInFlight=false;
+    if(!ok){
+      /* failed write or stale presence: put the phases back at the
+         front and retry — never drop a phase silently */
+      doorEventQueue=batch.concat(doorEventQueue);
+      doorEventRetryLater();
+      return;
+    }
+    if(doorEventQueue.length)doorEventFlush();
+  };
+  try{
+    var p=window.__officeRecordDoorEvents(batch);
+    if(p&&typeof p.then==='function')
+      p.then(function(r){settle(!r||r.ok!==false);},
+             function(){settle(false);});
+    else settle(true);
+  }catch(err){settle(false);}
+}
+/* Last chance on page hide/close: start the write now rather than
+   leaving phases queued in a dying page. */
+if(typeof document!=='undefined'&&document.addEventListener){
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='hidden')doorEventFlush();
+  });
+  if(typeof window!=='undefined'&&window.addEventListener)
+    window.addEventListener('pagehide',function(){doorEventFlush();});
+}
+function doorSessionFlushPeaks(a,grp){
+  var s=a._doorSession;
+  if(!s||s.flushed)return;
+  s.flushed=true;
+  if(!grp)grp={id:s.gid,angle:s.anglePeak};
+  doorEmit(a,'reach_peak',grp,s.reachAt,s.reachX,s.reachZ,s.reachPeak,
+    s.reachAngle);
+  doorEmit(a,'door_peak',grp,s.angleAt,s.angleX,s.angleZ,s.angleReach,
+    s.anglePeak*180/Math.PI);
+}
+function updateDoors(dt){
+  var now=performance.now();
+  doorGroupList.forEach(function(grp){
+    Object.keys(grp.holders).forEach(function(who){
+      var a=actors[who];
+      var engaged=a.queue.some(function(pt){
+        return pt.door&&pt.door.gid===grp.id;});
+      if(!engaged)delete grp.holders[who]; /* plan changed: release */
+    });
+    var holderCount=Object.keys(grp.holders).length;
+    var zone=doorZoneOccupied(grp);
+    var blocker=doorArcBlocker(grp);
+    if(grp.state==='opening'){
+      if(blocker){
+        doorStepAside(blocker,grp);
+        if(!grp.blockedSince)grp.blockedSince=now;
+      }else grp.blockedSince=0;
+      var cap=DOOR_FULL;
+      Object.keys(grp.holders).forEach(function(who){
+        var head=actors[who].queue[0];
+        if(head&&head.door&&head.door.gid===grp.id
+          &&head.door.phase==='yield')cap=Math.min(cap,0.45);
+      });
+      if(!blocker&&grp.angle<cap){
+        var ease=0.45+0.55*Math.sin(Math.PI
+          *Math.min(1,grp.angle/DOOR_FULL));
+        grp.angle=Math.min(cap,grp.angle+dt*2.0*ease);
+        if(grp.angle>=DOOR_FULL-0.005){
+          grp.angle=DOOR_FULL;grp.state='open';grp.stateSince=now;
+        }
+      }
+      if(!holderCount&&now-grp.stateSince>2500){
+        grp.state='closing';grp.stateSince=now; /* timeout reset */
+      }
+    }else if(grp.state==='open'){
+      /* leaf is static while open: only a waiter whose stand point
+         sits in the arc must pocket; someone who just passed through
+         walks out of the arc on their own */
+      if(blocker){
+        var bHead=blocker.queue[0];
+        if(bHead&&bHead.door&&bHead.door.gid===grp.id)
+          doorStepAside(blocker,grp);
+      }
+      if(holderCount)grp.holdSince=0;
+      else{
+        if(!grp.holdSince)grp.holdSince=now;
+        if(!zone&&!doorWaiterNear(grp)
+          &&(now-grp.holdSince>450||now-grp.stateSince>12000)){
+          grp.state='closing';grp.stateSince=now;
+        }
+      }
+    }else if(grp.state==='closing'){
+      if(zone){
+        grp.state='open';grp.stateSince=now;grp.holdSince=0;
+      }else if(blocker){
+        /* pause: never swing into them; if they linger in the arc
+           (destination just past the door), step them aside */
+        if(!grp.blockedSince)grp.blockedSince=now;
+        if(now-grp.blockedSince>2500)doorStepAside(blocker,grp);
+      }else{
+        grp.blockedSince=0;
+        grp.angle=Math.max(0,grp.angle-dt*1.7);
+        if(grp.angle<=0.005){
+          grp.angle=0;grp.state='closed';grp.swingSide=0;
+          grp.holders={};grp.stateSince=now;
+        }
+      }
+    }
+    doorApplyAngle(grp);
+    if(grp._loggedState===undefined)grp._loggedState=grp.state;
+    else if(grp._loggedState!==grp.state){
+      doorLog.push({at:new Date().toISOString(),tMs:Math.round(now),
+        door:grp.id,from:grp._loggedState,to:grp.state,
+        angleDeg:Math.round(grp.angle*180/Math.PI),
+        holders:Object.keys(grp.holders),
+        ceo:[Math.round(actors.ceo.g.position.x*100)/100,
+          Math.round(actors.ceo.g.position.z*100)/100],
+        coo:[Math.round(actors.coo.g.position.x*100)/100,
+          Math.round(actors.coo.g.position.z*100)/100],
+        vivy:[Math.round(actors.vivy.g.position.x*100)/100,
+          Math.round(actors.vivy.g.position.z*100)/100],
+        reach:{ceo:Math.round((actors.ceo.doorReach||0)*100)/100,
+          coo:Math.round((actors.coo.doorReach||0)*100)/100,
+          vivy:Math.round((actors.vivy.doorReach||0)*100)/100}});
+      if(doorLog.length>300)doorLog.splice(0,doorLog.length-300);
+      if(grp.state==='closed'&&grp._passedActors){
+        Object.keys(grp._passedActors).forEach(function(who){
+          if(actors[who])doorEmit(actors[who],'closed',grp);
+        });
+        grp._passedActors={};grp._logActors={};
+      }
+      grp._loggedState=grp.state;
+    }
+  });
+  /* doorReach drives CEO/COO/Vivy arm bones alike:
+     every actor, or Vivy stops at handles without ever reaching */
+  allActors().forEach(function(a){
+    if(a.doorStepAside&&!doorGroups[a.doorStepAside.gid])
+      a.doorStepAside=null;
+    var head=a.queue[0],target=0;
+    if(head&&head.door){
+      var d=Math.hypot(head[0]-a.g.position.x,head[1]-a.g.position.z);
+      if(head.door.phase==='stand'&&d<0.4)target=1;
+      else if(head.door.phase==='yield')target=0.85;
+      else if(head.door.phase==='pass')target=0.5;
+      else if(head.door.phase==='exit')target=0.35;
+    }
+    a.doorReachTarget=target;
+    var want=a.doorReachOverride!==undefined?a.doorReachOverride:target;
+    a.doorReach+=(want-a.doorReach)*Math.min(1,dt*5);
+    if(!head||!head.door)a.doorWait=null;
+    /* peak tracking for the server door log session */
+    var sess=a._doorSession;
+    if(sess&&!sess.flushed){
+      var sgrp=doorGroups[sess.gid];
+      if(sgrp){
+        var nowIso=null;
+        if(a.doorReach>sess.reachPeak){
+          sess.reachPeak=a.doorReach;
+          sess.reachAt=nowIso=new Date().toISOString();
+          sess.reachX=a.g.position.x;sess.reachZ=a.g.position.z;
+          sess.reachAngle=sgrp.angle*180/Math.PI;
+        }
+        if(sgrp.angle>sess.anglePeak){
+          sess.anglePeak=sgrp.angle;
+          sess.angleAt=nowIso||new Date().toISOString();
+          sess.angleX=a.g.position.x;sess.angleZ=a.g.position.z;
+          sess.angleReach=a.doorReach;
+        }
+      }
+    }
+    /* Flush peaks as soon as they are final instead of waiting for
+       pass: once the leaf is fully open for a holder, reach only
+       decays from here, so both peaks are settled. A waiter on the
+       far side is not a holder and keeps tracking. If the plan was
+       replaced mid-crossing (no door waypoints left), the session is
+       abandoned: peaks still go out immediately, but no pass/closed
+       is claimed for a crossing that never happened. */
+    if(sess){
+      var grp2=doorGroups[sess.gid];
+      var engaged=a.queue.some(function(pt){
+        return pt.door&&pt.door.gid===sess.gid;});
+      if(!engaged){
+        doorSessionFlushPeaks(a,grp2);
+        if(grp2&&grp2._logActors)delete grp2._logActors[a.who];
+        a._doorSession=null;
+      }else if(!sess.flushed&&grp2&&grp2.state==='open'
+        &&grp2.holders[a.who]!==undefined){
+        doorSessionFlushPeaks(a,grp2);
+      }
+    }
+  });
+}
+window.__officeDoorDebug=function(){
+  function handPos(state){
+    if(!state.handR)return null;
+    var v=new THREE.Vector3();
+    state.handR.getWorldPosition(v);
+    return[Math.round(v.x*100)/100,Math.round(v.y*100)/100,
+      Math.round(v.z*100)/100];
+  }
+  return{
+    doors:doorGroupList.map(function(g){
+      return{id:g.id,state:g.state,
+        angleDeg:Math.round(g.angle*180/Math.PI),
+        swingSide:g.swingSide,double:!!g.double,
+        centre:[Math.round(g.centre.x*100)/100,
+          Math.round(g.centre.z*100)/100],
+        span:Math.round(g.span*100)/100,
+        holders:Object.keys(g.holders)};
+    }),
+    ceo:{x:Math.round(actors.ceo.g.position.x*100)/100,
+      z:Math.round(actors.ceo.g.position.z*100)/100,
+      queue:actors.ceo.queue.length,reach:actors.ceo.doorReach,
+      hand:handPos(ceoGlb),wait:actors.ceo.doorWait,
+      stepAside:!!actors.ceo.doorStepAside},
+    coo:{x:Math.round(actors.coo.g.position.x*100)/100,
+      z:Math.round(actors.coo.g.position.z*100)/100,
+      queue:actors.coo.queue.length,reach:actors.coo.doorReach,
+      hand:handPos(glbState),wait:actors.coo.doorWait,
+      stepAside:!!actors.coo.doorStepAside},
+    vivy:{x:Math.round(actors.vivy.g.position.x*100)/100,
+      z:Math.round(actors.vivy.g.position.z*100)/100,
+      queue:actors.vivy.queue.length,reach:actors.vivy.doorReach,
+      hand:handPos(vivyGlb),wait:actors.vivy.doorWait,
+      stepAside:!!actors.vivy.doorStepAside}
+  };
+};
+window.__officeDoorGo=function(who,x,z){
+  executeCharCommand(who,'goto',x,z);
+};
+window.__officeReachTest=function(who,v){
+  var a=actors[who]||actors.coo;
+  if(v===null||v===undefined)delete a.doorReachOverride;
+  else a.doorReachOverride=v;
+};
+/* ---------- soft contact (blob) shadows under placed pieces ----------
+   Purely visual grounding so furniture reads against the floor on
+   desktop/tablet/mobile, on top of the existing directional shadow
+   map (kept as-is). One shared radial-gradient texture, one shared
+   unit plane geometry and one shared material for every blob; a
+   fixed pool (cap 220) is re-synced in bmApplyToScene only — no
+   per-item lights, no per-frame work, no item size/position/layout
+   change: each blob is the item footprint scaled by 1.12 + 0.18m.
+   Structural/flat/wall-hung kinds are excluded (walls, glass, doors,
+   floors, rug, curtain, pendant, painting/mirror/clock/sign, room):
+   they already cast/receive real shadows and a blob would only
+   smear. Hidden pieces get no blob. */
+var CONTACT_SHADOW_CAP=220,CONTACT_SHADOW_OPACITY=0.2;
+var CONTACT_SHADOW_SKIP={room:1,wall:1,doorwall:1,glasswall:1,door:1,
+  pillar:1,stairs:1,railing:1,curtain:1,rug:1,pendant_light:1,
+  painting:1,mirror:1,clock:1,sign:1,decor:1};
+var contactShadowGroup=new THREE.Group();
+contactShadowGroup.name='contactShadows';office.add(contactShadowGroup);
+var contactShadowPool=[];
+(function buildContactShadowPool(){
+  var tex=canvasTex(128,128,function(ctx,w,h){
+    var g=ctx.createRadialGradient(w/2,h/2,4,w/2,h/2,w/2);
+    g.addColorStop(0,'rgba(43,32,24,0.85)');
+    g.addColorStop(0.55,'rgba(43,32,24,0.45)');
+    g.addColorStop(1,'rgba(43,32,24,0)');
+    ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+  }).tex;
+  var geo=new THREE.PlaneGeometry(1,1);
+  var material=new THREE.MeshBasicMaterial({map:tex,transparent:true,
+    opacity:CONTACT_SHADOW_OPACITY,depthWrite:false});
+  for(var i=0;i<CONTACT_SHADOW_CAP;i++){
+    var m=new THREE.Mesh(geo,material);
+    m.rotation.x=-Math.PI/2;m.renderOrder=1;
+    m.castShadow=false;m.receiveShadow=false;m.visible=false;
+    m.userData.contactShadow=true;
+    m.raycast=function(){}; /* never intercept build-mode picks */
+    contactShadowGroup.add(m);contactShadowPool.push(m);
+  }
+})();
+function bmSyncContactShadows(){
+  var n=0;
+  for(var i=0;i<bmItems.length&&n<CONTACT_SHADOW_CAP;i++){
+    var item=bmItems[i];
+    if(item.hidden||CONTACT_SHADOW_SKIP[item.kind]||bmIsFloorKind(item.kind))
+      continue;
+    var m=contactShadowPool[n++];
+    m.visible=true;
+    /* y just above floor tiles/rugs (top ≈0.05) so the blob is never
+       buried, still under every furniture base */
+    m.position.set(item.x,bmGroundY(item.x,item.z)+0.06,item.z);
+    m.rotation.z=item.rot*Math.PI/180; /* plane rotX=-90: local x -> item local +x */
+    m.scale.set(item.w*1.12+0.18,item.d*1.12+0.18,1);
+  }
+  for(var j=n;j<CONTACT_SHADOW_CAP;j++)contactShadowPool[j].visible=false;
+  contactShadowGroup.userData.active=n;
+}
+window.__officeContactShadowDebug=function(){
+  return{cap:CONTACT_SHADOW_CAP,opacity:CONTACT_SHADOW_OPACITY,
+    active:contactShadowGroup.userData.active||0,
+    pool:contactShadowPool.length};
+};
 function bmApplyToScene(){
-  var seen={};
+  var seen={},wallGroups={};
   bmItems.forEach(function(item){
     if(item.exist){
       var reg=bmRegistry[item.exist];if(!reg)return;
@@ -3743,6 +5211,39 @@ function bmApplyToScene(){
       cur.group.userData.bmItemId=item.id;
       ecsSyncBuildItem(item,cur.group,null);
     }
+    /* exist rooms: their glass partitions are already registered
+       as static units; registering the whole room group would fade
+       its rug/sign/door too. Added rooms register per wall segment. */
+    if(item.kind==='wall'||item.kind==='doorwall'
+      ||item.kind==='glasswall'||item.kind==='pillar'
+      ||item.kind==='door'
+      ||(item.kind==='room'&&!item.exist)){
+      var wg=item.exist?(bmRegistry[item.exist]
+          &&bmRegistry[item.exist].group)
+        :(bmAddedGroups[item.id]&&bmAddedGroups[item.id].group);
+      if(wg)wallGroups[item.id]=wg;
+    }
+  });
+  /* near-wall fade units follow the live wall/glass/room pieces:
+     keep units whose group is unchanged (no re-clone, no flash),
+     drop deleted/rebuilt ones, register new ones */
+  nearWallUnits=nearWallUnits.filter(function(u){
+    return !u.id||wallGroups[u.id]===u.root;});
+  Object.keys(wallGroups).forEach(function(id){
+    var exists=nearWallUnits.some(function(u){return u.id===id;});
+    if(!exists)nearWallRegister(wallGroups[id],wallGroups[id],id);
+  });
+  /* static glass partitions belong to exist rooms: bind them to the
+     room item id so selecting that room in build mode restores its
+     partitions to solid (same as a selected added wall) */
+  nearWallUnits.forEach(function(u){u.ownerId=null;});
+  bmItems.forEach(function(item){
+    if(item.kind!=='room'||!item.exist)return;
+    var reg=bmRegistry[item.exist];if(!reg)return;
+    var inside=new Set();
+    reg.group.traverse(function(n){inside.add(n);});
+    nearWallUnits.forEach(function(u){
+      if(!u.id&&inside.has(u.group))u.ownerId=item.id;});
   });
   var liveIds={};
   bmItems.forEach(function(item){liveIds[item.id]=true;});
@@ -3751,6 +5252,8 @@ function bmApplyToScene(){
   Object.keys(bmAddedGroups).forEach(function(id){
     if(!seen[id]){office.remove(bmAddedGroups[id].group);delete bmAddedGroups[id];}
   });
+  doorSyncFromLayout();
+  bmSyncContactShadows();
   bmSyncHitPlanes();bmSyncSelection();bmSyncGridMode();
   if(typeof refreshZoneRoomButtons==='function')refreshZoneRoomButtons();
   if(typeof charLayoutChangedSoon==='function')charLayoutChangedSoon();
@@ -3934,6 +5437,85 @@ function bmSyncSelection(){
   }
 }
 
+/* Desktop hover footprint (build mode, fine pointer): dashed ground
+   outline + four corner ticks under the piece under the cursor, so
+   hover reads by shape, not colour alone. Static (no pulse), and it
+   never moves/resizes the piece. Tap-selected pieces keep the solid
+   outline + corner spheres in bmSyncSelection above. Hit-test uses
+   only the flat footprint planes, throttled to one pick per frame. */
+var bmHoverGroup=new THREE.Group();bmHoverGroup.visible=false;
+scene.add(bmHoverGroup);
+var bmHoverId=null,bmHoverQueued=null;
+function bmHoverClear(){
+  bmHoverId=null;bmHoverGroup.visible=false;
+  while(bmHoverGroup.children.length)
+    bmHoverGroup.remove(bmHoverGroup.children[0]);
+}
+function bmHoverShow(item){
+  if(bmHoverId===item.id&&bmHoverGroup.visible)return;
+  bmHoverClear();bmHoverId=item.id;
+  bmHoverGroup.position.set(item.x,bmGroundY(item.x,item.z),item.z);
+  bmHoverGroup.rotation.y=item.rot*Math.PI/180;
+  var hw=item.w/2+0.05,hd=item.d/2+0.05;
+  var geo=new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-hw,0.1,-hd),new THREE.Vector3(hw,0.1,-hd),
+    new THREE.Vector3(hw,0.1,hd),new THREE.Vector3(-hw,0.1,hd)]);
+  var line=new THREE.LineLoop(geo,new THREE.LineDashedMaterial({
+    color:0x2e2117,dashSize:0.22,gapSize:0.13,transparent:true,
+    opacity:0.9,depthTest:false}));
+  line.computeLineDistances();line.renderOrder=6;
+  bmHoverGroup.add(line);
+  /* corner ticks: short L marks pointing inward at each corner */
+  [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
+    var tx=new THREE.Mesh(bmUnitBox,bmDarkMat);
+    tx.scale.set(0.34,0.07,0.1);
+    tx.position.set(p[0]*(hw-0.17),0.1,p[1]*hd);tx.renderOrder=6;
+    bmHoverGroup.add(tx);
+    var tz=new THREE.Mesh(bmUnitBox,bmDarkMat);
+    tz.scale.set(0.1,0.07,0.34);
+    tz.position.set(p[0]*hw,0.1,p[1]*(hd-0.17));tz.renderOrder=6;
+    bmHoverGroup.add(tz);
+  });
+  bmHoverGroup.visible=true;
+}
+container.addEventListener('pointermove',function(e){
+  if(e.pointerType!=='mouse')return;
+  if(!bmOpen||bmGhost||bmDrag||bmGhostDrag||!bmIsDesktop()){
+    if(bmHoverId)bmHoverClear();
+    return;
+  }
+  if(bmHoverQueued)return;
+  bmHoverQueued={x:e.clientX,y:e.clientY};
+  requestAnimationFrame(function(){
+    var q=bmHoverQueued;bmHoverQueued=null;
+    if(!q||!bmOpen||bmGhost||bmDrag||bmGhostDrag)return;
+    bmSetRay({clientX:q.x,clientY:q.y});
+    var planes=Object.keys(bmHitPlanes).map(function(id){
+      return bmHitPlanes[id];});
+    var hits=bmRay.intersectObjects(planes,false);
+    var item=null;
+    if(hits.length){
+      var id=hits[0].object.userData.bmItemId;
+      item=bmItems.find(function(i){return i.id===id&&!i.hidden;})||null;
+    }
+    if(!item||item.id===bmSelectedId){bmHoverClear();return;}
+    bmHoverShow(item);
+  });
+});
+container.addEventListener('pointerleave',function(){bmHoverClear();});
+/* grabbing cursor while the canvas is being dragged (camera orbit or
+   piece drag); CSS pairs it with grab / build-mode crosshair */
+container.addEventListener('pointerdown',function(e){
+  if(e.pointerType==='mouse')
+    document.body.classList.add('canvas-dragging');
+  bmHoverClear();
+});
+['pointerup','pointercancel'].forEach(function(ev){
+  window.addEventListener(ev,function(){
+    document.body.classList.remove('canvas-dragging');
+  });
+});
+
 /* --- build HUD (toolbar over the scene, scene stays visible) --- */
 var bmHud=document.createElement('div');
 bmHud.id='buildHud';
@@ -3942,19 +5524,25 @@ bmHud.setAttribute('aria-label','建造模式');
 bmHud.innerHTML=
   '<div class="bmTop">'
   +'<div class="bmCard bmTitleCard"><h2>建造模式</h2>'
-  +'<p id="bmSaveLine" role="status"></p>'
+  +'<p id="bmSaveLine"></p>'
+  /* save-state announcements live in a visually-hidden region so
+     they still reach screen readers where #bmSaveLine is hidden
+     (phone toolbar, narrow desktop); bmUpdateSaveLine mirrors the
+     same text here, once per change, without moving focus */
+  +'<span id="bmSaveLive" class="bmSrOnly" aria-live="polite"'
+  +' aria-atomic="true"></span>'
   +'<div class="bmMiniRow">'
   +'<button type="button" id="bmUndo" aria-label="復原上一步建造改動" disabled>↩ 復原</button>'
   +'<button type="button" id="bmRedo" aria-label="重做建造改動" disabled>↪ 重做</button>'
   +'<button type="button" id="bmTopDown" aria-label="切換俯視平面圖" aria-pressed="false">俯視平面</button>'
-  +'<button type="button" id="bmScenes">場景</button>'
-  +'<button type="button" id="bmRevert">取消改動</button>'
-  +'<button type="button" id="bmReset">還原預設</button>'
-  +'<button type="button" id="bmDeleteAll" class="bmDelAll">刪全部</button>'
+  +'<button type="button" id="bmScenes" aria-label="場景" title="場景">場景</button>'
+  +'<button type="button" id="bmRevert" aria-label="取消改動" title="取消改動">取消改動</button>'
+  +'<button type="button" id="bmReset" aria-label="還原預設" title="還原預設">還原預設</button>'
+  +'<button type="button" id="bmDeleteAll" class="bmDelAll" aria-label="刪全部" title="刪全部">刪全部</button>'
   +'</div></div>'
   +'<div class="bmActions">'
-  +'<button type="button" id="bmSave">套用場景</button>'
-  +'<button type="button" id="bmDone">退出</button>'
+  +'<button type="button" id="bmSave" aria-label="套用場景" title="套用場景">套用場景</button>'
+  +'<button type="button" id="bmDone" aria-label="退出建造模式" title="退出建造模式">退出</button>'
   +'</div></div>'
   +'<div id="bmPlanCompass" aria-hidden="true">海 →</div>'
   +'<div class="bmBottom">'
@@ -3964,11 +5552,20 @@ bmHud.innerHTML=
   +'<span aria-hidden="true"></span></button>'
   +'<div id="bmCatHead">'
   +'<div id="bmTabs" role="tablist" aria-label="建造分類"></div>'
-  +'<input id="bmSearch" type="search" placeholder="搜尋目錄" aria-label="搜尋建造目錄">'
+  +'<div id="bmSearchWrap">'
+  +'<input id="bmSearch" type="search" placeholder="搜尋目錄" aria-label="搜尋建造目錄" autocomplete="off">'
+  +'<button type="button" id="bmSearchClear" aria-label="清除搜尋" title="清除搜尋" hidden>×</button>'
+  +'</div>'
+  +'<div id="bmResultCount" aria-live="polite" aria-atomic="true"></div>'
   +'<button type="button" id="bmCatToggle" aria-expanded="false" aria-label="展開建造目錄">展開 ▴</button>'
   +'</div>'
-  +'<div id="bmCatalogWrap"><div id="bmCatalog" aria-label="建造預覽卡"></div></div>'
-  +'<div id="bmNoResult" role="status" style="display:none">搵唔到</div>'
+  +'<div id="bmCatalogWrap"><div id="bmCatalog" aria-label="建造預覽卡"></div>'
+  +'<div id="bmNoResult" hidden>'
+  +'<p id="bmNoResultText">冇符合嘅物品</p>'
+  +'<div class="bmNoResultBtns">'
+  +'<button type="button" id="bmEmptyClear">清除搜尋</button>'
+  +'<button type="button" id="bmEmptyAll">顯示全部</button>'
+  +'</div></div></div>'
   +'</div>'
   +'</div>';
 document.body.appendChild(bmHud);
@@ -4016,8 +5613,17 @@ function bmSheetCycle(){
   var drag=null,suppressClick=false;
   handle.addEventListener('pointerdown',function(e){
     if(bmIsDesktop())return;
+    var bar=bmHud.querySelector('#bmCatalogBar');
     drag={id:e.pointerId,y:e.clientY,
-      h:wrap.getBoundingClientRect().height,moved:false};
+      h:wrap.getBoundingClientRect().height,moved:false,
+      /* portrait: catalogue total (header rows + card area) stays
+         within 30dvh so the scene keeps >=70% (CEO 2026-12-30) */
+      headH:bar?bar.getBoundingClientRect().height
+        -wrap.getBoundingClientRect().height:120,
+      bottomOff:bar?Math.max(0,innerHeight
+        -bar.getBoundingClientRect().bottom):6,
+      portrait:!!(window.matchMedia
+        &&window.matchMedia('(orientation: portrait)').matches)};
     document.body.classList.add('bm-sheet-dragging');
     wrap.style.height=drag.h+'px';
     try{handle.setPointerCapture(e.pointerId);}catch(err){}
@@ -4027,17 +5633,23 @@ function bmSheetCycle(){
     if(!drag||e.pointerId!==drag.id)return;
     var dy=e.clientY-drag.y;
     if(Math.abs(dy)>6)drag.moved=true;
-    var maxH=Math.min(innerHeight*0.52,460);
+    var maxH=drag.portrait
+      ?Math.max(0,innerHeight*0.30-drag.headH-drag.bottomOff)
+      :Math.min(innerHeight*0.52,460);
+    drag.maxH=maxH;
     wrap.style.height=Math.max(0,Math.min(maxH,drag.h-dy))+'px';
   });
   function endDrag(e){
     if(!drag||e.pointerId!==drag.id)return;
     var h=wrap.getBoundingClientRect().height;
     suppressClick=drag.moved;
+    /* snap to the nearest resting point (portrait max is the 30dvh
+       remainder, so the half/expanded split scales with it) */
+    var halfMax=drag.portrait&&drag.maxH
+      ?Math.max(44,drag.maxH*0.72):190;
     drag=null;
     document.body.classList.remove('bm-sheet-dragging');
-    /* snap to the nearest resting point */
-    bmSheetSet(h<44?'collapsed':h<190?'half':'expanded');
+    bmSheetSet(h<44?'collapsed':h<halfMax?'half':'expanded');
   }
   handle.addEventListener('pointerup',endDrag);
   handle.addEventListener('pointercancel',endDrag);
@@ -4088,9 +5700,14 @@ function bmSelDismiss(){
 var bmCatalogEl=bmHud.querySelector('#bmCatalog'),
     bmTabsEl=bmHud.querySelector('#bmTabs'),
     bmSearchEl=bmHud.querySelector('#bmSearch'),
-    bmNoResultEl=bmHud.querySelector('#bmNoResult');
-var BM_TABS=['全部','最近','常用','結構','地板','辦公','生活','戶外','佈置'],
-    bmTab='全部',bmCatalogPick=null,bmSearch='';
+    bmSearchClearEl=bmHud.querySelector('#bmSearchClear'),
+    bmResultCountEl=bmHud.querySelector('#bmResultCount'),
+    bmNoResultEl=bmHud.querySelector('#bmNoResult'),
+    bmNoResultTextEl=bmHud.querySelector('#bmNoResultText'),
+    bmEmptyClearEl=bmHud.querySelector('#bmEmptyClear'),
+    bmEmptyAllEl=bmHud.querySelector('#bmEmptyAll');
+/* BM_TABS: data in catalog.ts */
+var bmTab='全部',bmCatalogPick=null,bmSearch='';
 var bmTabBtns={},bmCards=[];
 /* 最近使用 + 常用 (favourites): per-device, stored in localStorage so
    the phone keeps its own shortcuts; never touches the saved scene. */
@@ -4126,7 +5743,16 @@ function bmTabCount(tab){
   return Object.keys(BM_KINDS).filter(function(k){
     return BM_KINDS[k].cat===tab;}).length;
 }
+function bmIsPhone(){
+  return !!(window.matchMedia&&window.matchMedia(
+    '(max-width:640px) and (orientation:portrait),'
+    +'(pointer:coarse) and (orientation:landscape) and (max-height:520px)'
+  ).matches);
+}
 function bmRefreshCatalog(){
+  /* phone has no search box (owner 2026-12-30): a filter typed on a
+     wider screen must not silently hide cards after rotating down */
+  if(bmSearch&&bmIsPhone()){bmSearch='';if(bmSearchEl)bmSearchEl.value='';}
   /* empty 最近/常用 tabs are hidden outright (no empty-state text);
      if the active tab just emptied, fall back to 全部 */
   if((bmTab==='最近'&&!bmRecent.length)
@@ -4136,7 +5762,7 @@ function bmRefreshCatalog(){
     bmTabBtns[tab].style.display=
       ((tab==='最近'&&!bmRecent.length)
         ||(tab==='常用'&&!bmFavs.length))?'none':'';
-    bmTabBtns[tab].textContent=tab+' '+bmTabCount(tab);
+    bmTabBtns[tab].textContent=bmIsPhone()?tab:tab+' '+bmTabCount(tab);
     bmTabBtns[tab].setAttribute('aria-label',
       '建造分類：'+tab+'，共 '+bmTabCount(tab)+' 種');
     bmTabBtns[tab].classList.toggle('on',bmTab===tab&&!bmSearch);
@@ -4156,6 +5782,8 @@ function bmRefreshCatalog(){
       :bmTab==='常用'?String(bmFavs.indexOf(c.kind)):'';
     if(ok)shown++;
     c.el.classList.toggle('on',c.kind===bmCatalogPick);
+    c.el.setAttribute('aria-pressed',
+      c.kind===bmCatalogPick?'true':'false');
     if(c.favEl){
       var fav=bmFavs.indexOf(c.kind)>=0;
       c.favEl.textContent=fav?'★':'☆';
@@ -4165,14 +5793,37 @@ function bmRefreshCatalog(){
       c.favEl.setAttribute('aria-pressed',fav?'true':'false');
     }
   });
+  /* clear (×) shows only while the box holds text (spaces count:
+     the user typed something); result count is fixed-width in CSS
+     so typing never shifts the tabs or cards */
+  if(bmSearchClearEl)
+    bmSearchClearEl.hidden=!(bmSearchEl&&bmSearchEl.value.length);
+  if(bmResultCountEl){
+    var countText=shown+' 件';
+    if(bmResultCountEl.textContent!==countText)
+      bmResultCountEl.textContent=countText;
+  }
   if(bmNoResultEl){
-    /* only a fruitless desktop search says so; empty 最近/常用
-       tabs are hidden above, never explained with a message */
-    var showEmpty=!shown&&!!bmSearch;
-    bmNoResultEl.style.display=showEmpty?'':'none';
-    if(showEmpty)bmNoResultEl.textContent='搵唔到';
+    /* search or category with nothing to show gets an explained
+       empty state with a way back, never a blank catalogue */
+    var showEmpty=!shown;
+    bmNoResultEl.hidden=!showEmpty;
+    if(showEmpty&&bmNoResultTextEl)
+      bmNoResultTextEl.textContent=bmSearch
+        ?'冇符合「'+(bmSearchEl?bmSearchEl.value.trim():'')+'」嘅物品'
+        :'呢個分類暫時冇物品';
+    if(bmEmptyClearEl)bmEmptyClearEl.hidden=!bmSearch;
   }
   bmCatalogEl.scrollLeft=0;
+}
+/* Clearing the search returns to the current category (searching
+   ignores the tab); 顯示全部 additionally resets the tab. Focus
+   goes back to the search box so typing can continue at once. */
+function bmClearSearch(focusSearch){
+  bmSearch='';
+  if(bmSearchEl)bmSearchEl.value='';
+  bmRefreshCatalog();
+  if(focusSearch&&bmSearchEl)bmSearchEl.focus();
 }
 (function bmCatalog(){
   BM_TABS.forEach(function(tab){
@@ -4195,7 +5846,27 @@ function bmRefreshCatalog(){
       bmSearch=bmSearchEl.value.trim().toLowerCase();bmRefreshCatalog();
       if(bmSheetState==='collapsed')bmSheetSet('half');
     });
+    /* Esc while the search box is focused clears the search first
+       and stays in build mode; stopPropagation keeps the global
+       Esc (ghost cancel / deselect / blur) out of this press.
+       Empty box: the press falls through to the existing blur. */
+    bmSearchEl.addEventListener('keydown',function(e){
+      if(e.key!=='Escape'||e.isComposing)return;
+      if(!bmSearchEl.value&&!bmSearch)return;
+      e.preventDefault();e.stopPropagation();
+      bmClearSearch(false);
+    });
   }
+  if(bmSearchClearEl)bmSearchClearEl.addEventListener('click',function(){
+    bmClearSearch(true);
+  });
+  if(bmEmptyClearEl)bmEmptyClearEl.addEventListener('click',function(){
+    bmClearSearch(true);
+  });
+  if(bmEmptyAllEl)bmEmptyAllEl.addEventListener('click',function(){
+    bmTab='全部';bmClearSearch(false);
+    if(bmTabBtns['全部'])bmTabBtns['全部'].focus();
+  });
   Object.keys(BM_KINDS).forEach(function(kind){
     var spec=BM_KINDS[kind];
     var badge=Math.round(spec.w/BM_CELL)+'×'+Math.round(spec.d/BM_CELL);
@@ -4208,7 +5879,8 @@ function bmRefreshCatalog(){
       +'<span class="bmBadge">'+badge+'</span>'
       +'<span class="bmFav" role="button" tabindex="0" aria-pressed="false">☆</span>'
       +'<span class="bmCname">'+spec.label.replace('新','')+'</span>';
-    b.addEventListener('click',function(){bmGhostStart(kind);});
+    b.addEventListener('click',function(){
+      bmKbDeactivate();bmGhostStart(kind);});
     var favEl=b.querySelector('.bmFav');
     favEl.addEventListener('click',function(e){
       e.stopPropagation();bmToggleFav(kind);});
@@ -4221,6 +5893,71 @@ function bmRefreshCatalog(){
   });
   bmRefreshCatalog();
 })();
+/* Catalogue keyboard browsing (desktop): arrow keys move a dashed
+   cursor over the visible cards, Enter picks the card (starts its
+   ghost), Esc cancels browsing. Entry is only when no ghost and no
+   selected piece exist, so the existing arrow-key ghost/item nudge,
+   Enter-apply and Esc-deselect shortcuts are unchanged; picking a
+   card ends browsing so arrows go back to nudging the ghost.
+   Typing in search/name never reaches here (bmTyping guard). */
+var bmKbActive=false,bmKbKind=null;
+function bmKbVisibleCards(){
+  return bmCards.filter(function(c){
+    return c.el.style.display!=='none';});
+}
+function bmKbDeactivate(){
+  bmKbActive=false;
+  bmCards.forEach(function(c){c.el.classList.remove('bm-kb');});
+}
+function bmKbFocus(card){
+  if(!card)return;
+  bmKbActive=true;bmKbKind=card.kind;
+  bmCards.forEach(function(c){
+    c.el.classList.toggle('bm-kb',c===card);});
+  card.el.focus({preventScroll:true});
+  card.el.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function bmKbMove(key){
+  var vis=bmKbVisibleCards();
+  if(!vis.length)return false;
+  var cur=null;
+  vis.forEach(function(c){if(c.kind===bmKbKind)cur=c;});
+  if(!bmKbActive||!cur){
+    /* first arrow press enters browsing on the picked card if any,
+       otherwise the first visible card; it does not move further */
+    var start=vis[0];
+    vis.forEach(function(c){
+      if(c.kind===bmCatalogPick)start=c;});
+    bmKbFocus(cur||start);
+    return true;
+  }
+  var idx=vis.indexOf(cur),next=null;
+  if(key==='ArrowLeft')next=vis[Math.max(0,idx-1)];
+  else if(key==='ArrowRight')
+    next=vis[Math.min(vis.length-1,idx+1)];
+  else{
+    /* up/down: nearest card in the adjacent row (desktop grid /
+       expanded sheet), by horizontal distance then row distance */
+    var dir=key==='ArrowDown'?1:-1,best=null,bestScore=Infinity;
+    vis.forEach(function(c){
+      if(c===cur)return;
+      var dy=c.el.offsetTop-cur.el.offsetTop;
+      if(dir>0?dy<=4:dy>=-4)return;
+      var score=Math.abs(c.el.offsetLeft-cur.el.offsetLeft)*4
+        +Math.abs(dy);
+      if(score<bestScore){bestScore=score;best=c;}
+    });
+    next=best;
+  }
+  if(next)bmKbFocus(next);
+  return true;
+}
+/* pointer use outside the catalogue ends keyboard browsing, so a
+   mouse/touch selection keeps the arrow-key nudge behaviour */
+document.addEventListener('pointerdown',function(e){
+  if(bmKbActive&&!(e.target&&e.target.closest
+    &&e.target.closest('#bmCatalog')))bmKbDeactivate();
+});
 var bmThumbCache={},bmThumbRenderer=null,bmThumbScene=null,
     bmThumbCam=null,bmThumbGround=null;
 function bmItemThumbnail(kind){
@@ -4247,7 +5984,8 @@ function bmItemThumbnail(kind){
     }
     var spec=BM_KINDS[kind];
     var mesh=bmBuildAdded({id:'thumb-'+kind,kind:kind,label:spec.label,
-      x:0,z:0,w:spec.w,d:spec.d,rot:0,exist:null,hidden:false});
+      x:0,z:0,w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},
+      {preview:true});
     mesh.position.set(0,0,0);mesh.rotation.y=-0.62;
     bmThumbScene.add(mesh);
     var bb=new THREE.Box3().setFromObject(mesh);
@@ -4292,18 +6030,59 @@ window.__officeCatalogThumbs=function(){
 function bmSelected(){
   return bmItems.find(function(i){return i.id===bmSelectedId;})||null;
 }
-function bmMarkDirty(){bmDirty=true;bmUpdateSaveLine();}
+/* Save-button state machine (2026-12-30 dirty-indicator round):
+   idle / saving / saved, layered over bmDirty. bmDirty itself is
+   unchanged — set by bmMarkDirty at the existing edit points
+   (place/move/rotate/delete/rename/reset/delete-all), recomputed
+   against bmSavedSnapshot on undo/redo, cleared only by a
+   successful save or scene apply. Selection, camera and catalogue
+   search never touch it. This layer only renders that state on
+   the 套用場景 button (dot via body.bm-dirty in CSS, label/title
+   here) so desktop, tablet and the phone icon button agree. */
+var bmSaveState='idle',bmSaveStateT=0,bmSaveCloseT=0;
+function bmSyncSaveBtn(){
+  var btn=bmHud.querySelector('#bmSave');if(!btn)return;
+  /* a fresh edit during the 已儲存 flash wins immediately */
+  if(bmDirty&&bmSaveState==='saved')bmSaveState='idle';
+  btn.dataset.state=bmSaveState;
+  btn.setAttribute('aria-busy',bmSaveState==='saving'?'true':'false');
+  var label=bmSaveState==='saving'?'儲存緊…'
+    :bmSaveState==='saved'?'✓ 已儲存'
+    :bmDirty?'套用場景（有未儲存變更）':'套用場景';
+  btn.setAttribute('aria-label',label);btn.title=label;
+  /* phone icon button hides this text (font-size:0, glyph via
+     ::before keyed on data-state); wider layouts read it directly */
+  btn.textContent=bmSaveState==='saving'?'儲存緊…'
+    :bmSaveState==='saved'?'✓ 已儲存':'套用場景';
+}
+function bmSetSaveState(state){
+  bmSaveState=state;clearTimeout(bmSaveStateT);
+  if(state==='saved')bmSaveStateT=setTimeout(function(){
+    if(bmSaveState==='saved'){bmSaveState='idle';bmSyncSaveBtn();}
+  },1600);
+  bmSyncSaveBtn();
+}
+function bmMarkDirty(){
+  bmDirty=true;
+  clearTimeout(bmSaveCloseT); /* editing again cancels the pending exit */
+  bmUpdateSaveLine();
+}
 function bmUpdateSaveLine(msg){
   document.body.classList.toggle('bm-dirty',!!bmDirty);
-  if(!bmSaveLineEl)return;
-  if(msg){bmSaveLineEl.textContent=msg;return;}
-  var sceneName=typeof officeSceneName==='function'?officeSceneName():'';
-  if(bmDirty)bmSaveLineEl.textContent='未儲存';
-  else if(bmSavedAt){
-    var d=new Date(bmSavedAt);
-    bmSaveLineEl.textContent=(sceneName?sceneName+' · ':'')
-      +'已儲存 '+pad2(d.getHours())+':'+pad2(d.getMinutes());
-  }else bmSaveLineEl.textContent=sceneName;
+  bmSyncSaveBtn();
+  var text=msg;
+  if(!text){
+    var sceneName=typeof officeSceneName==='function'?officeSceneName():'';
+    if(bmDirty)text='未儲存';
+    else if(bmSavedAt){
+      var d=new Date(bmSavedAt);
+      text=(sceneName?sceneName+' · ':'')
+        +'已儲存 '+pad2(d.getHours())+':'+pad2(d.getMinutes());
+    }else text=sceneName;
+  }
+  if(bmSaveLineEl)bmSaveLineEl.textContent=text;
+  var live=bmHud.querySelector('#bmSaveLive');
+  if(live&&live.textContent!==text)live.textContent=text;
 }
 /* --- undo / redo: full-layout snapshots taken BEFORE each edit, so
    復原 always lands on the exact previous arrangement (positions,
@@ -4335,11 +6114,13 @@ function bmUndo(){
   if(!bmUndoStack.length)return;
   bmRedoStack.push(bmStateSnap());
   bmRestoreSnap(bmUndoStack.pop());
+  bmToast('已復原');
 }
 function bmRedo(){
   if(!bmRedoStack.length)return;
   bmUndoStack.push(bmStateSnap());
   bmRestoreSnap(bmRedoStack.pop());
+  bmToast('已重做');
 }
 function bmClearHistory(){
   bmUndoStack=[];bmRedoStack=[];bmSyncHistoryBtns();
@@ -4418,12 +6199,15 @@ function bmNudgeDirs(){
 /* direction controls as a cross / D-pad: up on top, left/right in
    the middle row, down at the bottom (Vivy: 上下左右做返十字型) */
 function bmNudgeHtml(attr,nd,prefix){
-  return '<span class="bmNudge" role="group" aria-label="'+prefix+'逐格微調">'
-    +'<button type="button" class="bmDirUp" '+attr+'="'+nd.up+'" aria-label="'+prefix+'向上移一格">↑</button>'
-    +'<button type="button" class="bmDirLeft" '+attr+'="'+nd.left+'" aria-label="'+prefix+'向左移一格">←</button>'
+  /* step named in every label: one grid cell is BM_CELL (0.5m) —
+     the same step the arrow keys use (Shift = half-cell 0.25m) */
+  var step='一格（0.5 米）';
+  return '<span class="bmNudge" role="group" aria-label="'+prefix+'逐格微調，每次移'+step+'">'
+    +'<button type="button" class="bmDirUp" '+attr+'="'+nd.up+'" aria-label="'+prefix+'向上移'+step+'" title="'+prefix+'向上移'+step+'">↑</button>'
+    +'<button type="button" class="bmDirLeft" '+attr+'="'+nd.left+'" aria-label="'+prefix+'向左移'+step+'" title="'+prefix+'向左移'+step+'">←</button>'
     +'<span class="bmDirMid" aria-hidden="true"></span>'
-    +'<button type="button" class="bmDirRight" '+attr+'="'+nd.right+'" aria-label="'+prefix+'向右移一格">→</button>'
-    +'<button type="button" class="bmDirDown" '+attr+'="'+nd.down+'" aria-label="'+prefix+'向下移一格">↓</button>'
+    +'<button type="button" class="bmDirRight" '+attr+'="'+nd.right+'" aria-label="'+prefix+'向右移'+step+'" title="'+prefix+'向右移'+step+'">→</button>'
+    +'<button type="button" class="bmDirDown" '+attr+'="'+nd.down+'" aria-label="'+prefix+'向下移'+step+'" title="'+prefix+'向下移'+step+'">↓</button>'
     +'</span>';
 }
 function bmRenderSel(){
@@ -4437,9 +6221,9 @@ function bmRenderSel(){
       +'<div class="bmCluster">'
       +bmNudgeHtml('data-gnudge',nd,'預覽')
       +'<div class="bmClusterActions">'
-      +'<button type="button" data-act="grot" aria-label="旋轉預覽九十度"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
-      +'<button type="button" data-act="gconfirm" class="bmConfirm" aria-label="確認放置"><span aria-hidden="true">✓</span><span class="bmBtnText"> 確認放置</span></button>'
-      +'<button type="button" data-act="gcancel" class="bmDel" aria-label="取消放置"><span aria-hidden="true">✕</span><span class="bmBtnText"> 取消</span></button>'
+      +'<button type="button" data-act="grot" aria-label="旋轉預覽九十度" title="旋轉90°"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
+      +'<button type="button" data-act="gconfirm" class="bmConfirm" aria-label="確認放置" title="確認放置"><span aria-hidden="true">✓</span><span class="bmBtnText"> 確認放置</span></button>'
+      +'<button type="button" data-act="gcancel" class="bmDel" aria-label="取消放置" title="取消"><span aria-hidden="true">✕</span><span class="bmBtnText"> 取消</span></button>'
       +'</div></div>'
       +'</div>'
       +'<span class="bmReason" id="bmGhostReason" role="status"></span>';
@@ -4473,11 +6257,11 @@ function bmRenderSel(){
     +'<div class="bmCluster">'
     +bmNudgeHtml('data-nudge',nd,'')
     +'<div class="bmClusterActions">'
-    +'<button type="button" data-act="rot" aria-label="旋轉九十度"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
+    +'<button type="button" data-act="rot" aria-label="旋轉九十度" title="旋轉90°"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
     /* legacy room pieces cannot be duplicated into new rooms */
     +(item.kind==='room'?''
-      :'<button type="button" data-act="dup" aria-label="複製呢件物件"><span aria-hidden="true">⧉</span><span class="bmBtnText"> 複製</span></button>')
-    +'<button type="button" data-act="del" class="bmDel" aria-label="刪除呢件物件"><span aria-hidden="true">🗑</span><span class="bmBtnText"> 刪除</span></button>'
+      :'<button type="button" data-act="dup" aria-label="複製呢件物件" title="複製"><span aria-hidden="true">⧉</span><span class="bmBtnText"> 複製</span></button>')
+    +'<button type="button" data-act="del" class="bmDel" aria-label="刪除呢件物件" title="刪除"><span aria-hidden="true">🗑</span><span class="bmBtnText"> 刪除</span></button>'
     +'</div></div>'
     +'</div>'
     +'<span class="bmReason" id="bmSelReason" role="status"></span>';
@@ -4497,6 +6281,13 @@ function bmRenderSel(){
     b.addEventListener('click',function(){
       var p=b.dataset.nudge.split(',');
       bmNudge(Number(p[0]),Number(p[1]));
+      /* a successful nudge re-renders this bar, which would drop
+         keyboard focus to <body> and break repeated Enter/Space
+         nudging — put focus back on the same direction button
+         (a blocked nudge keeps the same node, so this is a no-op) */
+      var again=bmSelEl.querySelector(
+        'button[data-nudge="'+b.dataset.nudge+'"]');
+      if(again&&again.focus)again.focus({preventScroll:true});
     });
   });
   bmWireSelToggle();
@@ -4509,7 +6300,7 @@ function bmGhostReasonSync(){
   if(!bmGhost)return;
   var reason=bmGhost.reason||'';
   if(el){
-    el.textContent=reason?('⚠ '+reason):'';
+    el.textContent=reason?('⚠ '+reason):'✓ 可以放';
     el.classList.toggle('bad',!!reason);
   }
   if(btn)btn.disabled=!!reason;
@@ -4526,6 +6317,9 @@ function bmNudge(dx,dz,step){
   step=step||BM_CELL;
   var before=bmStateSnap();
   var carried=bmCarriedFor(item);
+  /* drag parity: a room carries its contents, so the whole group
+     must not end up overlapping more than it already did */
+  var startOverlap=bmGroupOverlapCount(item,carried);
   var ox=item.x,oz=item.z;
   if(step<BM_CELL){ /* fine step: half-cell, keep the offset */
     item.x+=dx*step;item.z+=dz*step;
@@ -4546,6 +6340,9 @@ function bmNudge(dx,dz,step){
     var was={kind:item.kind,x:ox,z:oz,w:item.w,d:item.d,rot:item.rot};
     if(!bmFloorOK(was))reason='';
   }
+  if(!reason&&carried.length
+    &&bmGroupOverlapCount(item,carried)>startOverlap)
+    reason='重疊';
   if(reason){
     item.x=ox;item.z=oz;
     carried.forEach(function(c){c.item.x=c.x;c.item.z=c.z;});
@@ -4744,8 +6541,14 @@ function bmFindFloorSpot(item){
 var bmToastEl=null,bmToastT=0;
 function bmToast(msg){
   if(!bmToastEl){bmToastEl=document.createElement('div');bmToastEl.id='bmToast';
+    bmToastEl.setAttribute('role','status');
+    bmToastEl.setAttribute('aria-live','polite');
+    bmToastEl.setAttribute('aria-atomic','true');
     document.body.appendChild(bmToastEl);}
-  bmToastEl.textContent=msg;bmToastEl.classList.add('show');
+  /* clear first so a repeated message is re-announced by aria-live */
+  bmToastEl.textContent='';
+  requestAnimationFrame(function(){bmToastEl.textContent=msg;});
+  bmToastEl.classList.add('show');
   clearTimeout(bmToastT);
   bmToastT=setTimeout(function(){bmToastEl.classList.remove('show');},2200);
 }
@@ -4782,7 +6585,7 @@ function bmColliders(){
       return;
     }
     if(item.kind!=='room'){add(item.id,item.x,item.z,item.w,item.d,item.rot);return;}
-    var gaps=item.exist==='ceoRoom'?[['south',-5.3*item.w/12.7,1.6]]
+    var gaps=item.exist==='ceoRoom'?[['south',-4.5*item.w/12.7,1.6]]
       :item.exist==='meetRoom'?[['west',1.92*item.d/5.2,1.3]]
       :item.exist==='coffeeRoom'?[['north',0.15,1.7],['east',-0.5,1.4]]
       :item.exist==='pantryRoom'?[['north',-1.6*item.w/5.5,1.1]]
@@ -5004,11 +6807,14 @@ function setQueue(a,pts){
     cur=pt;
   });
   if(!ok){a.queue=[];return false;}
-  a.queue=path.filter(function(pt,i){
+  var filtered=path.filter(function(pt,i){
     if(!i)return Math.hypot(pt[0]-from[0],pt[1]-from[1])>0.04;
     var prev=path[i-1];
     return Math.hypot(pt[0]-prev[0],pt[1]-prev[1])>0.04;
   });
+  /* crossing a doorway splices in the stop / reach / open / pass /
+     close interaction for that door (see door system above) */
+  a.queue=doorPlanInsert([from].concat(filtered),colliders,a).slice(1);
   return true;
 }
 function bmSelAction(act){
@@ -5057,6 +6863,7 @@ function bmSelAction(act){
     else bmItems=bmItems.filter(function(i){return i.id!==item.id;});
     bmSelectedId=null;
     bmMarkDirty();bmApplyToScene();bmRenderSel();
+    bmToast('已刪除');
     return;
   }
   bmClampCentre(item);
@@ -5073,6 +6880,7 @@ function bmSelAction(act){
       .find(function(i){return i.id===item.id;})))
     bmPushHistory(before);
   bmMarkDirty();bmApplyToScene();bmRenderSel();
+  if(act==='rot'||act==='rot-')bmToast('已旋轉');
 }
 function bmFreeSpot(w,d){
   /* first free grid spot near the office (south open floor first),
@@ -5123,6 +6931,9 @@ function bmGhostRefresh(){
   g.group.position.set(g.x,bmGroundY(g.x,g.z),g.z);
   g.group.rotation.y=g.rot*Math.PI/180;
   g.mats.forEach(function(m){if(m.color)m.color.setHex(g.ok?m.userData.orig:0xff8080);});
+  if(g.outlineMat){g.outlineMat.color.setHex(g.ok?0x2e7d4f:0xc0392b);
+    g.outlineMat.dashSize=g.ok?100:0.18;g.outlineMat.gapSize=g.ok?0:0.12;
+    g.outlineMat.needsUpdate=true;}
   bmGhostReasonSync();
 }
 window.__bmGhost=function(){
@@ -5142,12 +6953,13 @@ function bmGhostMoveAt(fx,fz){
 }
 function bmGhostRotate(dir){
   var g=bmGhost;if(!g)return;
-  g.rot=(g.rot+(dir||90)+360)%360;g.manualRot=true;bmGhostRefresh();
+  g.rot=(g.rot+(dir||90)+360)%360;g.manualRot=true;bmGhostRefresh();bmToast('已旋轉');
 }
 function bmGhostEnd(){
   if(!bmGhost)return;
   scene.remove(bmGhost.group);
   bmGhost.mats.forEach(function(m){m.dispose();});
+  if(bmGhost.outlineMat)bmGhost.outlineMat.dispose();
   bmGhost=null;bmGhostDrag=null;
   bmCatalogPick=null;bmRefreshCatalog();
   if(bmOpen)bmRenderSel();
@@ -5157,7 +6969,7 @@ function bmGhostStart(kind){
   if(bmGhost)bmGhostEnd();
   var spec=BM_KINDS[kind];
   var group=bmBuildAdded({id:'ghost',kind:kind,label:spec.label,x:0,z:0,
-    w:spec.w,d:spec.d,rot:0,exist:null,hidden:false});
+    w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},{preview:true});
   var mats=[];
   group.traverse(function(o){
     if(!o.isMesh)return;
@@ -5169,8 +6981,19 @@ function bmGhostStart(kind){
       o.material=m;mats.push(m);
     }
   });
+  /* footprint outline: solid line = valid, dashed = invalid, so the
+     state reads without relying on colour alone. Sized to the item
+     footprint; the item itself does not move or resize. */
+  var ow2=spec.w/2+0.04,od2=spec.d/2+0.04;
+  var outlineGeo=new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-ow2,0.06,-od2),new THREE.Vector3(ow2,0.06,-od2),
+    new THREE.Vector3(ow2,0.06,od2),new THREE.Vector3(-ow2,0.06,od2)]);
+  var outlineMat=new THREE.LineDashedMaterial({color:0x2e7d4f,
+    dashSize:0.18,gapSize:0.12,transparent:true,opacity:0.95,depthTest:false});
+  var outline=new THREE.LineLoop(outlineGeo,outlineMat);
+  outline.computeLineDistances();outline.renderOrder=9;group.add(outline);
   scene.add(group);
-  bmGhost={kind:kind,w:spec.w,d:spec.d,rot:0,manualRot:false,
+  bmGhost={kind:kind,w:spec.w,d:spec.d,rot:0,manualRot:false,outlineMat:outlineMat,
     x:controls.target.x,z:controls.target.z,group:group,mats:mats,
     ok:false,reason:'',doorWall:null};
   bmCatalogPick=kind;bmRefreshCatalog();
@@ -5196,6 +7019,7 @@ function bmGhostConfirm(){
     bmNoteRecent('door');bmRefreshCatalog();
     bmMarkDirty();bmApplyToScene();bmSpawnFlash(wall);
     bmGhostEnd();bmSelectedId=wall.id;bmSyncSelection();bmRenderSel();
+    bmToast('已放置');
     return;
   }
   var item={id:'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999),
@@ -5220,6 +7044,7 @@ function bmGhostConfirm(){
   bmMarkDirty();bmApplyToScene();bmSpawnFlash(item);
   bmGhostEnd();
   bmSelectedId=item.id;bmSyncSelection();bmRenderSel();
+  bmToast('已放置');
 }
 function bmAddItem(kind){
   var spec=BM_KINDS[kind];
@@ -5253,6 +7078,7 @@ function bmAddItem(kind){
   bmItems.push(item);bmSelectedId=item.id;
   bmMarkDirty();bmApplyToScene();bmRenderSel();
   bmSpawnFlash(item); /* highlight ring so the new piece is obvious */
+  bmToast('已放置');
 }
 /* expanding highlight ring at a freshly spawned / duplicated piece */
 var bmSpawnRing=null,bmSpawnUntil=0;
@@ -5474,13 +7300,14 @@ function bmEndDrag(){
   if(reason)bmSelReasonShow(reason);
 }
 container.addEventListener('contextmenu',function(e){
-  if(bmOpen)e.preventDefault(); /* right-drag orbits in build mode */
+  if(bmOpen)e.preventDefault(); /* right-drag pans (desktop camera layer) */
 });
 container.addEventListener('pointerdown',function(e){
   if(!bmOpen)return;
   if(e.button!==undefined&&e.button>0){
-    /* right/middle drag orbits (OrbitControls), ghost included;
-       a right CLICK (barely moved, desktop) cancels / deselects */
+    /* right/middle/Shift+left pan is intercepted earlier by the
+       desktop camera layer (short right-click still cancels /
+       deselects there); anything reaching here is pen/touch */
     camAnim=null;
     if(e.button===2&&bmIsDesktop())
       bmRightDown={x:e.clientX,y:e.clientY,t:performance.now()};
@@ -5764,7 +7591,7 @@ window.addEventListener('pointercancel',function(e){
    E/left-click confirm, Esc/right-click cancel, R/Q rotate 90°,
    arrows nudge one cell (Shift = half-cell fine step), WASD pans
    the build camera (held keys, camera-relative), wheel zooms,
-   right/middle drag orbits, Ctrl+D duplicate, Delete delete,
+   right/middle/Shift+left drag pans, Ctrl+D duplicate, Delete delete,
    Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z undo/redo, B toggles build,
    Tab/T top-down plan, F focuses the selection, Enter confirms
    a ghost or (with a two-press safeguard) applies the scene.
@@ -5775,14 +7602,15 @@ function bmTyping(){
   return !!a&&(/INPUT|TEXTAREA|SELECT/.test(a.tagName)||a.isContentEditable);
 }
 function bmApplyMouseButtons(){
-  if(bmOpen){ /* build mode, any width: right/middle drag orbits
-     (also mid-ghost-placement); left drags pieces / confirms */
-    controls.mouseButtons={LEFT:THREE.MOUSE.ROTATE,
-      MIDDLE:THREE.MOUSE.ROTATE,RIGHT:THREE.MOUSE.ROTATE};
-  }else{
-    controls.mouseButtons={LEFT:THREE.MOUSE.ROTATE,
-      MIDDLE:THREE.MOUSE.DOLLY,RIGHT:THREE.MOUSE.PAN};
-  }
+  /* Desktop mouse camera (2026-12-30) is owned by the camGesture
+     layer above (right/middle/Shift+left pan, left rotate past a
+     6px threshold, wheel zoom-to-cursor) in both modes; this
+     OrbitControls mapping is only the fallback if that layer is
+     bypassed, so it states the same pan/rotate contract. Build
+     left-drag still drags pieces / confirms ghosts via the build
+     pointer handlers, which run before OrbitControls. */
+  controls.mouseButtons={LEFT:THREE.MOUSE.ROTATE,
+    MIDDLE:THREE.MOUSE.PAN,RIGHT:THREE.MOUSE.PAN};
 }
 function bmFocusSelected(){
   var it=bmGhost||bmSelected();if(!it)return;
@@ -5858,6 +7686,26 @@ document.addEventListener('keydown',function(e){
     bmSetTopDown(!bmTopDown);e.preventDefault();return;
   }
   if(desk&&key==='f'){bmFocusSelected();e.preventDefault();return;}
+  /* catalogue keyboard browsing: arrows/Enter/Esc only while
+     browsing, or arrows to enter it when nothing is picked —
+     every existing build shortcut below keeps its behaviour */
+  var isArrow=e.key==='ArrowLeft'||e.key==='ArrowRight'
+    ||e.key==='ArrowUp'||e.key==='ArrowDown';
+  if(isArrow&&(bmKbActive||(!bmGhost&&!bmSelected()))){
+    if(bmKbMove(e.key))e.preventDefault();
+    return;
+  }
+  if(bmKbActive&&!bmGhost&&e.key==='Enter'&&bmKbKind){
+    var kbKind=bmKbKind;
+    bmKbDeactivate();bmGhostStart(kbKind);
+    e.preventDefault();return;
+  }
+  if(bmKbActive&&!bmGhost&&e.key==='Escape'){
+    bmKbDeactivate();
+    if(document.activeElement&&document.activeElement.blur)
+      document.activeElement.blur();
+    e.preventDefault();return;
+  }
   if(bmGhost){
     if(e.key==='Escape'){bmGhostEnd();e.preventDefault();return;}
     if(key==='r'){bmGhostRotate(90);e.preventDefault();return;}
@@ -5908,22 +7756,45 @@ window.addEventListener('blur',function(){bmKeysDown={};});
 /* --- save / revert / reset / enter / exit --- */
 function bmSave(closeAfter){
   var btn=bmHud.querySelector('#bmSave');
+  /* disabled covers taps; this covers the Enter-key path too */
+  if(bmSaveState==='saving')return Promise.resolve(false);
   if(!window.__officeLayoutSave){
-    bmUpdateSaveLine('儲存唔到');return Promise.resolve(false);
+    bmUpdateSaveLine('儲存唔到');bmToast('儲存失敗，再試一次');
+    return Promise.resolve(false);
   }
-  btn.disabled=true;bmUpdateSaveLine('儲存緊…');
+  btn.disabled=true;bmSetSaveState('saving');
+  bmUpdateSaveLine('儲存緊…');
+  /* the exact version sent: build edits stay possible while the
+     request is in flight, and only this version counts as saved */
+  var sentSnapshot=JSON.stringify(bmItems);
   return window.__officeLayoutSave(bmClone(bmItems)).then(function(payload){
-    bmDirty=false;
-    bmSavedSnapshot=JSON.stringify(bmItems);
+    bmSavedSnapshot=sentSnapshot;
+    bmDirty=JSON.stringify(bmItems)!==sentSnapshot;
     if(payload)officeScenesSync(payload,false);
-    btn.disabled=false;bmUpdateSaveLine();
+    btn.disabled=false;
+    if(bmDirty){
+      /* edited during the save: that newer work is not on the
+         server yet, so the dirty dot/label stay and we stay open */
+      bmSetSaveState('idle');bmUpdateSaveLine();
+      bmToast('已儲存，仲有未儲存變更');
+      if(typeof charLayoutChanged==='function')charLayoutChanged(true);
+      return true;
+    }
+    bmSetSaveState('saved');bmUpdateSaveLine();
     bmToast('已儲存');
-    if(closeAfter)bmSetOpen(false);
+    if(closeAfter){
+      /* brief ✓ 已儲存 on the button before leaving build mode;
+         bmMarkDirty cancels this if the user edits meanwhile */
+      clearTimeout(bmSaveCloseT);
+      bmSaveCloseT=setTimeout(function(){bmSetOpen(false);},650);
+    }
     if(typeof charLayoutChanged==='function')charLayoutChanged(true);
     return true;
   }).catch(function(err){
-    btn.disabled=false;
+    /* failure keeps bmDirty (and its dot/label) exactly as it was */
+    btn.disabled=false;bmSetSaveState('idle');
     bmUpdateSaveLine('儲存失敗：'+(err&&err.message?err.message:'再試一次'));
+    bmToast('儲存失敗，再試一次');
     return false;
   });
 }
@@ -6022,7 +7893,7 @@ function bmSetTopDown(on){
     btn.textContent=on?'返建造視角':'俯視平面';
   }
   /* characters (quota sprites live inside their groups) */
-  cat.visible=!on;ghost.visible=!on;
+  ceoRoot.visible=!on;cooRoot.visible=!on;vivyRoot.visible=!on;
   /* stronger grid in plan view */
   bmGridGroup.traverse(function(n){
     if(n.material){
@@ -6407,55 +8278,71 @@ window.__officeBuildState=function(){
 bmApplyToScene();bmRenderSel();bmUpdateSaveLine();
 
 
-/* ---------- COO model : VRoid default + GLB/VRM loader (Leo) ----------
-   Default COO is the bundled pixiv VRoid Studio official sample avatar
-   "Sakurada Fumiriya" (CC0, copyright waived by pixiv Inc. - see
-   https://vroid.pixiv.help/hc/en-us/articles/360014788554-Sakurada-Fumiriya ),
-   converted with baked idle/walk/sit/wave clips and embedded as
-   base64 script data in assets/coo-vroid-data.js (private rendering
-   has no base URL for fetching a relative .glb path, which threw
-   "Failed to parse URL from assets/coo-vroid.glb"), parsed from
-   memory with GLTFLoader.parse().
-   It is NOT any game's official model. Leo/Vivy can still supply their
-   own .glb/.vrm via the COO GLB button, drag-and-drop, or
-   ?cooGlb=<https-url>; the owl stays as fallback/restore. Models are
-   normalised to 1.75m tall and follow the same routine. The quota bar
-   moves onto the model; desk nameplate and COO sign stay. Custom files
-   are read locally in this tab only, never uploaded or stored. */
-var glbHolder=new THREE.Group();glbHolder.visible=false;ghost.add(glbHolder);
-var glbState={model:null,mixer:null,actions:{},current:null,currentAction:null,
-  loading:false,hasClips:false,bundled:false,unlitMats:[]};
+/* ---------- CEO/COO models : latest rigged GLBs only ----------
+   CEO = assets/ceo-rigged.glb, COO = assets/coo-rigged.glb (the
+   verified latest files, fetched from their bundled asset URLs by
+   GLTFLoader — tex-v10, exactly Vivy's old-Live method; the
+   embedded gzip+base64 copy and every material override are gone).
+   These are the ONLY character
+   models: the old procedural characters and the bundled sample avatar
+   were deleted, custom-model loading was removed, and there is no
+   fallback character — if a GLB fails to load, an error banner with a
+   retry button shows and that character stays absent until a retry
+   succeeds. Both models normalise to 1.75m, keep their quota bar and
+   nameplate, and run their idle/walk/sit/wave clips from the same
+   routine (sit at the desk, walk while moving, wave on greet).
+   Characters load sequentially after the first frame (2026-12-30
+   startup freeze fix): the loader hides on layout + first frame and
+   each character appears as it settles, failures in the banner. */
+var glbHolder=new THREE.Group();glbHolder.visible=false;cooRoot.add(glbHolder);
+var glbState={model:null,mixer:null,actions:{},current:null,currentAction:null,hasClips:false};
+var ceoGlbHolder=new THREE.Group();ceoGlbHolder.visible=false;ceoRoot.add(ceoGlbHolder);
+var ceoGlb={model:null,mixer:null,actions:{},current:null,currentAction:null,hasClips:false};
+/* Vivy: assets/vivy.glb (1024 JPEG textures, geometry identical
+   to the 4096 original in backups/). The file has
+   no skin and no clips, so rigVivySkeleton converts her mesh to a
+   SkinnedMesh on a real 19-bone THREE.Bone skeleton after load and
+   updateVivyGlb poses those bones. Same tex-v14 upload path. */
+var vivyGlbHolder=new THREE.Group();vivyGlbHolder.visible=false;vivyRoot.add(vivyGlbHolder);
+var vivyGlb={model:null,mixer:null,actions:{},current:null,currentAction:null,hasClips:false};
 var glbStatusEl=document.getElementById('glbStatus');
-var glbRestoreBtn=document.getElementById('glbRestore');
+var glbRetryBtn=document.getElementById('glbRetry');
+var charErrorEl=document.getElementById('charError');
+var charErrorMsg=document.getElementById('charErrorMsg');
 function setGlbStatus(msg){if(glbStatusEl)glbStatusEl.textContent=msg;}
-function disposeGlbModel(){
-  if(!glbState.model)return;
-  var old=[];
-  glbState.model.traverse(function(n){if(n.isMesh)old.push(n);});
-  clickables=clickables.filter(function(m){return old.indexOf(m)===-1;});
-  glbState.model.traverse(function(n){
-    if(n.geometry)n.geometry.dispose();
-    if(n.material){
-      (Array.isArray(n.material)?n.material:[n.material]).forEach(function(m){
-        for(var k in m){if(m[k]&&m[k].isTexture)m[k].dispose();}
-        m.dispose();
-      });
-    }
-  });
-  glbHolder.remove(glbState.model);
-  if(glbState.mixer)glbState.mixer.stopAllAction();
-  glbState.model=null;glbState.mixer=null;glbState.actions={};
-  glbState.current=null;glbState.currentAction=null;glbState.hasClips=false;
-  glbState.bundled=false;glbState.unlitMats=[];
+var charLoad={ceo:'loading',coo:'loading',vivy:'loading'};
+var charLoadError={ceo:'',coo:'',vivy:''};
+var charLoadPending=3;
+function charSettled(){
+  /* The loader no longer waits for all three characters: it hides
+     once the saved layout is in AND the first frame has drawn (see
+     animate), so the office is visible and interactive while the
+     characters stream in one by one. Load failures still surface
+     in the charError banner with its retry button. */
+  charLoadPending--;
 }
-function restoreOwl(silent){
-  disposeGlbModel();
-  glbHolder.visible=false;
-  owlBody.visible=true;
-  owlBody.add(leoQuota);leoQuota.position.set(0,2.68,0);
-  if(glbRestoreBtn)glbRestoreBtn.disabled=true;
-  if(!silent){
-    setGlbStatus('已還原貓頭鷹 COO。㩒「VRoid COO」返去 VRoid 造型，或者拖 .glb／.vrm 入畫面換自己嘅模型。');
+function refreshCharLoadUi(){
+  var failed=[];
+  if(charLoad.ceo==='failed')failed.push('CEO');
+  if(charLoad.coo==='failed')failed.push('COO');
+  if(charLoad.vivy==='failed')failed.push('Vivy');
+  var loading=charLoad.ceo==='loading'||charLoad.coo==='loading'
+    ||charLoad.vivy==='loading';
+  if(failed.length){
+    var detail=failed.map(function(w){
+      return charLoadError[w.toLowerCase()]||'';
+    }).filter(Boolean).join('；');
+    var msg=failed.join(' 同 ')+' 角色模型載入失敗，冇後備造型。㩒「重新載入角色模型」再試。'
+      +(detail?'（錯誤：'+detail.slice(0,180)+'）':'');
+    setGlbStatus(msg);
+    if(charErrorMsg)charErrorMsg.textContent=msg;
+    if(charErrorEl)charErrorEl.hidden=false;
+    if(glbRetryBtn)glbRetryBtn.hidden=false;
+  }else{
+    if(charErrorEl)charErrorEl.hidden=true;
+    if(glbRetryBtn)glbRetryBtn.hidden=true;
+    setGlbStatus(loading?'載入緊 CEO／COO／Vivy 角色模型…'
+      :'CEO／COO 係 rigged GLB（1.75 米高，idle／walk／sit／wave 齊全）；Vivy 係未壓縮 GLB（1.75 米高，載入後建立 19 支骨真骨架，行路／坐低／揮手／開門由骨骼驅動），額度條同名牌保留。');
   }
 }
 function findGlbClip(clips,patterns){
@@ -6475,16 +8362,678 @@ function playGlbAction(name){
   if(glbState.currentAction)glbState.currentAction.fadeOut(0.25);
   glbState.currentAction=next;
 }
-function installGlb(gltf,sourceLabel,opts){
-  opts=opts||{};
+function ceoGlbPlay(name){
+  if(ceoGlb.current===name)return;
+  var next=ceoGlb.actions[name]||ceoGlb.actions.idle||null;
+  ceoGlb.current=name;
+  if(!next||next===ceoGlb.currentAction)return;
+  next.reset();next.setEffectiveWeight(1);next.fadeIn(0.25);next.play();
+  if(ceoGlb.currentAction)ceoGlb.currentAction.fadeOut(0.25);
+  ceoGlb.currentAction=next;
+}
+/* tex-v10 (Leo screenshot: pure-white silhouettes under tex-v9;
+   Vivy's old-Live method, applied exactly): GLTFLoader fetches the
+   bundled asset URL and the GLB material is kept 100% as authored —
+   ZERO material processing. No unlit/basic swap, no emissive, no
+   specular/metalness caps, no colorSpace/flipY changes (GLTFLoader
+   defaults: sRGB baseColor, flipY=false), no environment map.
+   Install only sets shadow/frustum flags and normalises height to
+   1.75m. Lighting is the scene's hemi 0.95 / sun 2.2 / fill 0.5
+   (ACES 1.12) with night floors on hemi/fill in updateSky so the
+   authored material stays readable after dark without washing.
+   tex-v14 (Leo: tablet shows textures, desktop Chrome/Brave white):
+   same authored material, but the texture UPLOAD path is hardened
+   for desktop Chromium, whose ImageBitmap GPU upload can land as a
+   white texture that never refreshes (tablet takes a different
+   decode path, hence textured there). Before the model is added
+   (first render): ImageBitmap images are redrawn to a canvas
+   (orientation baked in, flipY=false as GLTF requires — WebGL
+   ignores UNPACK_FLIP_Y for ImageBitmap), HTMLImageElement decode
+   is awaited, then every texture is forced to re-upload
+   (dispose + needsUpdate + renderer.initTexture) with
+   generateMipmaps=false, minFilter/magFilter=LinearFilter and
+   anisotropy capped at 8, plus one delayed re-upload at 700ms for
+   the Chromium GPU-process race. No colour/specular/metalness/
+   emissive changes. */
+var TEX_SLOTS=['map','normalMap','roughnessMap','metalnessMap',
+  'emissiveMap','aoMap','bumpMap','displacementMap','alphaMap',
+  'lightMap','specularMap','specularColorMap','specularIntensityMap',
+  'transmissionMap','thicknessMap','clearcoatMap',
+  'clearcoatNormalMap','clearcoatRoughnessMap','iridescenceMap',
+  'sheenColorMap','sheenRoughnessMap'];
+function collectCharacterTextures(model){
+  var materials=[],textures=[];
+  model.traverse(function(n){
+    if(!(n.isMesh||n.isSkinnedMesh))return;
+    (Array.isArray(n.material)?n.material:[n.material]).forEach(function(m){
+      if(!m||materials.indexOf(m)>=0)return;
+      materials.push(m);
+      TEX_SLOTS.forEach(function(slot){
+        var tex=m[slot];
+        if(tex&&tex.isTexture&&textures.indexOf(tex)<0)textures.push(tex);
+      });
+    });
+  });
+  return{materials:materials,textures:textures};
+}
+var softwareRendererCache=null;
+function rendererKind(){
+  /* 'software' | 'gpu' | 'unknown' (name hidden by privacy settings) */
+  if(softwareRendererCache!==null)return softwareRendererCache;
+  softwareRendererCache='unknown';
+  try{
+    var gl=renderer.getContext();
+    var ext=gl.getExtension('WEBGL_debug_renderer_info');
+    var name=ext?String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)||''):'';
+    if(name)softwareRendererCache=
+      /swiftshader|llvmpipe|software/i.test(name)?'software':'gpu';
+  }catch(e){}
+  return softwareRendererCache;
+}
+function isSoftwareRenderer(){return rendererKind()==='software';}
+/* tex-v15 (Leo 2026-12-30, characters lost textures again after
+   the chair/sync-board builds): the chair seat visuals, ghost
+   clones and sync board never touch character materials (checked:
+   seat pull moves chair groups only, ghost mats are clones of
+   furniture mats, sync board is HUD markup), and the embedded
+   CEO/COO bytes still decode byte-identical to the .glb files
+   with baseColor/normal/metalRough textures present. The fragile
+   step left is the upload path itself: tex-v14 redrew the
+   ImageBitmap to a canvas and closed the bitmap WITHOUT checking
+   the canvas actually received pixels — a blank/white canvas
+   draw (Chromium GPU-process race) then permanently replaced the
+   only copy of the texture. tex-v15 verifies sampled canvas
+   pixels before closing/swapping, locks the authored opaque
+   material state (map present, sRGB baseColor, opacity 1,
+   transparent false, depthWrite true), re-uploads on
+   focus/visibility/context-restore, excludes character roots
+   from near-wall fade registration, and versions the Vivy
+   IndexedDB cache key so a stale entry can never be reused. */
+function canvasHasPixels(canvas,g){
+  /* Sample a grid; a real character texture (baseColor, normal or
+     metalRough) is never uniformly white/transparent. If sampling
+     is unavailable, trust the draw (old tex-v14 behaviour). */
+  try{
+    if(!g||typeof g.getImageData!=='function')return true;
+    var w=canvas.width,h=canvas.height;
+    if(!w||!h)return false;
+    var pts=[[0.5,0.5],[0.25,0.25],[0.75,0.25],[0.25,0.75],
+      [0.75,0.75],[0.5,0.15],[0.15,0.5],[0.85,0.5],[0.5,0.85]];
+    for(var i=0;i<pts.length;i++){
+      var x=Math.min(w-1,Math.max(0,Math.floor(pts[i][0]*w)));
+      var y=Math.min(h-1,Math.max(0,Math.floor(pts[i][1]*h)));
+      var d=g.getImageData(x,y,1,1).data;
+      if(d[3]>8&&!(d[0]>248&&d[1]>248&&d[2]>248))return true;
+    }
+    return false;
+  }catch(e){return true;}
+}
+function normalizeCharacterTextureImage(tex){
+  var img=tex.image;
+  if(!img)return'none';
+  /* On a software renderer (audit/headless) sampling large
+     textures blocks the main thread, so the UPLOAD copy is drawn
+     at 1024 there only (2048 when the renderer name is hidden);
+     real GPUs keep the authored size. GLB bytes never touched. */
+  var kind=rendererKind();
+  var cap=kind==='software'?1024:(kind==='unknown'?2048:0);
+  var big=cap>0&&Math.max(img.width||0,img.height||0)>cap;
+  var downscale=big;
+  if((typeof ImageBitmap!=='undefined'&&img instanceof ImageBitmap)
+      ||downscale){
+    try{
+      var scale=downscale?cap/Math.max(img.width,img.height):1;
+      var canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(img.width*scale));
+      canvas.height=Math.max(1,Math.round(img.height*scale));
+      var g=canvas.getContext('2d',{willReadFrequently:true});
+      if(g){
+        g.drawImage(img,0,0,canvas.width,canvas.height);
+        if(!canvasHasPixels(canvas,g)){
+          /* blank draw: keep the original bitmap/image as the
+             texture source — never swap in an empty canvas */
+          return'blank-canvas-kept-original';
+        }
+        tex.image=canvas;
+        if(img.close)img.close();
+        return downscale?'bitmap->canvas-'+cap:'bitmap->canvas';
+      }
+    }catch(e){/* keep the bitmap; re-upload below still applies */}
+    return'bitmap';
+  }
+  return img.tagName?String(img.tagName).toLowerCase():'image';
+}
+/* Lock the authored opaque character material state so no later
+   system (near-wall fade, ghost clone, plan view) can leave a
+   character faded or map-less: baseColor/emissive sRGB, data maps
+   linear, opacity 1, transparent false, depthWrite true. Only
+   materials WITH a map and no alpha cutout are locked; anything
+   else is reported, not rewritten. */
+function lockCharacterMaterials(materials){
+  var locked=0,skipped=0;
+  materials.forEach(function(m){
+    if(!m||!m.map){skipped++;return;}
+    if(m.alphaMap||(m.alphaTest&&m.alphaTest>0)){skipped++;return;}
+    m.map.colorSpace=THREE.SRGBColorSpace;
+    if(m.emissiveMap)m.emissiveMap.colorSpace=THREE.SRGBColorSpace;
+    ['normalMap','roughnessMap','metalnessMap','aoMap','bumpMap']
+      .forEach(function(slot){
+        if(m[slot])m[slot].colorSpace=THREE.NoColorSpace;});
+    m.opacity=1;m.transparent=false;m.depthWrite=true;
+    m.needsUpdate=true;locked++;
+  });
+  return{locked:locked,skipped:skipped};
+}
+function decodeCharacterTexture(tex){
+  var img=tex.image;
+  if(img&&typeof img.decode==='function')
+    return img.decode().catch(function(){});
+  return Promise.resolve();
+}
+function forceCharacterTextureUpload(textures){
+  var maxAnisotropy=1;
+  try{maxAnisotropy=renderer.capabilities.getMaxAnisotropy()||1;}
+  catch(e){}
+  textures.forEach(function(tex){
+    tex.generateMipmaps=false;
+    tex.minFilter=THREE.LinearFilter;
+    tex.magFilter=THREE.LinearFilter;
+    tex.anisotropy=Math.min(8,maxAnisotropy,
+      (isSoftwareRenderer()
+        ||(tex.image&&Math.max(tex.image.width||0,tex.image.height||0)>2048))
+        ?1:8);
+    tex.flipY=false;
+    tex.dispose();
+    tex.needsUpdate=true;
+    try{renderer.initTexture(tex);}catch(e){}
+  });
+}
+/* Registry of every installed character's textures/materials so
+   a white-texture GPU race can be healed by re-upload without a
+   reload: delayed re-uploads after install, plus focus /
+   visibility-return / WebGL context-restore (all tex-v15). */
+var charTexRegistry={ceo:null,coo:null,vivy:null};
+function reuploadCharacterTextures(who){
+  var entry=who?charTexRegistry[who]:null;
+  var entries=entry?[entry]:Object.keys(charTexRegistry)
+    .map(function(k){return charTexRegistry[k];}).filter(Boolean);
+  entries.forEach(function(en){
+    lockCharacterMaterials(en.materials);
+    forceCharacterTextureUpload(en.textures);
+  });
+  return entries.length;
+}
+document.addEventListener('visibilitychange',function(){
+  if(!document.hidden)reuploadCharacterTextures(null);
+});
+window.addEventListener('focus',function(){
+  reuploadCharacterTextures(null);
+});
+renderer.domElement.addEventListener('webglcontextrestored',
+  function(){reuploadCharacterTextures(null);});
+function prepareCharacterTextures(model,who){
+  var found=collectCharacterTextures(model);
+  var kinds=found.textures.map(normalizeCharacterTextureImage);
+  var lock=lockCharacterMaterials(found.materials);
+  if(who&&charTexRegistry.hasOwnProperty(who))
+    charTexRegistry[who]={textures:found.textures,
+      materials:found.materials};
+  var decoded=Promise.all(found.textures.map(decodeCharacterTexture));
+  var timeout=new Promise(function(resolve){setTimeout(resolve,3000);});
+  return Promise.race([decoded,timeout]).then(function(){
+    forceCharacterTextureUpload(found.textures);
+    found.materials.forEach(function(m){m.needsUpdate=true;});
+    setTimeout(function(){forceCharacterTextureUpload(found.textures);},700);
+    setTimeout(function(){forceCharacterTextureUpload(found.textures);},2500);
+    return{count:found.textures.length,kinds:kinds,
+      materials:found.materials.length,locked:lock.locked,
+      lockSkipped:lock.skipped,
+      withMap:found.materials.filter(function(m){return!!m.map;}).length};
+  });
+}
+/* VIVY-SKELETON-BEGIN
+   Vivy real skeleton (2026-12-30): her GLB (1,822,340 bytes) has
+   0 skins, 0 animation clips, 1 mesh, 36,972 vertices, so after load
+   the mesh is converted to a THREE.SkinnedMesh driven by 19 real
+   THREE.Bone joints. Joint positions come from HER measured bounds
+   and vertex distribution (chibi proportions: head top 1.00H,
+   shoulders 0.70H, hands beside the skirt at 0.39H, skirt hem
+   0.33H, knees 0.21H — not CEO/COO ratios). Front is +z (toes and
+   chest reach +z in the file). Pure functions first (extracted by
+   scripts/check-vivy-skeleton.mjs); THREE wiring after. */
+var VIVY_BONE_DEFS=[
+  {name:'hips',parent:null},{name:'spine',parent:'hips'},
+  {name:'chest',parent:'spine'},{name:'neck',parent:'chest'},
+  {name:'head',parent:'neck'},
+  {name:'shoulder_L',parent:'chest'},{name:'upperArm_L',parent:'shoulder_L'},
+  {name:'foreArm_L',parent:'upperArm_L'},{name:'hand_L',parent:'foreArm_L'},
+  {name:'shoulder_R',parent:'chest'},{name:'upperArm_R',parent:'shoulder_R'},
+  {name:'foreArm_R',parent:'upperArm_R'},{name:'hand_R',parent:'foreArm_R'},
+  {name:'thigh_L',parent:'hips'},{name:'shin_L',parent:'thigh_L'},
+  {name:'foot_L',parent:'shin_L'},
+  {name:'thigh_R',parent:'hips'},{name:'shin_R',parent:'thigh_R'},
+  {name:'foot_R',parent:'shin_R'}];
+function vivyJointPositions(b){
+  var H=b.maxY-b.minY,W=b.maxX-b.minX,cx=(b.minX+b.maxX)/2,
+      cz=(b.minZ+b.maxZ)/2;
+  function p(x,y,z){return{x:cx+x*W,y:b.minY+y*H,z:cz+z*W};}
+  return{
+    hips:p(0,0.470,0),spine:p(0,0.560,0),chest:p(0,0.660,0),
+    neck:p(0,0.760,0.005),head:p(0,0.840,0.005),
+    /* Arm joints measured from the real vertex cloud (2026-12-30
+       T-pose fix): her bind pose arms reach OUT — elbows at
+       |x|~0.28,y~0.585 and hands at |x|~0.46,y~0.575,z~+0.058
+       (model units), forearms near-horizontal. The old joints put
+       hands at |x|~0.28 beside the skirt, so the real arm vertices
+       bound mostly to hips/chest (plus the hair gate below) and
+       rotating the arm bones barely moved the visible arms. */
+    shoulder_L:p(-0.180,0.700,0.010),upperArm_L:p(-0.220,0.666,0.020),
+    foreArm_L:p(-0.303,0.512,0.051),hand_L:p(-0.468,0.504,0.051),
+    shoulder_R:p(0.180,0.700,0.010),upperArm_R:p(0.220,0.666,0.020),
+    foreArm_R:p(0.303,0.512,0.051),hand_R:p(0.468,0.504,0.051),
+    thigh_L:p(-0.088,0.455,0),shin_L:p(-0.092,0.215,0.005),
+    foot_L:p(-0.095,0.062,0.010),
+    thigh_R:p(0.088,0.455,0),shin_R:p(0.092,0.215,0.005),
+    foot_R:p(0.095,0.062,0.010)};
+}
+function vivySmooth01(v){v=Math.max(0,Math.min(1,v));return v*v*(3-2*v);}
+function vivySegDistSq(x,y,z,a,b){
+  var vx=b.x-a.x,vy=b.y-a.y,vz=b.z-a.z;
+  var len2=vx*vx+vy*vy+vz*vz||1e-9;
+  var t=((x-a.x)*vx+(y-a.y)*vy+(z-a.z)*vz)/len2;
+  t=Math.max(0,Math.min(1,t));
+  var dx=x-(a.x+vx*t),dy=y-(a.y+vy*t),dz=z-(a.z+vz*t);
+  return dx*dx+dy*dy+dz*dz;
+}
+/* Smooth skin weights: spine chain by height band, limbs by distance
+   to their bone segment inside a soft radius, side-gated so a left
+   vertex never binds the right limb. Long hair (|x|>0.36W below the
+   shoulders) is kept off the arms and follows chest/hips instead.
+   Returns up to 4 [boneIndex,weight] pairs, weights summing to 1. */
+function vivySkinWeights(x,y,z,joints,b){
+  var H=b.maxY-b.minY,W=b.maxX-b.minX;
+  var cx=(b.minX+b.maxX)/2,cz=(b.minZ+b.maxZ)/2,
+      hy=(y-b.minY)/H,ax=Math.abs(x-cx)/W;
+  var scores={};
+  function add(name,v){if(v>0)scores[name]=(scores[name]||0)+v;}
+  function band(centre,width){
+    var d=(hy-centre)/width;return Math.exp(-d*d);}
+  /* Far-out front vertices below the shoulders are her arms/hands
+     (bind pose reaches out to |x|~0.46), not torso: fade the
+     torso bands there so arm bones own them (2026-12-30). */
+  var armZone=vivySmooth01((ax-0.30)/0.06)
+    *(1-vivySmooth01((hy-0.72)/0.08))
+    *vivySmooth01(((z-cz)/W+0.03)/0.025);
+  var torsoFade=1-0.92*armZone;
+  /* torso chain: skirt/hips wide, chest narrower, head large */
+  add('hips',1.15*band(0.45,0.16)*torsoFade);
+  add('spine',1.00*band(0.58,0.11)*torsoFade);
+  add('chest',1.05*band(0.68,0.11)*torsoFade);
+  add('neck',0.85*band(0.77,0.055));
+  add('head',1.35*band(0.90,0.13)
+    *vivySmooth01((hy-0.70)/0.08));
+  /* Long hair sides below shoulders ride the torso, not the arms.
+     Front vertices are exempt: her real hands sit far out at
+     z~+0.058 in front, and the old x/y-only gate stripped ~92% of
+     their arm weight (T-pose root cause, 2026-12-30). Hair hangs
+     at the back/sides (z at or behind centre). The z midpoint sits
+     BEHIND centre (cz-0.035W): the back of her hand is at z~0.013,
+     and the old midpoint (cz-0.005W) classified it as hair, so
+     ~57% of hand-back weight rode the torso while the palm front
+     followed the arm — the hand sheared/twisted in every pose
+     (owner report 2026-12-30, standing and sitting). */
+  var hair=vivySmooth01((ax-0.34)/0.08)
+    *(1-vivySmooth01((hy-0.72)/0.08))
+    *(1-vivySmooth01(((z-cz)/W+0.035)/0.018));
+  if(hair>0){add('chest',0.9*hair*band(0.62,0.20));
+    add('hips',0.7*hair*band(0.42,0.16));}
+  function limb(name,a,bb,radius,side){
+    var gate=vivySmooth01((side*(x-cx)/W+0.015)/0.05);
+    var d2=vivySegDistSq(x,y,z,a,bb);
+    var v=Math.exp(-d2/(radius*radius))*gate;
+    var isArm=name.indexOf('Arm')>0||name.indexOf('hand')===0
+      ||name.indexOf('shoulder')===0;
+    if(isArm)v*=1-0.92*hair;
+    /* Arm bones outweigh torso bands decisively and fall off
+       faster (armR below): her bind forearm is horizontal, so
+       every natural pose rotates it ~70-130deg, and any torso
+       weight left in the arm drags a visible twist strand
+       behind the moving arm (2026-12-30). */
+    add(name,(isArm?3.4:2.6)*v);
+  }
+  var armR=0.088*W,legR=0.125*W;
+  ['L','R'].forEach(function(s){
+    var side=s==='L'?-1:1;
+    limb('shoulder_'+s,joints.chest,joints['shoulder_'+s],armR,side);
+    limb('upperArm_'+s,joints['upperArm_'+s],joints['foreArm_'+s],armR,side);
+    limb('foreArm_'+s,joints['foreArm_'+s],joints['hand_'+s],armR*0.92,side);
+    var hand=joints['hand_'+s];
+    /* bind-pose hands point outward (near-horizontal forearm), so
+       the hand segment runs outward, not down */
+    limb('hand_'+s,hand,{x:hand.x+side*0.055*W,y:hand.y-0.008*H,z:hand.z},
+      armR*0.85,side);
+    limb('thigh_'+s,joints['thigh_'+s],joints['shin_'+s],legR,side);
+    limb('shin_'+s,joints['shin_'+s],joints['foot_'+s],legR*0.9,side);
+    var foot=joints['foot_'+s];
+    limb('foot_'+s,foot,{x:foot.x,y:b.minY+0.012*H,z:foot.z+0.11*W},
+      legR*0.85,side);
+  });
+  var ranked=Object.keys(scores).map(function(name){
+    return[name,scores[name]];})
+    .sort(function(p,q){return q[1]-p[1];}).slice(0,4);
+  var sum=0;ranked.forEach(function(r){sum+=r[1];});
+  if(!(sum>0))return[[0,1]];
+  var index={};VIVY_BONE_DEFS.forEach(function(d,i){index[d.name]=i;});
+  return ranked.map(function(r){return[index[r[0]],r[1]/sum];});
+}
+/* Fast path for rigVivySkeleton: identical math and identical
+   accumulation/tie order to vivySkinWeights above, but the joint
+   segments, radii and bone indices are precomputed once instead
+   of rebuilt per vertex (the reference rebuilds a name->index map
+   and Object.keys/sort arrays for every one of the 36,972
+   vertices; measured ~260ms in Node, several times that on a
+   phone). scripts/check-vivy-glb-load.mjs proves both paths
+   return identical pairs for every vertex. */
+var VIVY_SKIN_INSERT_ORDER=[0,1,2,3,4,5,6,7,8,13,14,15,9,10,11,12,16,17,18];
+function vivySkinContext(joints,b){
+  var H=b.maxY-b.minY,W=b.maxX-b.minX;
+  var armR=0.088*W,legR=0.125*W;
+  var index={};VIVY_BONE_DEFS.forEach(function(d,i){index[d.name]=i;});
+  var limbs=[];
+  ['L','R'].forEach(function(s){
+    var side=s==='L'?-1:1;
+    var hand=joints['hand_'+s];
+    var defs=[
+      ['shoulder_'+s,joints.chest,joints['shoulder_'+s],armR],
+      ['upperArm_'+s,joints['upperArm_'+s],joints['foreArm_'+s],armR],
+      ['foreArm_'+s,joints['foreArm_'+s],joints['hand_'+s],armR*0.92],
+      ['hand_'+s,hand,{x:hand.x+side*0.055*W,y:hand.y-0.008*H,
+        z:hand.z},armR*0.85],
+      ['thigh_'+s,joints['thigh_'+s],joints['shin_'+s],legR],
+      ['shin_'+s,joints['shin_'+s],joints['foot_'+s],legR*0.9],
+      ['foot_'+s,joints['foot_'+s],
+        {x:joints['foot_'+s].x,y:b.minY+0.012*H,
+         z:joints['foot_'+s].z+0.11*W},legR*0.85]];
+    defs.forEach(function(d){
+      var name=d[0];
+      limbs.push({idx:index[name],a:d[1],b:d[2],radius:d[3],side:side,
+        isArm:name.indexOf('Arm')>0||name.indexOf('hand')===0
+          ||name.indexOf('shoulder')===0});
+    });
+  });
+  return{H:H,W:W,cx:(b.minX+b.maxX)/2,cz:(b.minZ+b.maxZ)/2,
+    minY:b.minY,limbs:limbs,scores:new Float64Array(19)};
+}
+function vivySkinWeightsFast(ctx,x,y,z){
+  var H=ctx.H,W=ctx.W,cx=ctx.cx,cz=ctx.cz;
+  var hy=(y-ctx.minY)/H,ax=Math.abs(x-cx)/W;
+  var scores=ctx.scores;scores.fill(0);
+  function add(idx,v){if(v>0)scores[idx]+=v;}
+  function band(centre,width){
+    var d=(hy-centre)/width;return Math.exp(-d*d);}
+  var armZone=vivySmooth01((ax-0.30)/0.06)
+    *(1-vivySmooth01((hy-0.72)/0.08))
+    *vivySmooth01(((z-cz)/W+0.03)/0.025);
+  var torsoFade=1-0.92*armZone;
+  add(0,1.15*band(0.45,0.16)*torsoFade);
+  add(1,1.00*band(0.58,0.11)*torsoFade);
+  add(2,1.05*band(0.68,0.11)*torsoFade);
+  add(3,0.85*band(0.77,0.055));
+  add(4,1.35*band(0.90,0.13)*vivySmooth01((hy-0.70)/0.08));
+  var hair=vivySmooth01((ax-0.34)/0.08)
+    *(1-vivySmooth01((hy-0.72)/0.08))
+    *(1-vivySmooth01(((z-cz)/W+0.035)/0.018));
+  if(hair>0){add(2,0.9*hair*band(0.62,0.20));
+    add(0,0.7*hair*band(0.42,0.16));}
+  for(var li=0;li<ctx.limbs.length;li++){
+    var limb=ctx.limbs[li];
+    var gate=vivySmooth01((limb.side*(x-cx)/W+0.015)/0.05);
+    var d2=vivySegDistSq(x,y,z,limb.a,limb.b);
+    var v=Math.exp(-d2/(limb.radius*limb.radius))*gate;
+    if(limb.isArm)v*=1-0.92*hair;
+    add(limb.idx,(limb.isArm?3.4:2.6)*v);
+  }
+  /* Top 4 by score, ties keeping the reference's insertion order
+     (strict > while scanning in that order), positive scores only. */
+  var picked=[];
+  for(var n=0;n<4;n++){
+    var best=-1,bestVal=0;
+    for(var oi=0;oi<VIVY_SKIN_INSERT_ORDER.length;oi++){
+      var idx=VIVY_SKIN_INSERT_ORDER[oi];
+      if(picked.indexOf(idx)>=0)continue;
+      if(scores[idx]>bestVal){bestVal=scores[idx];best=idx;}
+    }
+    if(best<0)break;
+    picked.push(best);
+  }
+  var sum=0;
+  for(var pi=0;pi<picked.length;pi++)sum+=scores[picked[pi]];
+  if(!(sum>0))return[[0,1]];
+  return picked.map(function(idx){return[idx,scores[idx]/sum];});
+}
+/* Bone pose for one frame. Sign convention (front +z): forward
+   swing/reach = negative rotation.x, knee bend backward = positive
+   shin rotation.x, spine forward lean = positive rotation.x.
+   Arm directions copy the COO rig (owner 2026-12-30: "抄返 COO
+   個骨架"), measured from coo-rigged.glb clips — COO has no
+   shoulder bone (upperArm hangs off chest), its bone axis is +x
+   so foreArm rotation.x is pure twist, and its bind arms are
+   horizontal; Vivy's bind upper arm already tilts 23.5deg out /
+   9.4deg forward and her forearm is near-horizontal (86deg out),
+   so the COO Euler numbers cannot be pasted — the resulting
+   segment directions are matched instead (FK-verified in
+   scripts/check-owner-fixes-20261230.mjs):
+     COO idle : upperArm z -72deg (L) -> upper 16.1deg out, 0 fwd;
+                foreArm x +6deg twist -> fore 16.8deg out, 0 fwd;
+                hand z -14deg. Hand |x| 0.192, y 0.282 (model).
+     Vivy idle: shoulder neutral (COO has none), upperArm
+                [x 0.16, z 0.13], foreArm [x -0.16, z 1.08],
+                hand z 0.24 -> upper 15.8deg out / 0 fwd, fore
+                17.0deg out / 0 fwd, hand |x| 0.303, y 0.429
+                (her shoulders are wider: joint |x| 0.206 vs COO
+                0.110, so the hand lands further out at the same
+                angles). The x 0.16 cancels her bind forward tilt;
+                without it the arm kinked forward (old pose: upper
+                9.7deg out / 8.8 fwd, fore 11.0 / 10.6 — tucked and
+                twisted-looking standing, walking and sitting).
+     COO walk : upperArm x +-16deg swing, foreArm x 24deg twist,
+                hand z -16deg -> fore stays straight with upper.
+     Vivy walk: swing +-0.28rad (16deg) around the hang, fore
+                unchanged (straight, like COO).
+     COO sit  : upperArm [x -26, z -64] -> upper 26.4deg out /
+                26 fwd, foreArm x -52 twist, hand |x| 0.231.
+     Vivy sit : shoulder z 0.10, upperArm [x -0.42 desk / -0.36
+                lap, z 0.38] -> upper ~3.5deg out / 22-25 fwd in
+                full FK incl. spine lean (forward tilt copied;
+                out angle reduced equivalently so elbows |x| 0.191
+                and hands |x| <=0.088 stay inside armrests —
+                COO's 26deg out would put her wider elbows
+                through them), forearms forward into the lap /
+                onto the desk.
+   Wave and door-reach keep their existing targets. Arm angles
+   below are authored for the LEFT arm as [x,y,z] per bone;
+   arm() mirrors y/z for the right. Root only bobs/sinks. */
+function vivyPoseAngles(input){
+  var amp=input.reduced?0.35:1;
+  var a={};VIVY_BONE_DEFS.forEach(function(d){a[d.name]=[0,0,0];});
+  var rootY=0,t=input.t||0;
+  function arm(sign,sh,ua,fa,ha){
+    var s=sign>0?'L':'R';
+    a['shoulder_'+s]=[sh[0],sign*sh[1],sign*sh[2]];
+    a['upperArm_'+s]=[ua[0],sign*ua[1],sign*ua[2]];
+    a['foreArm_'+s]=[fa[0],sign*fa[1],sign*fa[2]];
+    a['hand_'+s]=[ha[0],sign*ha[1],sign*ha[2]];
+  }
+  function hang(sign,swingX){
+    /* COO idle/walk hang (see mapping above): shoulder neutral,
+       upper x 0.16 cancels bind forward tilt, swing adds on top */
+    arm(sign,[0,0,0],[0.16+swingX,0,0.13],[-0.16,0,1.08],[0,0,0.24]);
+  }
+  if(input.moving){
+    var s=Math.sin(input.phase||0);
+    a.thigh_L[0]=-0.55*amp*s;a.thigh_R[0]=0.55*amp*s;
+    a.shin_L[0]=(0.18+0.50*Math.max(0,Math.sin((input.phase||0)+0.7)))*amp;
+    a.shin_R[0]=(0.18+0.50*Math.max(0,Math.sin((input.phase||0)+Math.PI+0.7)))*amp;
+    a.foot_L[0]=-0.12*amp*s;a.foot_R[0]=0.12*amp*s;
+    /* COO walk swing +-16deg (0.28rad), forearm straight with
+       the upper arm (COO foreArm x is twist only) */
+    hang(1,0.28*amp*s);hang(-1,-0.28*amp*s);
+    a.chest[0]=0.05*amp;a.chest[1]=0.07*amp*s;
+    a.hips[1]=-0.05*amp*s;
+    rootY=Math.abs(Math.cos(input.phase||0))*(input.reduced?0.015:0.045);
+  }else if(input.sitting){
+    /* sitBlend bends the knees progressively (approach -> settle)
+       and straightens them again on standing; feet stay planted */
+    var sb=input.sitBlend===undefined?1:input.sitBlend;
+    a.thigh_L[0]=-1.32*sb;a.thigh_R[0]=-1.32*sb;
+    a.shin_L[0]=1.28*sb;a.shin_R[0]=1.28*sb;
+    a.foot_L[0]=0.06*sb;a.foot_R[0]=0.06*sb;
+    var poseKind=input.seatPose||(input.atDesk?'desk':'leisure');
+    a.spine[0]=(poseKind==='desk'?0.10:(poseKind==='meeting'?0.04:-0.05))*sb;
+    a.chest[0]=(poseKind==='desk'?0.08:(poseKind==='meeting'?0.03:-0.03))*sb;
+    if(poseKind==='desk'){
+      /* typing: elbows at her sides, forearms forward onto the
+         desk, hands near centre — not spread sideways */
+      arm(1,[0,0,0.10],[-0.42,0,0.38],
+        [-0.30+Math.sin(t*8.4)*0.06*amp,2.40,0.70],[-0.10,0.10,0.10]);
+      arm(-1,[0,0,0.10],[-0.42,0,0.38],
+        [-0.30+Math.sin(t*8.4+1.4)*0.06*amp,2.40,0.70],[-0.10,0.10,0.10]);
+      a.head[0]=0.14;
+    }else if(poseKind==='meeting'){
+      /* upright, hands folded in her lap, head up toward the table */
+      arm(1,[0,0,0.10],[-0.34,0,0.36],[-0.38,2.75,0.88],[-0.08,0.10,0.10]);
+      arm(-1,[0,0,0.10],[-0.34,0,0.36],[-0.38,2.75,0.88],[-0.08,0.10,0.10]);
+      a.head[0]=0.04*sb;
+    }else{
+      /* leisure: leaned back, forearms resting wider on armrests */
+      arm(1,[0,0,0.16],[-0.23,0,0.52],[-0.34,2.65,0.95],[-0.06,0.10,0.10]);
+      arm(-1,[0,0,0.16],[-0.23,0,0.52],[-0.34,2.65,0.95],[-0.06,0.10,0.10]);
+      a.head[0]=-0.03*sb;
+    }
+    rootY=(-0.40+(input.seatLift||0))*sb;
+  }else if(input.waving){
+    hang(1,0);
+    a.shoulder_R=[0,0,-0.04];
+    a.upperArm_R=[-0.12,0,2.45];
+    /* forearm folds back up-out from the raised upper arm instead
+       of continuing across the head; left arm keeps the hang */
+    a.foreArm_R=[-0.35,0,-0.50+Math.sin(t*11)*0.38*amp];
+    a.hand_R=[0,0,-0.10];
+    a.head[2]=Math.sin(t*2.2)*0.05*amp;
+    rootY=Math.abs(Math.sin(t*7))*(input.reduced?0.02:0.05);
+  }else{
+    var breath=Math.sin(t*1.8)*amp;
+    a.chest[0]=0.025*breath;a.spine[0]=0.012*breath;
+    a.head[1]=Math.sin(t*0.5+4)*0.10*amp;
+    a.head[2]=Math.sin(t*0.8+1)*0.03*amp;
+    hang(1,0.04*breath);hang(-1,-0.04*breath);
+    rootY=breath*(input.reduced?0.004:0.010);
+  }
+  var reach=Math.max(0,Math.min(1,input.doorReach||0));
+  if(reach>0.001){
+    /* right arm reaches forward to handle height from the hang,
+       elbow follows, shoulder and chest assist — doorReach 0→1 */
+    var target={shoulder_R:[-0.15,0,-0.04],upperArm_R:[-0.66,0,-0.23],
+      foreArm_R:[-0.48,-2.51,-1.20],hand_R:[-0.15,-0.10,-0.08]};
+    Object.keys(target).forEach(function(name){
+      for(var i=0;i<3;i++)
+        a[name][i]=a[name][i]*(1-reach)+target[name][i]*reach;
+    });
+    a.chest[0]+=0.07*reach;a.head[0]+=0.05*reach;
+  }
+  return{angles:a,rootY:rootY};
+}
+/* Convert Vivy's loaded mesh to a SkinnedMesh in place. Weight
+   computation is chunked with main-thread yields so the 36,972
+   vertices never block loading/frames in one slice. */
+async function rigVivySkeleton(model){
+  var mesh=null;
+  model.traverse(function(n){if(!mesh&&(n.isMesh||n.isSkinnedMesh))mesh=n;});
+  if(!mesh)throw new Error('Vivy GLB 入面搵唔到 mesh');
+  model.updateMatrixWorld(true);
+  var geometry=mesh.geometry.clone();
+  geometry.applyMatrix4(mesh.matrix);
+  geometry.computeBoundingBox();
+  var bb=geometry.boundingBox;
+  var bounds={minX:bb.min.x,maxX:bb.max.x,minY:bb.min.y,maxY:bb.max.y,
+    minZ:bb.min.z,maxZ:bb.max.z};
+  var joints=vivyJointPositions(bounds);
+  var pos=geometry.attributes.position;
+  var count=pos.count;
+  var skinIndex=new Uint16Array(count*4);
+  var skinWeight=new Float32Array(count*4);
+  var minSum=Infinity,maxSum=0,totalInfluences=0,maxInfluences=0;
+  var CHUNK=6000;
+  var skinCtx=vivySkinContext(joints,bounds);
+  for(var start=0;start<count;start+=CHUNK){
+    var end=Math.min(count,start+CHUNK);
+    for(var i=start;i<end;i++){
+      var pairs=vivySkinWeightsFast(skinCtx,
+        pos.getX(i),pos.getY(i),pos.getZ(i));
+      var sum=0;
+      for(var k=0;k<pairs.length;k++){
+        skinIndex[i*4+k]=pairs[k][0];
+        skinWeight[i*4+k]=pairs[k][1];
+        sum+=pairs[k][1];
+      }
+      if(sum<minSum)minSum=sum;
+      if(sum>maxSum)maxSum=sum;
+      totalInfluences+=pairs.length;
+      if(pairs.length>maxInfluences)maxInfluences=pairs.length;
+    }
+    if(window.__officeLoader&&window.__officeLoader.msg)
+      window.__officeLoader.msg('建立緊 Vivy 骨架… '
+        +Math.round(end/count*100)+'%');
+    if(end<count)await yieldMainThread();
+  }
+  geometry.setAttribute('skinIndex',
+    new THREE.Uint16BufferAttribute(skinIndex,4));
+  geometry.setAttribute('skinWeight',
+    new THREE.Float32BufferAttribute(skinWeight,4));
+  var bones={},boneList=[];
+  VIVY_BONE_DEFS.forEach(function(def){
+    var bone=new THREE.Bone();bone.name=def.name;
+    var jp=joints[def.name];
+    if(def.parent){
+      var pp=joints[def.parent];
+      bone.position.set(jp.x-pp.x,jp.y-pp.y,jp.z-pp.z);
+      bones[def.parent].add(bone);
+    }else bone.position.set(jp.x,jp.y,jp.z);
+    bones[def.name]=bone;boneList.push(bone);
+  });
+  var skinned=new THREE.SkinnedMesh(geometry,mesh.material);
+  skinned.name='vivy-skinned';
+  skinned.castShadow=true;skinned.receiveShadow=false;
+  skinned.frustumCulled=false;
+  if(mesh.parent)mesh.parent.remove(mesh);
+  model.add(bones.hips);
+  model.add(skinned);
+  model.updateMatrixWorld(true);
+  skinned.bind(new THREE.Skeleton(boneList));
+  skinned.normalizeSkinWeights();
+  return{bones:bones,skinned:skinned,stats:{
+    boneCount:boneList.length,
+    boneNames:boneList.map(function(bone){return bone.name;}),
+    vertices:count,minWeightSum:minSum,maxWeightSum:maxSum,
+    maxInfluences:maxInfluences,
+    avgInfluences:totalInfluences/count,
+    bounds:bounds,joints:joints}};
+}
+/* VIVY-SKELETON-END */
+
+function installCharacterGlb(who,gltf){
+  if(!gltf||!gltf.scene)throw new Error('GLB 入面冇場景');
+  return prepareCharacterTextures(gltf.scene,who).then(async function(texInfo){
+    var rig=null;
+    if(who==='vivy')rig=await rigVivySkeleton(gltf.scene);
+    installCharacterGlbReady(who,gltf,texInfo,rig);
+  });
+}
+function installCharacterGlbReady(who,gltf,texInfo,rig){
+  var state=who==='ceo'?ceoGlb:(who==='vivy'?vivyGlb:glbState);
+  var holder=who==='ceo'?ceoGlbHolder:(who==='vivy'?vivyGlbHolder:glbHolder);
   var model=gltf.scene;
   if(!model)throw new Error('GLB 入面冇場景');
-  /* VRM 0.x avatars face -Z in glTF space; the office actors face +Z.
-     The bundled VRoid GLB has no VRM extension left, so it passes rotateY. */
-  var isVrm0=false;
-  try{isVrm0=!!(gltf.parser&&gltf.parser.json&&gltf.parser.json.extensions
-    &&gltf.parser.json.extensions.VRM);}catch(e){}
-  if(opts.rotateY||isVrm0)model.rotation.y=Math.PI;
   var wrapper=new THREE.Group();wrapper.add(model);
   wrapper.updateMatrixWorld(true);
   var bbox=new THREE.Box3().setFromObject(wrapper);
@@ -6496,35 +9045,17 @@ function installGlb(gltf,sourceLabel,opts){
   model.position.y+=-bbox.min.y;
   model.position.z+=-centre.z;
   wrapper.scale.setScalar(1.75/size.y); /* normal human height: 1.75m */
-  var unlitMats=[];
   model.traverse(function(n){
-    if(n.isMesh){
-      n.receiveShadow=false;n.frustumCulled=false;
-      var mats=Array.isArray(n.material)?n.material:[n.material];
-      n.castShadow=!mats.some(function(m){return m&&m.transparent;});
-      mats.forEach(function(m){
-        if(m&&m.isMeshBasicMaterial&&unlitMats.indexOf(m)===-1){
-          m.userData.baseColor=m.color.clone();unlitMats.push(m);
-        }
-      });
+    if(n.isMesh||n.isSkinnedMesh){
+      n.receiveShadow=false;n.frustumCulled=false;n.castShadow=true;
+      /* material as authored; only texture upload hardened (tex-v14) */
     }
   });
-  disposeGlbModel();
-  glbHolder.add(wrapper);
-  glbHolder.visible=true;
-  glbHolder.position.y=0;glbHolder.rotation.set(0,0,0);
-  glbState.model=wrapper;
-  glbState.bundled=!!opts.bundled;
-  glbState.vroid=!!opts.vroid;
-  glbState.unlitMats=unlitMats;
-  owlBody.visible=false;
-  ghost.add(leoQuota);leoQuota.position.set(0,2.28,0); /* quota bar retained */
-  tagClickable(wrapper,'leo');
   /* animation clips: idle / walk auto, sit-type + wave when present */
   var clips=gltf.animations||[];
-  glbState.hasClips=clips.length>0;
+  var mixer=null,actions={};
   if(clips.length){
-    glbState.mixer=new THREE.AnimationMixer(model);
+    mixer=new THREE.AnimationMixer(model);
     var idle=findGlbClip(clips,[/idle/,/stand/,/breath/,/rest/]);
     var walk=findGlbClip(clips,[/walk/,/locomotion/,/jog/,/run/]);
     var desk=findGlbClip(clips,[/sit/,/typing/,/type/,/work/,/desk/]);
@@ -6532,323 +9063,536 @@ function installGlb(gltf,sourceLabel,opts){
     if(!idle&&!walk){idle=clips[0];walk=clips[1]||clips[0];}
     if(!idle)idle=walk;
     if(!walk)walk=idle;
-    glbState.actions.idle=glbState.mixer.clipAction(idle);
-    glbState.actions.walk=glbState.mixer.clipAction(walk);
-    if(desk&&desk!==idle)glbState.actions.desk=glbState.mixer.clipAction(desk);
+    actions.idle=mixer.clipAction(idle);
+    actions.walk=mixer.clipAction(walk);
+    if(desk&&desk!==idle)actions.desk=mixer.clipAction(desk);
     if(wave){
-      var waveAction=glbState.mixer.clipAction(wave);
+      var waveAction=mixer.clipAction(wave);
       waveAction.setLoop(THREE.LoopOnce,1);waveAction.clampWhenFinished=true;
-      glbState.actions.wave=waveAction;
-      glbState.mixer.addEventListener('finished',function(e){
-        if(e.action===waveAction)glbState.current=null;
+      actions.wave=waveAction;
+      mixer.addEventListener('finished',function(e){
+        if(e.action===waveAction)state.current=null;
       });
     }
-    glbState.current=null;glbState.currentAction=null;
-    playGlbAction('idle');
   }
-  if(glbRestoreBtn)glbRestoreBtn.disabled=false;
-  if(opts.cooMsg){
-    setGlbStatus(opts.cooMsg);
-  }else if(opts.bundled){
-    setGlbStatus('而家係 VRoid COO：pixiv 官方 sample avatar「Sakurada Fumiriya」（CC0），1.75 米高，'
-      +'坐喺位打字、行路、揮手、眨眼都識，額度條同 COO 名牌保留。'
-      +'想換造型可以載入自己嘅 GLB／VRM，或者還原貓頭鷹。');
-  }else{
-    setGlbStatus('已載入「'+sourceLabel+'」，縮放到 1.75 米高，取代咗原本造型。'
-      +(clips.length?'搵到 '+clips.length+' 個動作，企定 idle、行路 walk 自動切換。'
-        :'呢個模型冇動作片段，會用輕微浮動代替。')
-      +'額度條同 COO 名牌保留。㩒「VRoid COO」可以返去預設造型。');
-  }
-  if(!opts.silent){
-    owlWaveUntil=performance.now()+1600;
-    burst(ghost.position.x,2.2,ghost.position.z,12);
-  }
+  if(state.mixer)state.mixer.stopAllAction();
+  if(state.model)holder.remove(state.model);
+  holder.add(wrapper);
+  holder.visible=true;
+  holder.position.y=0;holder.rotation.set(0,0,0);
+  state.model=wrapper;state.mixer=mixer;state.actions=actions;
+  state.texInfo=texInfo||null;
+  state.upperArmR=model.getObjectByName('upperArm_R');
+  state.foreArmR=model.getObjectByName('foreArm_R');
+  state.handR=model.getObjectByName('hand_R');
+  state.current=null;state.currentAction=null;state.hasClips=clips.length>0;
+  state.bones=rig?rig.bones:null;
+  state.rigStats=rig?rig.stats:null;
+  if(rig){state.upperArmR=rig.bones.upperArm_R;
+    state.foreArmR=rig.bones.foreArm_R;state.handR=rig.bones.hand_R;
+    /* snap the idle hang on at install: the bind pose arms reach
+       out, and updateVivyGlb only lerps toward the pose, so
+       without this the first frames show the T/A bind pose */
+    var snap=vivyPoseAngles({t:0,reduced:reduced});
+    Object.keys(snap.angles).forEach(function(name){
+      var bone=rig.bones[name];if(!bone)return;
+      bone.rotation.set(snap.angles[name][0],snap.angles[name][1],
+        snap.angles[name][2]);
+    });}
+  tagClickable(wrapper,who==='ceo'?'ceo':(who==='vivy'?'vivy':'leo'));
+  if(who==='ceo')ceoGlbPlay('idle');
+  else if(who==='coo')playGlbAction('idle');
+  /* vivy: no clips in file — real 19-bone skeleton posed in updateVivyGlb */
 }
-function loadGlbUrl(url,sourceLabel,revokeAfter,opts){
-  opts=opts||{};
-  if(glbState.loading){setGlbStatus('載入緊，等等先。');return;}
-  if(!THREE.GLTFLoader){
-    setGlbStatus('呢個版本嘅 3D 引擎冇 GLTFLoader，載入唔到，貓頭鷹 COO 照舊。');
-    return;
-  }
-  glbState.loading=true;
-  setGlbStatus(opts.loadingMsg||(opts.bundled?'載入緊 VRoid COO…':'載入緊「'+sourceLabel+'」…'));
-  var loader=new THREE.GLTFLoader();
-  try{
-    if(THREE.MeshoptDecoder&&loader.setMeshoptDecoder)
-      loader.setMeshoptDecoder(THREE.MeshoptDecoder);
-  }catch(e){/* plain GLB still loads */}
-  function fail(msg){
-    glbState.loading=false;
-    if(revokeAfter)URL.revokeObjectURL(url);
-    if(opts.onFail){opts.onFail(msg);return;}
-    setGlbStatus(msg+(glbState.model?'原本造型照舊。':'貓頭鷹 COO 照舊。'));
-  }
-  try{
-    loader.load(url,function(gltf){
-      glbState.loading=false;
-      if(revokeAfter)URL.revokeObjectURL(url);
-      try{installGlb(gltf,sourceLabel,opts);}
-      catch(err){fail('載入失敗：'+(err.message||err)+'。');}
-    },function(ev){
-      if(ev&&ev.total>0&&!opts.bundled)
-        setGlbStatus('載入緊「'+sourceLabel+'」… '+Math.round(ev.loaded/ev.total*100)+'%');
-    },function(err){
-      fail(opts.bundled
-        ?'VRoid COO 載入失敗，暫時用返貓頭鷹。㩒「VRoid COO」可以再試。'
-        :'載入失敗：讀唔到呢個檔案（檔案損壞、需要解壓器，或者網址唔俾跨站讀取）。');
-    });
-  }catch(err){
-    /* FileLoader builds new Request(url) synchronously; an unparseable
-       (e.g. relative, in srcdoc private rendering) URL throws here
-       instead of reaching onError, so catch it and fall back quietly
-       rather than surfacing an uncaught error banner. */
-    fail(opts.bundled
-      ?'VRoid COO 載入失敗，暫時用返貓頭鷹。㩒「VRoid COO」可以再試。'
-      :'載入失敗：呢個網址讀唔到。');
-  }
-}
-function loadGlbBuffer(buffer,sourceLabel,opts){
-  opts=opts||{};
-  if(glbState.loading){setGlbStatus('載入緊，等等先。');return;}
-  if(!THREE.GLTFLoader){
-    setGlbStatus('呢個版本嘅 3D 引擎冇 GLTFLoader，載入唔到，貓頭鷹 COO 照舊。');
-    return;
-  }
-  glbState.loading=true;
-  setGlbStatus(opts.loadingMsg||(opts.bundled?'載入緊 VRoid COO…':'載入緊「'+sourceLabel+'」…'));
-  var loader=new THREE.GLTFLoader();
-  try{
-    if(THREE.MeshoptDecoder&&loader.setMeshoptDecoder)
-      loader.setMeshoptDecoder(THREE.MeshoptDecoder);
-  }catch(e){/* plain GLB still loads */}
-  function fail(msg){
-    glbState.loading=false;
-    if(opts.onFail){opts.onFail(msg);return;}
-    setGlbStatus(msg+(glbState.model?'原本造型照舊。':'貓頭鷹 COO 照舊。'));
-  }
-  try{
-    loader.parse(buffer,'',function(gltf){
-      glbState.loading=false;
-      try{installGlb(gltf,sourceLabel,opts);}
-      catch(err){fail('載入失敗：'+(err.message||err)+'。');}
-    },function(err){
-      fail(opts.bundled
-        ?'VRoid COO 載入失敗，暫時用返貓頭鷹。㩒「VRoid COO」可以再試。'
-        :'載入失敗：讀唔到呢個檔案。');
-    });
-  }catch(err){
-    fail(opts.bundled
-      ?'VRoid COO 載入失敗，暫時用返貓頭鷹。㩒「VRoid COO」可以再試。'
-      :'載入失敗：讀唔到呢個檔案。');
-  }
-}
-function loadBundledVroid(silent){
-  if(glbState.vroid&&glbState.model){
-    setGlbStatus('已經係 VRoid COO 喇。');
-    return;
-  }
-  var b64=window.__COO_GLB_B64;
-  if(!b64){setGlbStatus('VRoid COO 模型載入唔到，暫時用返貓頭鷹。');return;}
-  try{
-    var bin=atob(b64);
-    var bytes=new Uint8Array(bin.length);
-    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
-    loadGlbBuffer(bytes.buffer,'VRoid COO',{bundled:true,vroid:true,rotateY:true,silent:!!silent});
-  }catch(err){
-    setGlbStatus('VRoid COO 載入失敗，暫時用返貓頭鷹。㩒「VRoid COO」可以再試。');
-  }
-}
-function loadGlbFile(file){
-  if(!file)return;
-  if(!/\.(glb|vrm)$/i.test(file.name||'')){
-    setGlbStatus('只支援 .glb／.vrm 檔案，呢個係「'+(file.name||'未知')+'」。');
-    return;
-  }
-  if(file.size>80*1024*1024){
-    setGlbStatus('檔案太大（超過 80MB），驚部機頂唔順，唔載入住。');
-    return;
-  }
-  loadGlbUrl(URL.createObjectURL(file),file.name,true);
-}
-var glbFileInput=document.getElementById('glbFile');
-var glbBtn=document.getElementById('glbBtn');
-if(glbBtn)glbBtn.addEventListener('click',function(){glbFileInput.click();});
-var glbBtn2=document.getElementById('glbBtnPanel');
-if(glbBtn2)glbBtn2.addEventListener('click',function(){glbFileInput.click();});
-glbFileInput.addEventListener('change',function(){
-  if(glbFileInput.files&&glbFileInput.files[0])loadGlbFile(glbFileInput.files[0]);
-  glbFileInput.value='';
-});
-if(glbRestoreBtn)glbRestoreBtn.addEventListener('click',function(){restoreOwl(false);});
-var glbVroidBtn=document.getElementById('glbVroid');
-if(glbVroidBtn)glbVroidBtn.addEventListener('click',function(){loadBundledVroid(false);});
-/* drag & drop anywhere on the page */
-var dropOverlay=document.getElementById('dropOverlay'),dragDepth=0;
-window.addEventListener('dragenter',function(e){
-  e.preventDefault();dragDepth++;
-  if(e.dataTransfer&&Array.prototype.indexOf.call(e.dataTransfer.types,'Files')>=0)
-    dropOverlay.classList.add('show');
-});
-window.addEventListener('dragover',function(e){e.preventDefault();});
-window.addEventListener('dragleave',function(e){
-  dragDepth=Math.max(0,dragDepth-1);
-  if(!dragDepth)dropOverlay.classList.remove('show');
-});
-window.addEventListener('drop',function(e){
-  e.preventDefault();dragDepth=0;dropOverlay.classList.remove('show');
-  var files=e.dataTransfer&&e.dataTransfer.files;
-  if(files&&files.length)loadGlbFile(files[0]);
-});
-/* default COO = bundled VRoid; ?cooGlb=<url> (https or same-origin
-   relative only) overrides it, falling back to the VRoid on failure */
-(function(){
-  try{
-    var param=new URLSearchParams(location.search).get('cooGlb');
-    if(!param){
-      /* default COO = the rigged scan model (assets/coo-rigged.glb).
-         ?cooGlb=<url> overrides it; anything that fails falls back to the
-         bundled VRoid, then to the owl. */
-      setTimeout(function(){
-        loadGlbUrl(cooRiggedUrl,'assets/coo-rigged.glb',false,{
-          bundled:true,
-          loadingMsg:'載入緊 COO 模型…',
-          cooMsg:'而家係新 COO：自己掃描嘅造型（1.75 米高），配咗自建骨架同 idle／walk／sit／wave 動作。'
-            +'額度條同 COO 名牌保留；㩒「VRoid COO」可以返去原本 VRoid 造型。',
-          onFail:function(){loadBundledVroid(true);}
-        });
-      },700);
-      return;
-    }
-    var resolved=new URL(param,location.href);
-    if(resolved.protocol!=='https:'&&resolved.origin!==location.origin){
-      loadBundledVroid(true);
-      setGlbStatus('?cooGlb 只接受 https 或者同站網址，呢個唔載入，用返 VRoid COO。');
-      return;
-    }
-    loadGlbUrl(resolved.href,resolved.hostname+resolved.pathname,false,{
-      onFail:function(){loadBundledVroid(true);}
-    });
-  }catch(e){loadBundledVroid(true);}
+/* tex-v14 diagnostics (Leo: tablet textured, desktop Chrome/Brave
+   white — upload hardening in prepareCharacterTextures above;
+   material otherwise as authored, no light changes). Kept from
+   tex-v13: (1) every GLB candidate URL carries
+   a cache-bust ?v=<build hash> so a stale cached GLB can never be
+   served to a new build; (2) after each character loads, reportTextures()
+   reads back mesh material.map / image size / colour to the console
+   and __officeCharDebug only — no on-screen debug badge (owner
+   removed the bottom-left texVersion block 2026-12-30). The
+   hash is FNV-1a over the two bundled asset URLs (which embed the
+   bundler's content hash), so it changes exactly when a GLB does. */
+var TEX_BUILD_HASH=(function(){
+  var s='tex-v15-embedded|'+CEO_RIGGED_DATA_BYTES+'|'
+    +COO_RIGGED_DATA_BYTES+'|'+VIVY_DATA_BYTES,h=0x811c9dc5;
+  for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193);}
+  return ('0000000'+(h>>>0).toString(16)).slice(-8);
 })();
-/* ---------- CEO model : rigged CEO scan (assets/ceo-rigged.glb) ----------
-   The old procedural cat (catBody) stays as the fallback: if the GLB is
-   missing the cat just keeps showing. When it loads, catBody is hidden and
-   the GLB (21-bone rig, idle / walk / sit / wave clips) runs the same
-   routine: wave on click/preview, walk while moving, sit at the desk. */
-var ceoGlbHolder=new THREE.Group();ceoGlbHolder.visible=false;cat.add(ceoGlbHolder);
-var ceoGlb={model:null,mixer:null,actions:{},current:null,currentAction:null,hasClips:false};
-function ceoGlbPlay(name){
-  if(ceoGlb.current===name)return;
-  var next=ceoGlb.actions[name]||ceoGlb.actions.idle||null;
-  ceoGlb.current=name;
-  if(!next||next===ceoGlb.currentAction)return;
-  next.reset();next.setEffectiveWeight(1);next.fadeIn(0.25);next.play();
-  if(ceoGlb.currentAction)ceoGlb.currentAction.fadeOut(0.25);
-  ceoGlb.currentAction=next;
-}
-function installCeoGlb(gltf){
-  var model=gltf.scene;
-  var wrapper=new THREE.Group();wrapper.add(model);
-  wrapper.updateMatrixWorld(true);
-  var bbox=new THREE.Box3().setFromObject(wrapper);
-  var size=new THREE.Vector3();bbox.getSize(size);
-  if(!isFinite(size.y)||size.y<0.01||size.y>200)throw new Error('量唔到 CEO 模型高度');
-  var centre=new THREE.Vector3();bbox.getCenter(centre);
-  model.position.x+=-centre.x;
-  model.position.y+=-bbox.min.y;
-  model.position.z+=-centre.z;
-  wrapper.scale.setScalar(1.75/size.y); /* same 1.75m as the COO */
-  model.traverse(function(n){
-    if(n.isMesh){
-      n.receiveShadow=false;n.frustumCulled=false;
-      var mats=Array.isArray(n.material)?n.material:[n.material];
-      n.castShadow=!mats.some(function(m){return m&&m.transparent;});
-    }
+var texReport={ceo:null,coo:null,vivy:null};
+function reportTextures(who){
+  var state=who==='ceo'?ceoGlb:(who==='vivy'?vivyGlb:glbState);
+  var mats=[];
+  if(state.model)state.model.traverse(function(n){
+    if(!(n.isMesh||n.isSkinnedMesh))return;
+    (Array.isArray(n.material)?n.material:[n.material]).forEach(function(m){
+      if(!m||mats.indexOf(m)>=0)return;mats.push(m);
+    });
   });
-  if(ceoGlb.mixer)ceoGlb.mixer.stopAllAction();
-  if(ceoGlb.model)ceoGlbHolder.remove(ceoGlb.model);
-  ceoGlbHolder.add(wrapper);
-  ceoGlbHolder.visible=true;
-  ceoGlb.model=wrapper;
-  catBody.visible=false;
-  cat.add(ceoQuota);ceoQuota.position.set(0,2.28,0);
-  tagClickable(wrapper,'ceo');
-  var clips=gltf.animations||[];
-  ceoGlb.hasClips=clips.length>0;
-  if(clips.length){
-    ceoGlb.mixer=new THREE.AnimationMixer(model);
-    var idle=findGlbClip(clips,[/idle/,/stand/,/breath/,/rest/]);
-    var walk=findGlbClip(clips,[/walk/,/locomotion/,/jog/,/run/]);
-    var desk=findGlbClip(clips,[/sit/,/typing/,/type/,/work/,/desk/]);
-    var wave=findGlbClip(clips,[/wave/,/greet/,/hello/]);
-    if(!idle&&!walk){idle=clips[0];walk=clips[1]||clips[0];}
-    if(!idle)idle=walk;
-    if(!walk)walk=idle;
-    ceoGlb.actions.idle=ceoGlb.mixer.clipAction(idle);
-    ceoGlb.actions.walk=ceoGlb.mixer.clipAction(walk);
-    if(desk&&desk!==idle)ceoGlb.actions.desk=ceoGlb.mixer.clipAction(desk);
-    if(wave){
-      var wa=ceoGlb.mixer.clipAction(wave);
-      wa.setLoop(THREE.LoopOnce,1);wa.clampWhenFinished=true;
-      ceoGlb.actions.wave=wa;
-      ceoGlb.mixer.addEventListener('finished',function(e){
-        if(e.action===wa)ceoGlb.current=null;
-      });
+  var report={loaded:!!state.model,buildHash:TEX_BUILD_HASH,
+    texInfo:state.texInfo||null,
+    materials:mats.map(function(m){
+      return{name:m.name||'',type:m.type,hasMap:!!m.map,
+        size:m.map&&m.map.image
+          ?[m.map.image.width||0,m.map.image.height||0]:null,
+        color:m.color?'#'+m.color.getHexString():null,
+        mapColorSpace:m.map?m.map.colorSpace:null,
+        mapFlipY:m.map?m.map.flipY:null,
+        mapMinFilter:m.map?m.map.minFilter:null,
+        mapGenerateMipmaps:m.map?m.map.generateMipmaps:null,
+        mapAnisotropy:m.map?m.map.anisotropy:null,
+        mapImageKind:m.map&&m.map.image
+          ?(m.map.image.tagName
+            ?String(m.map.image.tagName).toLowerCase():'bitmap')
+          :null,
+        opacity:m.opacity,transparent:m.transparent,
+        depthWrite:m.depthWrite};
+    })};
+  texReport[who]=report;
+  console.log('[tex-v15] reportTextures '+who.toUpperCase()+' '
+    +JSON.stringify(report));
+  return report;
+}
+/* tex-v12 URL resolution, kept: same bundled-asset fetch + zero
+   material processing as tex-v10 (Vivy's old-Live method), but the
+   asset URL is resolved to
+   an ABSOLUTE http(s) URL before GLTFLoader sees it. On Leo's device
+   the page runs in a sandboxed iframe whose document base is opaque
+   (about:srcdoc / blob), so fetch('./assets/ceo-rigged-<hash>.glb')
+   threw "Failed to parse URL". The SDK resolves its ./actions
+   endpoint against location.href for the same reason, so that is the
+   first base tried; import.meta.url and script-src bases follow
+   (bundle JS lives in assets/ next to the GLBs, hence the ../ and
+   sibling variants). Candidates are tried in order until one loads;
+   only http(s) resolutions are accepted, so an opaque base can never
+   reach GLTFLoader. No embedded copy, no parse-from-buffer path. */
+function characterGlbCandidates(asset){
+  var out=[],seen={};
+  function push(u){
+    if(!u)return;
+    try{
+      var p=new URL(u);
+      if(p.protocol!=='http:'&&p.protocol!=='https:')return;
+      /* tex-v14 cache-bust: pin every candidate to this build hash */
+      if(!p.searchParams.get('v'))p.searchParams.set('v',TEX_BUILD_HASH);
+      u=p.href;
+    }catch(e){return;}
+    if(seen[u])return;
+    seen[u]=1;out.push(u);
+  }
+  function resolve(rel,base){
+    if(!base)return;
+    try{push(new URL(rel,base).href);}catch(e){}
+  }
+  var clean=String(asset||'').replace(/^\.\//,'');
+  var file=clean.split('/').pop()||clean;
+  /* 1. Page URL base, exactly like the SDK's ./actions resolution
+        (search/hash stripped; never carries credentials). */
+  var pageBase='';
+  try{
+    var loc=new URL(window.location.href);
+    loc.search='';loc.hash='';pageBase=loc.href;
+  }catch(e){}
+  resolve(asset,pageBase);
+  /* 2. Module/script bases: the bundle sits in assets/ beside the
+        GLBs, so ../<asset> and ./<file> are the sibling forms. */
+  var scriptBases=[];
+  try{if(import.meta&&import.meta.url)scriptBases.push(import.meta.url);}catch(e){}
+  try{
+    if(document.currentScript&&document.currentScript.src)
+      scriptBases.push(document.currentScript.src);
+    var scripts=document.scripts||[];
+    for(var i=0;i<scripts.length;i++)
+      if(scripts[i].src)scriptBases.push(scripts[i].src);
+  }catch(e){}
+  try{
+    var res=performance.getEntriesByType('resource')||[];
+    for(var j=0;j<res.length;j++)
+      if(res[j].initiatorType==='script'&&/\.m?js($|\?)/.test(res[j].name))
+        scriptBases.push(res[j].name);
+  }catch(e){}
+  scriptBases.forEach(function(base){
+    resolve('../'+clean,base);
+    resolve('./'+file,base);
+    resolve(asset,base);
+  });
+  /* 3. Document base / referrer, when they are real http(s) URLs. */
+  resolve(asset,document.baseURI);
+  resolve(asset,document.referrer);
+  return out;
+}
+function embeddedB64(who){
+  var entry=CHARACTER_GLB_EMBEDDED[who];
+  if(entry.b64)return Promise.resolve(entry.b64);
+  if(!window.__officeVivyGlbB64)
+    return Promise.reject(new Error('Vivy 模型通道未準備好'));
+  return window.__officeVivyGlbB64().then(function(chunks){
+    entry.b64=chunks;
+    return chunks;
+  });
+}
+function decodeEmbeddedGlb(who){
+  var entry=CHARACTER_GLB_EMBEDDED[who];
+  if(!entry)return Promise.reject(new Error('冇內嵌模型：'+who));
+  if(who==='vivy')return loadVivyGlbBuffer();
+  return embeddedB64(who).then(function(b64Chunks){
+    return decodeEmbeddedGlbBytes(who,entry,b64Chunks,false);
+  });
+}
+/* Vivy buffer pipeline (2026-12-30): textures downscaled to
+   1024x1024 JPEG like CEO/COO (owner decision), so her GLB is
+   1,822,340 bytes and transport is 1,844,060 base64 chars in
+   1 action slice (was 28,783,868 bytes / 36,040,684 chars / 7
+   slices with 4096 PNGs; original kept in backups/). Geometry
+   and skeleton are byte-identical. Two load changes:
+   1. Prefetch: fetch+decode starts at scene init, in parallel
+      with CEO/COO (network-bound; decode slices yield), instead
+      of after CEO+COO finished plus an idle wait. Parse/install
+      still runs last, sequentially, after the idle wait.
+   2. IndexedDB cache of the decoded, SHA-256-verified GLB keyed
+      by that hash: repeat opens skip the fetch, base64
+      decode and gunzip entirely. Any cache failure (unavailable
+      in the sandboxed iframe, quota, hash/length mismatch)
+      deletes the entry and falls back to the fetch path; a new
+      GLB hash is a new key and stale 'vivy:' keys are pruned on
+      write, so an old model can never linger. */
+/* tex-v15: versioned cache key — a stale/corrupt entry from an
+   older texture pipeline can never be reused; vivyCachePut
+   prunes every other 'vivy:' key on write */
+var VIVY_GLB_CACHE_KEY='vivy:tex-v15:'+VIVY_GLB_SHA256;
+var vivyGlbBufferPromise=null;
+function vivyCacheDb(){
+  return new Promise(function(resolve){
+    try{
+      if(typeof indexedDB==='undefined')return resolve(null);
+      var req=indexedDB.open('3d-office-glb-cache',1);
+      req.onupgradeneeded=function(){
+        req.result.createObjectStore('glb');};
+      req.onsuccess=function(){resolve(req.result);};
+      req.onerror=function(){resolve(null);};
+      req.onblocked=function(){resolve(null);};
+    }catch(e){resolve(null);}
+  });
+}
+function vivyCacheGet(){
+  return vivyCacheDb().then(function(db){
+    if(!db)return null;
+    return new Promise(function(resolve){
+      try{
+        var req=db.transaction('glb','readonly')
+          .objectStore('glb').get(VIVY_GLB_CACHE_KEY);
+        req.onsuccess=function(){resolve(req.result||null);};
+        req.onerror=function(){resolve(null);};
+      }catch(e){resolve(null);}
+    });
+  }).catch(function(){return null;});
+}
+function vivyCachePut(buffer){
+  vivyCacheDb().then(function(db){
+    if(!db)return;
+    try{
+      var store=db.transaction('glb','readwrite').objectStore('glb');
+      store.put(buffer,VIVY_GLB_CACHE_KEY);
+      var keysReq=store.getAllKeys();
+      keysReq.onsuccess=function(){
+        (keysReq.result||[]).forEach(function(k){
+          if(typeof k==='string'&&k.indexOf('vivy:')===0
+            &&k!==VIVY_GLB_CACHE_KEY)store.delete(k);
+        });
+      };
+    }catch(e){/* cache is best-effort */}
+  }).catch(function(){});
+}
+function vivyCacheDelete(){
+  vivyCacheDb().then(function(db){
+    if(!db)return;
+    try{
+      db.transaction('glb','readwrite').objectStore('glb')
+        .delete(VIVY_GLB_CACHE_KEY);
+    }catch(e){}
+  }).catch(function(){});
+}
+function verifyVivyBuffer(buffer){
+  if(!buffer||buffer.byteLength!==VIVY_GLB_BYTES)
+    return Promise.reject(new Error('Vivy GLB 長度唔啱'));
+  if(!(window.crypto&&crypto.subtle&&crypto.subtle.digest))
+    return Promise.resolve(buffer);
+  return crypto.subtle.digest('SHA-256',buffer).then(function(d){
+    var hex=Array.prototype.map.call(new Uint8Array(d),
+      function(x){return ('0'+x.toString(16)).slice(-2);}).join('');
+    window.__officeVivySha256=hex;
+    if(hex!==VIVY_GLB_SHA256)
+      throw new Error('Vivy GLB sha256 唔啱：'+hex);
+    return buffer;
+  });
+}
+function loadVivyGlbBuffer(){
+  if(vivyGlbBufferPromise)return vivyGlbBufferPromise;
+  var entry=CHARACTER_GLB_EMBEDDED.vivy;
+  vivyGlbBufferPromise=vivyCacheGet().then(function(cached){
+    if(cached)return verifyVivyBuffer(cached).catch(function(){
+      vivyCacheDelete();
+      return fetchAndDecodeVivy(entry);
+    });
+    return fetchAndDecodeVivy(entry);
+  });
+  /* A failed load must not poison retries (same rule as the
+     chunk fetch in App.tsx). */
+  vivyGlbBufferPromise.catch(function(){
+    vivyGlbBufferPromise=null;});
+  return vivyGlbBufferPromise;
+}
+function fetchAndDecodeVivy(entry){
+  return embeddedB64('vivy').then(function(b64Chunks){
+    /* Quiet: prefetch runs beside CEO/COO, whose loader messages
+       it must not overwrite. */
+    return decodeEmbeddedGlbBytes('vivy',entry,b64Chunks,true);
+  }).then(function(buffer){
+    vivyCachePut(buffer);
+    return buffer;
+  });
+}
+/* Yield the main thread between decode slices: a multi-MB b64
+   join+atob+charCode loop in one go blocked the page
+   (loader animation, timers, first frame) for the whole decode —
+   the 2026-12-30 "space broken / 180s timeout" report. Slices of
+   1M b64 chars (multiple of 4, so atob boundaries stay valid) with
+   a setTimeout yield after each keep the page responsive and let
+   the loader show real decode progress. */
+function yieldMainThread(){
+  return new Promise(function(resolve){setTimeout(resolve,0);});
+}
+var CHAR_LOAD_LABEL={ceo:'CEO',coo:'COO',vivy:'Vivy'};
+async function decodeEmbeddedGlbBytes(who,entry,b64Chunks,quiet){
+  if(typeof DecompressionStream==='undefined')
+    throw new Error('呢個瀏覽器冇 DecompressionStream，解唔到內嵌模型');
+  var totalChars=0;
+  for(var p=0;p<b64Chunks.length;p++)totalChars+=b64Chunks[p].length;
+  var gz=new Uint8Array(Math.floor(totalChars*3/4)+3);
+  var gzLen=0,carry='',decodedChars=0;
+  var SLICE=1048576; /* 1M chars, divisible by 4 */
+  function decodeSlice(slice){
+    var bin=atob(slice);
+    for(var i=0;i<bin.length;i++)gz[gzLen++]=bin.charCodeAt(i);
+    decodedChars+=slice.length;
+  }
+  for(var q=0;q<b64Chunks.length;q++){
+    carry+=b64Chunks[q];
+    while(carry.length>=SLICE){
+      decodeSlice(carry.slice(0,SLICE));
+      carry=carry.slice(SLICE);
+      if(!quiet&&window.__officeLoader&&window.__officeLoader.msg)
+        window.__officeLoader.msg('解碼緊 '+(CHAR_LOAD_LABEL[who]||who)
+          +' 模型… '+Math.round(decodedChars/totalChars*100)+'%');
+      await yieldMainThread();
     }
-    ceoGlb.current=null;ceoGlb.currentAction=null;
-    ceoGlbPlay('idle');
+  }
+  if(carry)decodeSlice(carry);
+  gz=gz.subarray(0,gzLen);
+  var stream=new Blob([gz]).stream()
+    .pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer().then(function(buffer){
+    if(buffer.byteLength!==entry.bytes)
+      throw new Error(who+' GLB 解壓長度唔啱：'+buffer.byteLength
+        +'（應為 '+entry.bytes+'）');
+    if(who!=='vivy')return buffer;
+    return verifyVivyBuffer(buffer);
+  });
+}
+function loadCharacterGlb(who,isRetry){
+  charLoad[who]='loading';charLoadError[who]='';refreshCharLoadUi();
+  if(window.__officeLoader&&window.__officeLoader.msg)
+    window.__officeLoader.msg('載入緊 '+(CHAR_LOAD_LABEL[who]||who)+' 模型…');
+  var settled=false,resolveSettled=null;
+  var settledPromise=new Promise(function(resolve){
+    resolveSettled=resolve;});
+  function done(ok,err){
+    if(settled)return;settled=true;
+    if(resolveSettled)resolveSettled(ok);
+    charLoad[who]=ok?'loaded':'failed';
+    if(!ok){
+      charLoadError[who]=String((err&&err.message)||err||'未知錯誤');
+      texReport[who]={loaded:false,buildHash:TEX_BUILD_HASH,
+        error:charLoadError[who],materials:[]};
+      console.log('[tex-v15] reportTextures '+who.toUpperCase()
+        +' load-failed '+charLoadError[who]);
+        }
+    refreshCharLoadUi();
+    if(!isRetry)charSettled();
+  }
+  function install(gltf){
+    Promise.resolve()
+      .then(function(){return installCharacterGlb(who,gltf);})
+      .then(function(){reportTextures(who);done(true);})
+      .catch(function(e){
+        console.warn(who+' model: '+((e&&e.message)||e));done(false,e);
+      });
+  }
+  if(!THREE.GLTFLoader){done(false,new Error('GLTFLoader 未載入'));
+    return settledPromise;}
+  decodeEmbeddedGlb(who).then(function(buffer){
+    new THREE.GLTFLoader().parse(buffer,'',install,function(e){
+      done(false,e instanceof Error?e
+        :new Error(String((e&&e.message)||e||who+' GLB parse 失敗')));
+    });
+  }).catch(function(e){done(false,e);});
+  return settledPromise;
+}
+/* Characters parse/install strictly one at a time (CEO, then COO,
+   then Vivy last): three concurrent decode+parse pipelines
+   used to saturate the main thread at startup so the loader, timers
+   and first frame all froze together. Sequential + sliced decode
+   keeps the scene interactive while later characters stream in; a
+   failed character still shows the error banner with retry, no
+   fallback. Vivy's fetch+decode is the one exception: it is
+   network-bound with yielding decode slices, so it prefetches in
+   parallel from init (loadVivyGlbBuffer) and only her parse waits
+   its turn — previously her fetch did not even start until
+   CEO+COO had finished and an idle wait had elapsed. */
+function waitForIdle(){
+  return new Promise(function(resolve){
+    if(typeof requestIdleCallback==='function')
+      requestIdleCallback(function(){resolve();},{timeout:3000});
+    else setTimeout(resolve,50);
+  });
+}
+async function loadCharactersSequentially(isRetry){
+  /* Start Vivy's fetch/decode (or cache read) now, beside CEO/COO;
+     her parse/install below still runs last. Errors surface when
+     her turn comes (decodeEmbeddedGlb returns the same promise);
+     the catch here only prevents an unhandled rejection if the
+     user never reaches her turn. */
+  loadVivyGlbBuffer().catch(function(){});
+  for(var i=0;i<3;i++){
+    var who=['ceo','coo','vivy'][i];
+    if(isRetry&&charLoad[who]==='loaded')continue;
+    /* The 28MB Vivy parse/install is the heaviest single step:
+       let the first frames and any user input go first. */
+    if(who==='vivy'&&!isRetry)await waitForIdle();
+    await loadCharacterGlb(who,isRetry);
+    await yieldMainThread();
   }
 }
-(function(){
-  if(!THREE.GLTFLoader)return;
-  try{
-    new THREE.GLTFLoader().load(ceoRiggedUrl,function(gltf){
-      try{installCeoGlb(gltf);}catch(e){console.warn('CEO model: '+(e.message||e));}
-    },undefined,function(){/* keep the procedural cat */});
-  }catch(e){/* keep the procedural cat */}
-})();
+function retryCharacterGlbs(){
+  loadCharactersSequentially(true);
+}
+if(glbRetryBtn)glbRetryBtn.addEventListener('click',retryCharacterGlbs);
+var charErrorRetry=document.getElementById('charErrorRetry');
+if(charErrorRetry)charErrorRetry.addEventListener('click',retryCharacterGlbs);
+refreshCharLoadUi();
+loadCharactersSequentially(false);
+window.__officeCharDebug=function(){
+  function info(state){
+    if(!state.model)return{loaded:false};
+    var mats=[];
+    state.model.traverse(function(n){
+      if(!(n.isMesh||n.isSkinnedMesh))return;
+      (Array.isArray(n.material)?n.material:[n.material]).forEach(function(m){
+        if(!m||mats.indexOf(m)>=0)return;mats.push(m);
+      });
+    });
+    return{loaded:true,texInfo:state.texInfo||null,
+      materials:mats.map(function(m){
+      return{name:m.name||'',type:m.type,
+        map:!!m.map,
+        mapSize:m.map&&m.map.image
+          ?[m.map.image.width||0,m.map.image.height||0]:null,
+        mapColorSpace:m.map?m.map.colorSpace:null,
+        mapFlipY:m.map?m.map.flipY:null,
+        mapMinFilter:m.map?m.map.minFilter:null,
+        mapGenerateMipmaps:m.map?m.map.generateMipmaps:null,
+        mapAnisotropy:m.map?m.map.anisotropy:null,
+        mapImageKind:m.map&&m.map.image
+          ?(m.map.image.tagName
+            ?String(m.map.image.tagName).toLowerCase():'bitmap')
+          :null,
+        normalMap:!!m.normalMap,metalnessMap:!!m.metalnessMap,
+        roughnessMap:!!m.roughnessMap,
+        metalness:m.metalness,roughness:m.roughness,
+        specularIntensity:m.specularIntensity,
+        specularColor:m.specularColor
+          ?[m.specularColor.r,m.specularColor.g,m.specularColor.b]:null,
+        emissiveMap:!!m.emissiveMap,
+        emissiveIntensity:m.emissiveIntensity!==undefined
+          ?m.emissiveIntensity:null,
+        envMap:!!m.envMap,transparent:m.transparent,opacity:m.opacity,
+        toneMapped:m.toneMapped,
+        color:m.color?'#'+m.color.getHexString():null,
+        side:m.side};
+    })};
+  }
+  return{texVersion:'tex-v15',buildHash:TEX_BUILD_HASH,
+    vivyCacheKey:VIVY_GLB_CACHE_KEY,
+    texRegistry:{ceo:charTexRegistry.ceo
+        ?charTexRegistry.ceo.textures.length:0,
+      coo:charTexRegistry.coo?charTexRegistry.coo.textures.length:0,
+      vivy:charTexRegistry.vivy
+        ?charTexRegistry.vivy.textures.length:0},
+    textures:texReport,
+    urls:{embedded:true,ceo:CEO_RIGGED_DATA_BYTES,
+      coo:COO_RIGGED_DATA_BYTES,vivy:VIVY_DATA_BYTES},
+    resolvedUrls:{embedded:'ceo/coo gzip+base64 in client bundle; vivy gzip+base64 via actions, no asset fetch'},
+    pageBase:String(window.location.href).split('?')[0],
+    documentBase:String(document.baseURI).split('?')[0],
+    ceo:info(ceoGlb),coo:info(glbState),vivy:info(vivyGlb),
+    vivyRig:{hasClips:vivyGlb.hasClips,procedural:false,skinned:!!vivyGlb.bones,
+      stats:vivyGlb.rigStats||null,
+      embedded:true,bytes:VIVY_GLB_BYTES,
+      sha256:window.__officeVivySha256||null},
+    load:{ceo:charLoad.ceo,coo:charLoad.coo,vivy:charLoad.vivy},
+    errors:{ceo:charLoadError.ceo,coo:charLoadError.coo,
+      vivy:charLoadError.vivy}};
+};
+/* Door-handle reach: after the clip mixer poses the skeleton, swing
+   the right upper arm forward (chest-space X rotation) in proportion
+   to actor.doorReach, which the door system syncs with the leaf
+   swing — hand goes to the handle as the door opens, holds while
+   passing, releases after. */
+var doorReachQuat=new THREE.Quaternion();
+var doorReachAxis=new THREE.Vector3(1,0,0);
+function applyDoorReach(state,a){
+  var reach=a.doorReach||0;
+  if(reach<0.01||!state.upperArmR)return;
+  doorReachQuat.setFromAxisAngle(doorReachAxis,-1.15*reach);
+  state.upperArmR.quaternion.premultiply(doorReachQuat);
+  if(state.foreArmR){
+    doorReachQuat.setFromAxisAngle(doorReachAxis,-0.3*reach);
+    state.foreArmR.quaternion.premultiply(doorReachQuat);
+  }
+}
 function updateCeoGlb(dt,t){
   if(!ceoGlb.model)return;
   if(ceoGlb.mixer)ceoGlb.mixer.update(dt);
-  var a=actors.cat,want;
+  applyDoorReach(ceoGlb,actors.ceo);
+  var a=actors.ceo,want;
   if(ceoGlb.actions.wave&&performance.now()<waveUntil)want='wave';
   else if(a.moving)want='walk';
-  else if(a.sitting&&ceoGlb.actions.desk)want='desk';
+  else if((a.sitBlend||0)>0.4&&ceoGlb.actions.desk)want='desk';
   else want='idle';
   ceoGlbPlay(want);
   /* hips rest on the seat: lift only for seats above chair height */
-  var lift=(a.sitting&&!a.moving&&a.seatLift)?a.seatLift:0;
+  var lift=(!a.moving&&a.seatLift)?a.seatLift*(a.sitBlend||0):0;
   ceoGlbHolder.position.y+=(lift-ceoGlbHolder.position.y)*Math.min(1,dt*6);
 }
-
 function updateGlb(dt,t){
   if(!glbState.model)return;
   if(glbState.mixer)glbState.mixer.update(dt);
-  /* unlit (VRoid/MToon-style) materials follow the HK daylight a little,
-     so the character does not glow at night */
-  if(glbState.unlitMats.length){
-    var tint=0.38+0.62*skyDayF;
-    for(var mi=0;mi<glbState.unlitMats.length;mi++){
-      var m=glbState.unlitMats[mi];
-      m.color.copy(m.userData.baseColor).multiplyScalar(tint);
-    }
-  }
-  var a=actors.owl;
+  applyDoorReach(glbState,actors.coo);
+  var a=actors.coo;
   var want;
-  if(glbState.actions.wave&&performance.now()<owlWaveUntil)want='wave';
+  if(glbState.actions.wave&&performance.now()<cooWaveUntil)want='wave';
   else if(a.moving)want='walk';
-  else if(a.sitting&&glbState.actions.desk&&(a.atDesk||glbState.bundled))want='desk';
+  else if((a.sitBlend||0)>0.4&&glbState.actions.desk)want='desk';
   else want='idle';
   playGlbAction(want);
-  /* Bundled VRoid sit clip already drops the hips to chair height
-     (sofa cushion is higher, so lift a little there). Other models
-     keep the old behaviour: lower the standing model when seated. */
+  /* the rigged sit clip already drops the hips to chair height
+     (sofa cushion is higher, so lift a little there) */
   var targetY=0;
-  if(a.sitting&&!a.moving)
-    targetY=glbState.bundled
-      ?(a.atDesk?0:(a.seatLift!==null&&a.seatLift!==undefined?a.seatLift:0.16))
-      :-0.48;
+  if(!a.moving&&(a.sitBlend||0)>0)
+    targetY=(a.seatLift!==null&&a.seatLift!==undefined?a.seatLift:0.16)
+      *(a.sitBlend||0);
   if(!glbState.hasClips){
     if(a.moving){
       targetY+=Math.abs(Math.sin(t*9))*(reduced?0.015:0.045);
@@ -6860,8 +9604,39 @@ function updateGlb(dt,t){
   }
   glbHolder.position.y+=(targetY-glbHolder.position.y)*Math.min(1,dt*6);
   /* quota bar follows head height: lower while seated */
-  var quotaY=(a.sitting&&!a.moving)?1.66:2.28;
+  var quotaY=2.28-0.62*(a.sitBlend||0);
   leoQuota.position.y+=(quotaY-leoQuota.position.y)*Math.min(1,dt*6);
+}
+/* Vivy skeletal animation: walk/sit/wave/idle/door-reach are posed
+   by rotating her real 19 bones (vivyPoseAngles). The holder only
+   carries root height (walk bob / sit sink); it never leans, rocks
+   or sways as a whole model. */
+function updateVivyGlb(dt,t){
+  if(!vivyGlb.model||!vivyGlb.bones)return;
+  if(!updateVivyGlb._euler){
+    updateVivyGlb._euler=new THREE.Euler();
+    updateVivyGlb._quat=new THREE.Quaternion();
+  }
+  var a=actors.vivy;
+  var pose=vivyPoseAngles({
+    moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
+    sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
+    seatLift:a.seatLift||0,phase:a.phase||0,t:t,reduced:reduced,
+    waving:performance.now()<vivyWaveUntil,
+    doorReach:a.doorReach||0});
+  var k=Math.min(1,dt*(a.moving?14:8));
+  /* Slerp quaternions, never lerp Euler components: sit poses use
+     large foreArm y rotations, and component-wise lerp between
+     hang and lap swung the forearm through a twisted path. */
+  Object.keys(pose.angles).forEach(function(name){
+    var bone=vivyGlb.bones[name];if(!bone)return;
+    var target=pose.angles[name];
+    updateVivyGlb._euler.set(target[0],target[1],target[2]);
+    updateVivyGlb._quat.setFromEuler(updateVivyGlb._euler);
+    bone.quaternion.slerp(updateVivyGlb._quat,k);
+  });
+  vivyGlbHolder.position.y+=(pose.rootY-vivyGlbHolder.position.y)*k;
+  vivyGlbHolder.rotation.set(0,0,0);
 }
 
 
@@ -6880,114 +9655,361 @@ var USABLE_KINDS={chair:1,cat_chair:1,sofa:1,desk:1,table:1,tv:1,whiteboard:1,
   aquarium:1,fireplace:1,vending:1,pooltable:1,smallbed:1,printer:1,
   bench:1,workstation:1,task_board:1,reception_counter:1,fountain:1,
   coffee_machine:1,water_dispenser:1,snack_rack:1,telescope:1};
-function actorOf(who){return who==='ceo'?actors.cat:actors.owl;}
-function otherWho(who){return who==='ceo'?'coo':'ceo';}
-function modeOf(who){return who==='ceo'?ceoMode:cooMode;}
+function actorOf(who){return actors[who];}
+function othersOf(who){
+  return ['ceo','coo','vivy'].filter(function(w){return w!==who;});}
+function modeOf(who){return charModes[who];}
 function visibleItem(id){
   for(var i=0;i<bmItems.length;i++)
     if(bmItems[i].id===id&&!bmItems[i].hidden)return bmItems[i];
   return null;
 }
+/* ---------- seat system (2026-12-30, Leo + CEO/Vivy consensus) --
+   One chair, one character. Every sittable kind is calibrated in
+   seats.ts (anchor / seat-top / slots); sofa and bench expose one
+   lockable slot per ~0.95m. A seat is reserved BEFORE walking to
+   it (first come, first served) and released on arrival failure,
+   a new command, a layout/scene change or standing up. Main
+   workstations have hard-coded owners (seats.ts): nobody else
+   ever sits there, even empty, even with no public chair free —
+   they stand instead. Public seats prefer near + same zone and
+   never route anyone into another person's private zone. */
+var seatLocks={}; /* seat key -> who (this page's simulation) */
+/* Owner/neighbour resolution scans the layout; cache it briefly so
+   planning three characters never rescans 787 pieces per pool. */
+var seatMetaCache={at:0,owners:{},neighbours:{}};
+function seatMetaFresh(){
+  var now=performance.now();
+  if(now-seatMetaCache.at>2000)
+    seatMetaCache={at:now,owners:{},neighbours:{}};
+}
+function ownerOfCached(item){
+  seatMetaFresh();
+  if(!(item.id in seatMetaCache.owners))
+    seatMetaCache.owners[item.id]=seatOwnerOf(item,bmItems);
+  return seatMetaCache.owners[item.id];
+}
+function seatKeyOf(item,slot){return item.id+':'+(slot||0);}
+function reserveSeat(who,spot){
+  if(!spot||!spot.sitting)return true;
+  var held=seatLocks[spot.key];
+  if(held&&held!==who)return false;
+  seatLocks[spot.key]=who;
+  return true;
+}
+function releaseSeatKey(who,key){
+  if(key&&seatLocks[key]===who)delete seatLocks[key];
+}
+function releaseActorSeat(who){
+  var a=actorOf(who);
+  releaseSeatKey(who,a.reservedKey);
+  a.reservedKey=null;
+}
+/* nearest desk/table a chair serves (for facing + pose): returns
+   {item,dist,dot} where dot>0 means the furniture sits on the
+   chair's backrest side (local +z) — the v9 layout convention,
+   where the chair must visually turn to face its desk. */
+function seatNeighbour(item,kinds){
+  seatMetaFresh();
+  var cacheKey=item.id+'|'+kinds.join(',');
+  if(cacheKey in seatMetaCache.neighbours)
+    return seatMetaCache.neighbours[cacheKey];
+  var th=(item.rot||0)*Math.PI/180;
+  var vx=Math.sin(th),vz=Math.cos(th); /* local +z in world */
+  var best=null;
+  bmItems.forEach(function(o){
+    if(o===item||o.hidden||kinds.indexOf(o.kind)<0)return;
+    var dx=o.x-item.x,dz=o.z-item.z;
+    var dist=Math.hypot(dx,dz);
+    if(dist>1.9||dist<0.01)return;
+    var dot=(dx*vx+dz*vz)/dist;
+    if(!best||dist<best.dist)best={item:o,dist:dist,dot:dot};
+  });
+  seatMetaCache.neighbours[cacheKey]=best;
+  return best;
+}
 function spotForItem(item,who,slot){
+  slot=slot||0;
   var th=(item.rot||0)*Math.PI/180;
   var ux=Math.cos(th),uz=-Math.sin(th);   /* local +x in world */
   var vx=Math.sin(th),vz=Math.cos(th);    /* local +z in world */
   function local(lx,lz){
     return[item.x+ux*lx+vx*lz,item.z+uz*lx+vz*lz];
   }
-  var faceNorth=th+Math.PI;               /* facing local -z */
-  var pt,sitting=false,atDesk=false,faceYaw=faceNorth;
-  var approach=null,seatTop=null;
-  if(item.kind==='chair'||item.kind==='armchair'||item.kind==='cat_chair'){
-    /* seat anchor over the cushion centre; approach/exit point in
-       front of the chair (local -z) so the character walks in and
-       stands up facing out, never through the backrest */
-    pt=local(0,item.kind==='cat_chair'?-0.02:-0.05);sitting=true;
-    approach=local(0,-(item.d/2+0.35)); /* close enough that the A* leg into the seat always connects */
-    seatTop=item.kind==='armchair'?0.63:0.57;
-  }else if(item.kind==='sofa'){
-    var lx=item.w>1.7?(slot?item.w/4:-item.w/4):0;
-    pt=local(lx,-0.08);sitting=true;seatTop=0.82;
-  }else if(item.kind==='bed'||item.kind==='smallbed'){
-    pt=local(0,item.d/2-0.4);sitting=true;
-  }else if(item.kind==='bench'){
-    pt=local(0,-0.02);sitting=true;seatTop=0.50;
+  var spec=SEAT_KIND_SPECS[item.kind];
+  var pt,sitting=false,atDesk=false,faceYaw=th+Math.PI;
+  var approach=null,seatTop=null,flipped=false,pose=null;
+  var owner=ownerOfCached(item);
+  var isMain=!!who&&owner===who;
+  if(spec&&item.kind!=='desk'&&item.kind!=='workstation'){
+    /* seat anchor over the cushion centre of this slot; approach /
+       exit point in front of the seat (local -z, the open side) so
+       the character walks in, turns, and sits — never through the
+       backrest, and stands up facing out the same way */
+    var lx=seatSlotX(item,slot);
+    var anchorZ=item.kind==='bed'||item.kind==='smallbed'
+      ?item.d/2-0.4:spec.anchorZ;
+    pt=local(lx,anchorZ);sitting=true;seatTop=spec.seatTop;
+    approach=local(lx,-(item.d/2+spec.approachGap));
+    var nearDesk=seatNeighbour(item,['desk','workstation']);
+    var nearTable=seatNeighbour(item,['table']);
+    var serve=nearDesk||nearTable;
+    if(spec.turnable&&serve&&serve.dot>0.45){
+      /* desk/table is behind the backrest (v9 placed chairs facing
+         it by label): the sitter faces the furniture and the chair
+         visually turns 180° while occupied, restoring after */
+      flipped=true;faceYaw=th;
+    }
+    pose=seatPoseFor(item,{isMain:isMain,nearDesk:!!nearDesk,
+      nearTable:!!nearTable});
+    atDesk=pose==='desk';
   }else if(item.kind==='desk'||item.kind==='workstation'){
-    var dx2=item.w>2.4?(slot?item.w/4:-item.w/4):0;
-    pt=local(dx2,item.d/2+0.5);sitting=true;atDesk=true;
+    /* sitter's place behind the desk, facing it (local -z) */
+    pt=local(0,item.d/2+0.55);sitting=true;atDesk=true;pose='desk';
+    seatTop=spec?spec.seatTop:0.57;
+    approach=local(0,item.d/2+1.15);
   }else if(item.exist==='coffeeCounter'){
-    pt=local(-item.w/2-0.6,0);faceYaw=Math.atan2(ux,uz); /* face the counter */
+    pt=local(-item.w/2-0.6,0);faceYaw=Math.atan2(ux,uz);
   }else{
     pt=local(0,item.d/2+0.6);
   }
   /* lift so GLB hips (tuned to a 0.57m chair) rest on this seat:
-     chair/cat_chair/bench/armchair need none, sofa keeps its +0.16 */
+     sofa +0.16, armchair -0.03, bench -0.16 capped so feet stay
+     planted on the floor, never floating or sunk */
   var seatLift=seatTop===null?null
-    :Math.max(0,Math.min(0.25,seatTop-0.66));
+    :Math.max(-0.1,Math.min(0.25,seatTop-0.66));
   return{x:pt[0],z:pt[1],sitting:sitting,atDesk:atDesk,faceYaw:faceYaw,
-    approach:approach,seatLift:seatLift,
+    approach:approach,seatLift:seatLift,seatPose:pose,flipped:flipped,
+    owner:owner,isMain:isMain,slot:slot,
     use:item.kind,itemId:item.id,label:item.label,
-    key:item.id+':'+(slot||0)};
+    key:seatKeyOf(item,slot)};
 }
 function usableSpots(who,filter){
-  var other=actorOf(otherWho(who)),a=actorOf(who),out=[];
+  var a=actorOf(who),out=[];
   bmItems.forEach(function(item){
     if(item.hidden||!USABLE_KINDS[item.kind])return;
     if(filter&&!filter(item))return;
-    var slots=(item.kind==='sofa'&&item.w>1.7)
-      ||(item.kind==='desk'&&item.w>2.4)?[0,1]:[0];
+    /* owner-only pieces (main workstations, future team seats,
+       private rest zones) are invisible to everyone else */
+    if(isSeatKind(item.kind)){
+      var ow=ownerOfCached(item);
+      if(ow&&ow!==who)return;
+      var zo=seatZoneOwner(item);
+      if(zo&&zo!==who)return;
+    }
+    var slots=[];
+    for(var s=0;s<seatSlotCount(item);s++)slots.push(s);
     slots.forEach(function(slot){
       var spot=spotForItem(item,who,slot);
-      if(other.reservedKey&&other.reservedKey===spot.key)return;
+      var held=seatLocks[spot.key];
+      if(held&&held!==who)return; /* one chair, one character */
       spot.dist=Math.hypot(spot.x-a.g.position.x,spot.z-a.g.position.z);
+      spot.zone=seatZoneName(item);
       out.push(spot);
     });
   });
   return out;
 }
+function currentZoneOf(who){
+  var a=actorOf(who),best='',bd=1e9;
+  bmItems.forEach(function(item){
+    if(item.hidden)return;
+    var zone=seatZoneName(item);
+    if(!zone)return;
+    var d=Math.hypot(item.x-a.g.position.x,item.z-a.g.position.z);
+    if(d<bd){bd=d;best=zone;}
+  });
+  return bd<6?best:'';
+}
 function pickSpot(who,filter){
   var spots=usableSpots(who,filter);
   if(!spots.length)return null;
-  spots.sort(function(p,q){
-    return (p.dist+Math.random()*7)-(q.dist+Math.random()*7);});
+  var zone=currentZoneOf(who);
+  spots.forEach(function(s){
+    s.score=seatScore({dist:s.dist,zone:s.zone||'',
+      jitter:Math.random()*1.6},zone);
+  });
+  spots.sort(function(p,q){return p.score-q.score;});
   return spots[0];
+}
+/* Own main workstation only: the owner's chair beside their desk
+   when there is one (sit ON the chair), else the desk seat itself.
+   Never falls back to anyone else's desk or chair — with no own
+   seat in this scene the character does something else / stands. */
+function deskSpot(who){
+  var own=usableSpots(who,function(i){
+    return ownerOfCached(i)===who;});
+  if(!own.length)return null;
+  own.sort(function(p,q){
+    var pc=(p.use==='desk'||p.use==='workstation')?1:0;
+    var qc=(q.use==='desk'||q.use==='workstation')?1:0;
+    return pc-qc||p.dist-q.dist;
+  });
+  return own[0];
 }
 function isCoffeeItem(item){
   return item.exist==='coffeeCounter'||item.kind==='fridge'
     ||item.kind==='vending'
     ||(item.kind==='counter'&&/咖啡|coffee/i.test(item.label||''));
 }
-function deskSpot(who){
-  var ownExist=who==='ceo'?'ceoDesk':'leoDesk';
-  var own=pickSpot(who,function(i){return i.exist===ownExist;});
-  if(own)return own;
-  return pickSpot(who,function(i){return i.kind==='desk';})
-    ||pickSpot(who,function(i){return i.kind==='chair'||i.kind==='cat_chair';});
-}
 function coffeeSpot(who){
   return pickSpot(who,isCoffeeItem)
-    ||pickSpot(who,function(i){return i.kind==='sofa'||i.kind==='counter';});
+    ||pickSpot(who,function(i){
+      return i.kind==='sofa'||i.kind==='armchair'||i.kind==='bench'
+        ||i.kind==='counter';});
 }
+/* Meeting = a real meeting chair (reserved, one per character),
+   else the nearest public chair; with no free chair the character
+   stands by the meeting table instead of sitting on air or taking
+   someone's main seat. */
 function meetingSpot(who){
-  var room=null;
-  bmItems.forEach(function(i){
-    if(!i.hidden&&i.exist==='meetRoom')room=i;});
-  if(room){
-    var th=(room.rot||0)*Math.PI/180;
-    var ux=Math.cos(th),uz=-Math.sin(th),vx=Math.sin(th),vz=Math.cos(th);
-    var lx=-0.15*room.w/5.2,lz=(who==='ceo'?-1.25:1.35)*room.d/5.2;
-    return{x:room.x+ux*lx+vx*lz,z:room.z+uz*lx+vz*lz,
-      sitting:true,atDesk:false,
-      faceYaw:th+(who==='ceo'?0:Math.PI),
-      use:'chair',itemId:room.id,label:room.label,
-      key:room.id+':meet:'+who};
+  var seat=pickSpot(who,function(i){
+      return isSeatKind(i.kind)&&/會議/.test(i.label||'');})
+    ||pickSpot(who,function(i){
+      return i.kind==='chair'||i.kind==='cat_chair'
+        ||i.kind==='armchair';});
+  if(seat){seat.seatPose='meeting';seat.atDesk=false;return seat;}
+  var table=pickSpot(who,function(i){return i.kind==='table';});
+  if(table){table.sitting=false;table.atDesk=false;table.seatPose=null;}
+  return table;
+}
+
+/* ---- sit / stand animation + chair visual micro-move ----
+   Walk to the approach point, turn to face the seat direction,
+   pull the chair out a touch (visual only — the saved layout
+   coordinates never change), bend knees and settle (sitBlend
+   0->1 drives the GLB sit clip / Vivy pose / body sink), chair
+   slides back under. Standing reverses it. A chair placed with
+   its backrest toward its desk (v9) turns 180° while occupied
+   and restores on standing. Any new task interrupts instantly:
+   the animation cancels, the chair restores, the lock releases. */
+function seatVisualOf(a){
+  return a.seatVisual||null;
+}
+function setSeatVisual(a,spot,pull,rot){
+  if(!spot||!spot.sitting){a.seatVisual=null;return;}
+  var dx=0,dz=0;
+  if(spot.approach){
+    dx=spot.approach[0]-spot.x;dz=spot.approach[1]-spot.z;
+    var len=Math.hypot(dx,dz)||1;dx/=len;dz/=len;
   }
-  return pickSpot(who,function(i){
-      return i.kind==='chair'||i.kind==='cat_chair'||i.kind==='table';})
-    ||pickSpot(who,function(i){return i.kind==='sofa';});
+  a.seatVisual={itemId:spot.itemId,dx:dx*pull,dz:dz*pull,rot:rot||0};
+}
+function restoreSeatVisual(a){a.seatVisual=null;}
+/* Re-apply visual offsets every frame (after the ECS transform
+   system, which only writes on layout apply): group position =
+   saved item position + pull offset, rotation = saved rot +
+   turn. The layout data itself is never touched. */
+function applySeatVisuals(){
+  ['ceo','coo','vivy'].forEach(function(who){
+    var a=actorOf(who),v=seatVisualOf(a);
+    if(!v)return;
+    var item=visibleItem(v.itemId);
+    if(!item){a.seatVisual=null;return;}
+    var grp=bmItemGroup(item);
+    if(!grp)return;
+    grp.position.x=item.x+v.dx;
+    grp.position.z=item.z+v.dz;
+    var base=item.exist&&bmRegistry[item.exist]
+      ?bmRegistry[item.exist].baseRot:0;
+    grp.rotation.y=base+(item.rot||0)*Math.PI/180+v.rot;
+  });
+}
+function easeSeat(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
+function startSitAnim(who,spot){
+  var a=actorOf(who);
+  a.seatAnim={phase:'sit',t:0,dur:reduced?0.25:0.62,spot:spot,
+    fromX:a.g.position.x,fromZ:a.g.position.z,
+    fromYaw:a.g.rotation.y};
+  a.faceYaw=spot.faceYaw;
+}
+function startStandAnim(who){
+  var a=actorOf(who);
+  var spot=a.currentSeat;
+  var exit=a.seatExit||[a.g.position.x,a.g.position.z];
+  a.seatAnim={phase:'stand',t:0,dur:reduced?0.22:0.5,spot:spot,
+    fromX:a.g.position.x,fromZ:a.g.position.z,
+    exitX:exit[0],exitZ:exit[1],fromYaw:a.g.rotation.y};
+}
+function cancelSeatAnim(who){
+  var a=actorOf(who);
+  if(!a.seatAnim)return; /* seated/walking: visual stays as-is */
+  if(a.seatAnim.phase==='stand'){
+    a.sitting=false;a.atDesk=false;a.seatPose=null;
+    a.currentSeat=null;a.seatExit=null;
+  }
+  a.seatAnim=null;
+  restoreSeatVisual(a);
+}
+function updateSeatAnim(who,dt){
+  var a=actorOf(who),anim=a.seatAnim;
+  if(!anim){
+    var target=a.sitting?1:0;
+    a.sitBlend+=(target-a.sitBlend)*Math.min(1,dt*6);
+    if(a.sitting&&a.currentSeat)
+      setSeatVisual(a,a.currentSeat,0,
+        a.currentSeat.flipped?Math.PI:0);
+    return;
+  }
+  anim.t+=dt/anim.dur;
+  var t=Math.min(1,anim.t),e=easeSeat(t);
+  var spot=anim.spot;
+  if(anim.phase==='sit'){
+    /* first turn in place at the approach point, then step back
+       onto the anchor while the knees bend (sitBlend) and the
+       chair pulls out and slides back under */
+    var moveT=easeSeat(Math.max(0,Math.min(1,(t-0.28)/0.72)));
+    a.g.position.x=anim.fromX+(spot.x-anim.fromX)*moveT;
+    a.g.position.z=anim.fromZ+(spot.z-anim.fromZ)*moveT;
+    var dy=spot.faceYaw-anim.fromYaw;
+    while(dy>Math.PI)dy-=Math.PI*2;
+    while(dy<-Math.PI)dy+=Math.PI*2;
+    a.g.rotation.y=anim.fromYaw+dy*easeSeat(Math.min(1,t/0.45));
+    a.sitBlend=easeSeat(Math.max(0,Math.min(1,(t-0.35)/0.65)));
+    var pull=Math.sin(Math.min(1,t*1.12)*Math.PI)*0.17;
+    setSeatVisual(a,spot,pull,spot.flipped?Math.PI*e:0);
+    if(t>=1){
+      a.seatAnim=null;a.sitting=true;a.atDesk=spot.atDesk;
+      a.seatPose=spot.seatPose;a.seatLift=spot.seatLift;
+      a.currentSeat=spot;a.seatExit=spot.approach||null;
+      a.faceYaw=spot.faceYaw;a.sitBlend=1;
+      setSeatVisual(a,spot,0,spot.flipped?Math.PI:0);
+    }
+  }else{
+    /* rise (sitBlend 1->0) while stepping forward to the exit
+       point; the chair pulls out then restores exactly */
+    a.sitBlend=1-easeSeat(Math.min(1,t/0.7));
+    var stepT=easeSeat(Math.max(0,Math.min(1,(t-0.3)/0.7)));
+    a.g.position.x=anim.fromX+(anim.exitX-anim.fromX)*stepT;
+    a.g.position.z=anim.fromZ+(anim.exitZ-anim.fromZ)*stepT;
+    if(spot){
+      var pull2=Math.sin(t*Math.PI)*0.17;
+      setSeatVisual(a,spot,pull2,
+        spot.flipped?Math.PI*(1-e):0);
+    }
+    if(t>=1){
+      a.seatAnim=null;a.sitting=false;a.atDesk=false;
+      a.seatPose=null;a.currentSeat=null;a.seatExit=null;
+      a.sitBlend=0;restoreSeatVisual(a);
+    }
+  }
+}
+/* Departure gate, run before walking each frame: a seated actor
+   with a queue first stands up (animation), then walks. A new
+   command mid-animation cancels it via cancelSeatAnim. */
+function seatDepartureGate(who,dt){
+  var a=actorOf(who);
+  if(a.seatAnim){updateSeatAnim(who,dt);return true;}
+  if(a.sitting&&a.queue.length){
+    startStandAnim(who);
+    updateSeatAnim(who,dt);
+    return true;
+  }
+  updateSeatAnim(who,dt);
+  return false;
 }
 function wanderPoint(who){
-  var a=actorOf(who),other=actorOf(otherWho(who));
+  var a=actorOf(who),others=othersOf(who).map(actorOf);
   var colliders=bmColliders();
   var rooms=bmItems.filter(function(i){return !i.hidden&&i.kind==='room';});
   for(var tries=0;tries<16;tries++){
@@ -7004,7 +10026,8 @@ function wanderPoint(who){
       z=-8+Math.random()*19;
     }
     if(z<islandZmin(x)+1.2)continue;
-    if(Math.hypot(x-other.g.position.x,z-other.g.position.z)<2.4)continue;
+    if(others.some(function(o){
+      return Math.hypot(x-o.g.position.x,z-o.g.position.z)<2.4;}))continue;
     var inside=false;
     for(var i=0;i<colliders.length;i++)
       if(bmPointInRect(x,z,colliders[i],0.42)){inside=true;break;}
@@ -7015,22 +10038,23 @@ function wanderPoint(who){
 }
 function planIdle(who,dur,wave){
   var a=actorOf(who);
-  a.queue=[];a.reservedKey=null;a.sitting=false;a.atDesk=false;
+  cancelSeatAnim(who);
+  releaseActorSeat(who);
+  a.pendingSeat=null;
+  a.queue=a.sitting&&a.seatExit?[a.seatExit]:[];
+  if(!a.queue.length){a.sitting=false;a.atDesk=false;a.seatPose=null;}
   a.using=null;
   a.plan={state:'idle',until:performance.now()+dur*1000,spot:null};
-  if(wave){
-    if(who==='ceo')waveUntil=performance.now()+2000;
-    else owlWaveUntil=performance.now()+2000;
-  }
+  if(wave)setWave(who,2000);
 }
 /* walk-in / stand-up legs for seats: leave via the front approach
    point of the seat you are on, enter via the front approach point
    of the seat you are heading to — never through a backrest */
 function seatQueue(a,spot){
   var pts=[];
-  if(a.seatExit)pts.push(a.seatExit);
-  if(spot.approach)pts.push(spot.approach);
-  pts.push([spot.x,spot.z]);
+  if(a.sitting&&a.seatExit)pts.push(a.seatExit);
+  if(spot.sitting&&spot.approach)pts.push(spot.approach);
+  else pts.push([spot.x,spot.z]);
   return pts;
 }
 function exitQueue(a,pts){
@@ -7038,16 +10062,35 @@ function exitQueue(a,pts){
 }
 function setSeatQueue(a,spot){
   if(setQueue(a,seatQueue(a,spot)))return true;
-  /* approach point blocked (furniture in front): walk straight in */
-  return setQueue(a,exitQueue(a,[[spot.x,spot.z]]));
+  /* approach point blocked (furniture in front): walk to the
+     anchor itself; the sit animation still turns + settles */
+  var pts=(a.sitting&&a.seatExit?[a.seatExit]:[])
+    .concat([[spot.x,spot.z]]);
+  return setQueue(a,pts);
 }
 function goToSpot(who,spot,dur,fx){
   var a=actorOf(who);
   if(!spot)return false;
-  if(!setSeatQueue(a,spot))return false;
-  a.seatExit=null;
-  a.reservedKey=spot.key;
-  a.sitting=false;a.atDesk=false;a.faceYaw=null;a.using=null;
+  /* already seated on this exact seat: just stay longer */
+  if(spot.sitting&&a.sitting&&a.reservedKey===spot.key){
+    a.plan={state:'use',spot:spot,
+      until:performance.now()+dur*1000};
+    return true;
+  }
+  cancelSeatAnim(who);
+  /* reserve before walking (first come, first served); a failed
+     path releases the new lock and keeps the current seat */
+  if(!reserveSeat(who,spot))return false;
+  if(!setSeatQueue(a,spot)){
+    if(a.reservedKey!==spot.key)releaseSeatKey(who,spot.key);
+    return false;
+  }
+  if(a.reservedKey&&a.reservedKey!==spot.key)
+    releaseSeatKey(who,a.reservedKey);
+  a.reservedKey=spot.sitting?spot.key:null;
+  a.pendingSeat=spot.sitting?spot:null;
+  if(!a.sitting){a.atDesk=false;a.seatPose=null;}
+  a.faceYaw=null;a.using=null;
   a.plan={state:'walk',spot:spot,dur:dur,fx:fx||null,until:0};
   return true;
 }
@@ -7057,12 +10100,14 @@ function goWander(who){
     planIdle(who,2.5+Math.random()*2.5,Math.random()<0.35);
     return true;
   }
+  cancelSeatAnim(who);
   if(!setQueue(a,exitQueue(a,[pt]))){
     planIdle(who,2+Math.random()*2,false);
     return false;
   }
-  a.seatExit=null;
-  a.reservedKey=null;a.sitting=false;a.atDesk=false;
+  releaseActorSeat(who);
+  a.pendingSeat=null;
+  if(!a.sitting){a.atDesk=false;a.seatPose=null;}
   a.faceYaw=null;a.using=null;
   a.plan={state:'wander',spot:null,
     dur:2.5+Math.random()*3,until:0};
@@ -7070,6 +10115,7 @@ function goWander(who){
 }
 function planNext(who){
   if(modeOf(who))return;
+  var a=actorOf(who);
   var hasUsable=usableSpots(who).length>0;
   if(!hasUsable){
     /* empty scene (or nothing usable): free walk, idle, wave */
@@ -7093,13 +10139,16 @@ function planNext(who){
           ||i.kind==='pooltable'||i.kind==='printer'
           ||i.kind==='table';});},5+Math.random()*4,null],
     ['sofa',function(){return pickSpot(who,function(i){
-        return i.kind==='sofa'||i.kind==='armchair'||i.kind==='cat_chair'
+        return i.kind==='sofa'||i.kind==='armchair'||i.kind==='bench'
           ||i.kind==='bed'||i.kind==='smallbed';});},7+Math.random()*5,'rest']
   ];
   var order=roll<0.36?[0,2,1,3,4]
     :roll<0.56?[1,4,0,2,3]
     :roll<0.72?[2,0,3,1,4]
     :roll<0.86?[3,4,1,0,2]:[4,1,2,0,3];
+  /* after a temporary public seat, usually head back to the own
+     main workstation instead of drifting chair to chair */
+  if(!a.lastWasMain&&Math.random()<0.55)order=[0,2,4,1,3];
   if(Math.random()<0.13){goWander(who);return;}
   for(var i=0;i<order.length;i++){
     var p=pools[order[i]];
@@ -7112,30 +10161,30 @@ function updatePlan(who){
   var a=actorOf(who),now=performance.now();
   if(!a.plan){planNext(who);return;}
   if(a.plan.state==='walk'||a.plan.state==='wander'){
-    if(a.queue.length)return;
-    /* arrived */
+    if(a.queue.length||a.seatAnim)return;
+    /* arrived at the approach point: sit-down animation first */
     if(a.plan.state==='walk'&&a.plan.spot){
       var spot=a.plan.spot;
-      if(!visibleItem(spot.itemId)){planNext(who);return;}
-      a.sitting=spot.sitting;a.atDesk=spot.atDesk;
+      if(!visibleItem(spot.itemId)){
+        releaseActorSeat(who);a.pendingSeat=null;planNext(who);return;}
+      if(spot.sitting&&!a.sitting){
+        startSitAnim(who,spot);return;
+      }
+      a.pendingSeat=null;
       a.faceYaw=spot.faceYaw;a.using=spot.use;
-      a.seatExit=spot.approach||null;
-      a.seatLift=spot.seatLift===undefined?null:spot.seatLift;
+      a.lastWasMain=!!spot.isMain;
       if(a.plan.fx)showEmoji(who,a.plan.fx);
       burst(a.g.position.x,1.9,a.g.position.z,6);
     }else{
       a.faceYaw=Math.random()*Math.PI*2;
-      if(Math.random()<0.3){
-        if(who==='ceo')waveUntil=now+1800;
-        else owlWaveUntil=now+1800;
-      }
+      if(Math.random()<0.3)setWave(who,1800);
     }
     a.plan={state:'use',spot:a.plan.spot,
       until:now+(a.plan.dur||5)*1000};
     return;
   }
-  if(now>=a.plan.until){
-    a.reservedKey=null;
+  if(now>=a.plan.until&&!a.seatAnim){
+    a.plan.until=now+1500; /* never tight-loop planning */
     planNext(who);
   }
 }
@@ -7149,51 +10198,60 @@ function charLayoutChangedSoon(){
     charReplanTimer=null;charLayoutChanged(false);
   },450);
 }
+function resetActorSeat(who){
+  var a=actorOf(who);
+  cancelSeatAnim(who);
+  releaseActorSeat(who);
+  restoreSeatVisual(a);
+  a.pendingSeat=null;a.currentSeat=null;a.seatExit=null;
+  a.sitting=false;a.atDesk=false;a.seatPose=null;a.sitBlend=0;
+}
 function charLayoutChanged(immediate){
-  ['ceo','coo'].forEach(function(who){
+  ['ceo','coo','vivy'].forEach(function(who){
     var a=actorOf(who);
     charCollidePush(a);
-    var arrive=who==='ceo'?ceoArrive:cooArrive;
+    var arrive=charArrives[who];
     if(modeOf(who)){
       if(arrive&&arrive.itemId&&!visibleItem(arrive.itemId)){
-        if(who==='ceo'){ceoMode=null;ceoArrive=null;}
-        else{cooMode=null;cooArrive=null;}
-        a.queue=[];a.reservedKey=null;a.sitting=false;
-        a.atDesk=false;a.using=null;a.plan=null;
+        charModes[who]=null;charArrives[who]=null;
+        a.queue=[];a.using=null;a.plan=null;
+        resetActorSeat(who);
       }else if(a.queue.length&&arrive){
         /* reroute around the new layout to the same destination */
         var dest=a.queue[a.queue.length-1];
         if(!setQueue(a,[dest])){
-          if(who==='ceo'){ceoMode=null;ceoArrive=null;}
-          else{cooMode=null;cooArrive=null;}
-          a.reservedKey=null;a.plan=null;
+          charModes[who]=null;charArrives[who]=null;
+          a.plan=null;resetActorSeat(who);
         }
       }
       return;
     }
     if(!a.plan){
-      a.sitting=false;a.atDesk=false;a.using=null;a.reservedKey=null;
+      a.using=null;resetActorSeat(who);
       return;
     }
     var spot=a.plan.spot;
     if(spot){
       var item=visibleItem(spot.itemId);
-      var fresh=item&&item.kind!=='room'?spotForItem(item,who,
-        spot.key.split(':').pop()==='1'?1:0):null;
-      if(!item||(fresh&&Math.hypot(fresh.x-spot.x,fresh.z-spot.z)>0.7)){
-        a.queue=[];a.reservedKey=null;a.sitting=false;
-        a.atDesk=false;a.using=null;a.plan=null;
+      var fresh=item&&item.kind!=='room'
+        ?spotForItem(item,who,spot.slot||0):null;
+      if(!item||(fresh&&Math.hypot(fresh.x-spot.x,fresh.z-spot.z)>0.7)
+        ||(fresh&&spot.sitting&&!canSitOn(who,item,bmItems))){
+        /* destination deleted/moved/re-owned: release the lock,
+           restore the chair, stand up, replan next tick */
+        a.queue=[];a.using=null;a.plan=null;
+        resetActorSeat(who);
         return;
       }
     }
     if(a.queue.length&&spot){
-      if(!setQueue(a,[[spot.x,spot.z]])){
-        a.reservedKey=null;a.plan=null;
+      var dest2=spot.sitting&&spot.approach?spot.approach:[spot.x,spot.z];
+      if(!setQueue(a,[dest2])){
+        a.plan=null;resetActorSeat(who);
       }
     }else if(immediate&&a.plan.state!=='walk'){
-      /* scene switched under them: pick a fresh activity now */
-      a.reservedKey=null;a.sitting=false;a.atDesk=false;
-      a.using=null;a.plan=null;
+      /* scene switched under them: release + fresh activity now */
+      a.plan=null;resetActorSeat(who);
     }
   });
 }
@@ -7209,12 +10267,35 @@ window.__officeBehaviour=function(){
       x:Math.round(a.g.position.x*100)/100,
       z:Math.round(a.g.position.z*100)/100,
       y:Math.round(a.g.position.y*100)/100,
-      sitting:a.sitting,atDesk:a.atDesk};
+      sitting:a.sitting,atDesk:a.atDesk,
+      seatPose:a.seatPose||null,
+      sitBlend:Math.round((a.sitBlend||0)*100)/100,
+      seatAnim:a.seatAnim?a.seatAnim.phase:null,
+      currentSeat:a.currentSeat?a.currentSeat.key:null};
   }
-  return{ceo:info('ceo'),coo:info('coo'),
-    usable:usableSpots('ceo').length+usableSpots('coo').length,
+  return{ceo:info('ceo'),coo:info('coo'),vivy:info('vivy'),
+    usable:usableSpots('ceo').length+usableSpots('coo').length
+      +usableSpots('vivy').length,
     rooms:bmItems.filter(function(i){
-      return !i.hidden&&i.kind==='room';}).length};
+      return !i.hidden&&i.kind==='room';}).length,
+    locks:Object.assign({},seatLocks)};
+};
+/* Seat-system evidence: every sittable piece with its owner,
+   private zone, slot count and current lock holder. */
+window.__officeSeats=function(){
+  var out=[];
+  bmItems.forEach(function(item){
+    if(item.hidden||!isSeatKind(item.kind))return;
+    var slots=[];
+    for(var sl=0;sl<seatSlotCount(item);sl++){
+      var key=seatKeyOf(item,sl);
+      slots.push({slot:sl,key:key,lockedBy:seatLocks[key]||null});
+    }
+    out.push({id:item.id,kind:item.kind,label:item.label,
+      x:item.x,z:item.z,owner:seatOwnerOf(item,bmItems),
+      zoneOwner:seatZoneOwner(item),slots:slots});
+  });
+  return{seats:out,locks:Object.assign({},seatLocks)};
 };
 
 
@@ -7225,13 +10306,13 @@ window.__officeBehaviour=function(){
    command only when
    its id is new to this page, so a resync never repeats it, and a
    stale command from before the page opened is marked seen without
-   replaying. While a command holds a character (ceoMode/cooMode),
+   replaying. While a command holds a character (charModes),
    the routine drives only the other one; 'routine' walks them back
    to their desk and hands control back. Commands never make the
    character speak — that is the say API's job alone. */
-var ceoMode=null,cooMode=null;
-var ceoArrive=null,cooArrive=null;
-var lastCommandId={ceo:0,coo:0};
+var charModes={ceo:null,coo:null,vivy:null};
+var charArrives={ceo:null,coo:null,vivy:null};
+var lastCommandId={ceo:0,coo:0,vivy:0};
 /* Command destinations resolve from the CURRENT layout: desk =
    own desk (or any desk/chair), meeting = meeting room seat (or
    chairs/table), coffee = coffee counter/fridge/vending (or sofa).
@@ -7247,54 +10328,61 @@ function commandSpot(who,cmd){
 }
 function executeCharCommand(who,cmd,cx,cz){
   var a=actorOf(who);
-  var setMode=function(m){if(who==='ceo')ceoMode=m;else cooMode=m;};
-  var setArrive=function(v){if(who==='ceo')ceoArrive=v;else cooArrive=v;};
+  var setMode=function(m){charModes[who]=m;};
+  var setArrive=function(v){charArrives[who]=v;};
   if(who==='ceo')endPreview();
   if(cmd==='wave'){
-    if(who==='ceo')waveUntil=performance.now()+2400;
-    else owlWaveUntil=performance.now()+2400;
+    setWave(who,2400);
     burst(a.g.position.x,2.2,a.g.position.z,10);
     showEmoji(who,'greet');
     return; /* momentary: behaviour / current hold continues after */
   }
   if(cmd==='idle'){
-    setMode('idle');setArrive(null);a.queue=[];a.using=null;
-    a.reservedKey=null;a.plan=null;
-    a.sitting=false;a.atDesk=false;a.faceYaw=0;
+    /* stand up first (animation), release the seat, then rest */
+    cancelSeatAnim(who);
+    setMode('idle');setArrive(null);a.using=null;a.plan=null;
+    releaseActorSeat(who);a.pendingSeat=null;
+    a.queue=a.sitting&&a.seatExit?[a.seatExit]:[];
+    if(!a.queue.length){a.sitting=false;a.atDesk=false;a.seatPose=null;}
+    a.faceYaw=0;
     return;
   }
   if(cmd==='routine'){
-    setMode(null);setArrive(null);a.queue=[];a.reservedKey=null;
-    a.sitting=false;a.atDesk=false;a.using=null;a.plan=null;
+    cancelSeatAnim(who);
+    setMode(null);setArrive(null);a.queue=[];a.plan=null;
+    releaseActorSeat(who);a.pendingSeat=null;
+    if(!a.sitting){a.atDesk=false;a.seatPose=null;}
+    a.using=null;
     planNext(who);
     return;
   }
-  if(cmd==='ceo'||cmd==='coo'){
+  if(cmd==='ceo'||cmd==='coo'||cmd==='vivy'){
     var other=actorOf(cmd);
     var tx=other.g.position.x+1.1,tz=other.g.position.z+0.4;
+    cancelSeatAnim(who);
     setMode(cmd);
     if(!setQueue(a,exitQueue(a,[[tx,tz]]))){setMode(null);planNext(who);return;}
-    a.seatExit=null;
-    a.reservedKey=null;a.plan=null;
-    a.sitting=false;a.atDesk=false;a.faceYaw=null;a.using=null;
+    releaseActorSeat(who);a.pendingSeat=null;a.plan=null;
+    if(!a.sitting){a.atDesk=false;a.seatPose=null;}
+    a.faceYaw=null;a.using=null;
     setArrive({sitting:false,atDesk:false,
       faceYaw:Math.atan2(other.g.position.x-tx,other.g.position.z-tz),
       wave:true,use:null,useLabel:null,itemId:null,release:false});
     return;
   }
   if(cmd==='goto'&&typeof cx==='number'&&typeof cz==='number'){
+    cancelSeatAnim(who);
     setMode('goto');
     if(!setQueue(a,exitQueue(a,[[cx,cz]]))){
       /* unreachable (inside a wall / no door): stay put, wave */
       setMode(null);a.plan=null;
-      if(who==='ceo')waveUntil=performance.now()+1800;
-      else owlWaveUntil=performance.now()+1800;
+      setWave(who,1800);
       planNext(who);
       return;
     }
-    a.seatExit=null;
-    a.reservedKey=null;a.plan=null;
-    a.sitting=false;a.atDesk=false;a.faceYaw=null;a.using=null;
+    releaseActorSeat(who);a.pendingSeat=null;a.plan=null;
+    if(!a.sitting){a.atDesk=false;a.seatPose=null;}
+    a.faceYaw=null;a.using=null;
     setArrive({sitting:false,atDesk:false,faceYaw:0,
       wave:false,use:null,useLabel:null,itemId:null,release:false});
     return;
@@ -7304,21 +10392,37 @@ function executeCharCommand(who,cmd,cx,cz){
   if(!spot){
     /* destination does not exist in this scene: skip, wave, carry on */
     setMode(null);setArrive(null);a.plan=null;
-    if(who==='ceo')waveUntil=performance.now()+1800;
-    else owlWaveUntil=performance.now()+1800;
+    setWave(who,1800);
+    planNext(who);
+    return;
+  }
+  /* already seated on this exact seat: hold, no stand/sit cycle */
+  if(spot.sitting&&a.sitting&&a.reservedKey===spot.key){
+    setMode(cmd);setArrive(null);a.plan=null;
+    return;
+  }
+  cancelSeatAnim(who);
+  if(!reserveSeat(who,spot)){
+    setMode(null);setArrive(null);a.plan=null;
+    setWave(who,1800);
     planNext(who);
     return;
   }
   setMode(cmd);
   if(!setSeatQueue(a,spot)){
+    if(a.reservedKey!==spot.key)releaseSeatKey(who,spot.key);
     setMode(null);setArrive(null);a.plan=null;
     planNext(who);
     return;
   }
-  a.seatExit=null;
-  a.reservedKey=spot.key;a.plan=null;
-  a.sitting=false;a.atDesk=false;a.faceYaw=null;a.using=null;
-  setArrive({sitting:spot.sitting,atDesk:spot.atDesk,
+  if(a.reservedKey&&a.reservedKey!==spot.key)
+    releaseSeatKey(who,a.reservedKey);
+  a.reservedKey=spot.sitting?spot.key:null;
+  a.pendingSeat=spot.sitting?spot:null;
+  a.plan=null;
+  if(!a.sitting){a.atDesk=false;a.seatPose=null;}
+  a.faceYaw=null;a.using=null;
+  setArrive({sitting:spot.sitting,atDesk:spot.atDesk,spot:spot,
     faceYaw:spot.faceYaw,approach:spot.approach||null,
     seatLift:spot.seatLift===undefined?null:spot.seatLift,
     wave:spot.use==='tv'||spot.use==='whiteboard',
@@ -7328,8 +10432,7 @@ function executeCharCommand(who,cmd,cx,cz){
 function handleCharCommand(who,c){
   if(!c||typeof c.id!=='number'||!c.command)return;
   var at=Date.parse(c.createdAt)||0;
-  if(who==='ceo')liveState.ceoCommand={id:c.id,command:c.command,at:at};
-  else liveState.cooCommand={id:c.id,command:c.command,at:at};
+  liveState[who+'Command']={id:c.id,command:c.command,at:at};
   if(c.id<=lastCommandId[who])return; /* already handled: never repeat */
   var first=lastCommandId[who]===0;
   lastCommandId[who]=c.id;
@@ -7339,8 +10442,8 @@ function handleCharCommand(who,c){
   executeCharCommand(who,c.command,c.x,c.z);
 }
 function charState(who){
-  var a=who==='ceo'?actors.cat:actors.owl;
-  return{mode:who==='ceo'?ceoMode:cooMode,
+  var a=actorOf(who);
+  return{mode:charModes[who],
     lastCommandId:lastCommandId[who],queue:a.queue.length,
     x:a.g.position.x,z:a.g.position.z,y:a.g.position.y,
     plan:a.plan?a.plan.state:null,
@@ -7349,12 +10452,75 @@ function charState(who){
 }
 window.__officeCeoState=function(){return charState('ceo');};
 window.__officeCooState=function(){return charState('coo');};
+window.__officeVivyState=function(){return charState('vivy');};
 function moveActor(a,dt){
   a.moving=false;
+  /* stepping aside for a swinging door beats the queue: move to the
+     hinge pocket, wait there until the leaf settles / closes */
+  if(a.doorStepAside){
+    var sa=a.doorStepAside;
+    var sdx=sa.x-a.g.position.x,sdz=sa.z-a.g.position.z;
+    var sd=Math.hypot(sdx,sdz);
+    if(sd<0.07){
+      var sgrp=doorGroups[sa.gid];
+      if(!sgrp||sgrp.state==='closed'
+        ||(!sa.forWaiter&&sgrp.state!=='opening'))
+        a.doorStepAside=null;
+      a.vel=0;return;
+    }
+    var sStep=Math.min(sd,a.speed*0.85*dt);
+    a.g.position.x+=sdx/sd*sStep;a.g.position.z+=sdz/sd*sStep;
+    charCollidePush(a);
+    a.moving=true;a.vel=a.speed*0.85;
+    var sYaw=Math.atan2(sdx,sdz),sdy=sYaw-a.g.rotation.y;
+    while(sdy>Math.PI)sdy-=Math.PI*2;while(sdy<-Math.PI)sdy+=Math.PI*2;
+    a.g.rotation.y+=sdy*Math.min(1,dt*6.5);
+    return;
+  }
   if(!a.queue.length){a.vel=0;return;}
   var tgt=a.queue[0];
   var dx=tgt[0]-a.g.position.x,dz=tgt[1]-a.g.position.z;
   var dist=Math.hypot(dx,dz);
+  /* door stand point: stop aligned with the handle, face it, reach,
+     and only proceed once the leaf is ~100 degrees open (or the
+     door is gone / a follow-through is possible) */
+  if(tgt.door&&tgt.door.phase==='stand'
+    &&dist<=Math.max(a.speed*dt,0.09)){
+    a.g.position.x=tgt[0];a.g.position.z=tgt[1];
+    charCollidePush(a);
+    if(doorEngage(a,tgt.door)==='go'){
+      a.queue.shift();a.faceYaw=null;a.doorWait=null;
+    }else a.vel=0;
+    return;
+  }
+  /* separation: never walk into the other character — queue behind
+     them at a door; sidestep when passing head-on */
+  var dirx=dist>0.001?dx/dist:0,dirz=dist>0.001?dz/dist:0;
+  var other=null,odist=1e9;
+  allActors().forEach(function(o){
+    if(o===a)return;
+    var d=Math.hypot(o.g.position.x-a.g.position.x,
+      o.g.position.z-a.g.position.z);
+    if(d<odist){odist=d;other=o;}
+  });
+  var odx=other?other.g.position.x-a.g.position.x:0;
+  var odz=other?other.g.position.z-a.g.position.z:0;
+  if(odist<0.54&&odist>0.001&&dist>0.01){
+    var toward=dirx*(odx/odist)+dirz*(odz/odist);
+    if(toward>0.25){
+      var otherHead=other.queue[0];
+      if(!other.moving||other.doorStepAside
+        ||(otherHead&&otherHead.door)){
+        a.vel=0;
+        if(tgt.door)a.faceYaw=Math.atan2(
+          tgt.door.handle[0]-a.g.position.x,
+          tgt.door.handle[1]-a.g.position.z);
+        return;
+      }
+      var px2=-dirz,pz2=dirx;dirx+=px2*0.55;dirz+=pz2*0.55;
+      var dl=Math.hypot(dirx,dirz)||1;dirx/=dl;dirz/=dl;
+    }
+  }
   /* ease in from a standstill, ease out approaching the final waypoint */
   var last=a.queue[a.queue.length-1];
   var remain=Math.hypot(last[0]-a.g.position.x,last[1]-a.g.position.z);
@@ -7362,10 +10528,13 @@ function moveActor(a,dt){
   a.vel=(a.vel||0)+(want-(a.vel||0))*Math.min(1,dt*3.2);
   var stepLen=Math.max(a.vel,0.35)*dt;
   if(dist<=Math.max(stepLen,0.03)){
-    a.g.position.x=tgt[0];a.g.position.z=tgt[1];a.queue.shift();
+    a.g.position.x=tgt[0];a.g.position.z=tgt[1];
+    var done=a.queue.shift();
+    if(done.door&&done.door.phase==='exit')
+      doorPassComplete(done.door,a.who);
     if(!a.queue.length)a.vel=0;
   }else{
-    a.g.position.x+=dx/dist*stepLen;a.g.position.z+=dz/dist*stepLen;
+    a.g.position.x+=dirx*stepLen;a.g.position.z+=dirz*stepLen;
   }
   charCollidePush(a); /* never clip through a wall / furniture */
   a.moving=true;
@@ -7379,9 +10548,9 @@ function poseActor(a,dt,t,amp){
     /* body height eases from seated height to walking bob, never snaps */
     a.body.position.y+=(Math.abs(Math.sin(a.phase))*0.07-a.body.position.y)*Math.min(1,dt*5);
     a.body.rotation.z=Math.sin(a.phase)*0.055;
-    a.armL.rotation.x=Math.sin(a.phase)*(a.waveArm==='cat'?0.14:0.5);
+    a.armL.rotation.x=Math.sin(a.phase)*(a.waveArm==='ceo'?0.14:0.5);
   }else{
-    var baseY=a.sitting?a.sitY:0;
+    var baseY=a.sitY*(a.sitBlend||0);
     a.body.position.y+=(baseY+Math.sin(t*2.1+a.phase)*0.022*amp-a.body.position.y)*Math.min(1,dt*4.2); /* sit/stand eases */
     a.body.rotation.z*=0.9;
     a.armL.rotation.x*=0.9;
@@ -7392,18 +10561,20 @@ function poseActor(a,dt,t,amp){
     }
   }
   var now=performance.now();
-  var waving=a.waveArm==='cat'?now<waveUntil:now<owlWaveUntil;
+  var waving=now<waveUntilOf(a.who);
   /* during the character preview she faces the camera and beckons
      instead of typing, even seated at her desk */
-  var previewing=a.waveArm==='cat'&&now<previewHoldUntil;
-  if(a.waveArm==='cat'&&!previewing&&previewHoldUntil&&a.atDesk&&!a.moving){
+  var previewing=a.waveArm==='ceo'&&now<previewHoldUntil;
+  if(a.waveArm==='ceo'&&!previewing&&previewHoldUntil&&a.atDesk&&!a.moving){
     previewHoldUntil=0;a.faceYaw=Math.PI; /* preview over: back to work */
   }
-  /* seated at the desk: lean in, paws/wings forward on the desk, typing */
-  var lean=(a.atDesk&&!a.moving&&!previewing)?0.09:0;
+  /* seated at the desk: lean in, arms forward on the desk, typing */
+  var lean=((a.sitBlend||0)>0.5&&!a.moving&&!previewing)
+    ?(a.seatPose==='desk'?0.09:(a.seatPose==='meeting'?0.03:-0.045))
+    :(a.doorReach||0)*0.14; /* lean into the door handle */
   a.body.rotation.x+=(lean-a.body.rotation.x)*Math.min(1,dt*6);
-  if(a.atDesk&&!a.moving&&!waving&&!previewing){
-    if(a.waveArm==='cat'){
+  if(a.seatPose==='desk'&&(a.sitBlend||0)>0.5&&!a.moving&&!waving&&!previewing){
+    if(a.waveArm==='ceo'){
       a.armR.rotation.x+=(2.0+Math.sin(t*9)*0.07*amp-a.armR.rotation.x)*Math.min(1,dt*7);
       a.armR.rotation.z+=(-0.12-a.armR.rotation.z)*Math.min(1,dt*7);
       a.armL.rotation.x=Math.sin(t*9+1.4)*0.06*amp;
@@ -7413,9 +10584,9 @@ function poseActor(a,dt,t,amp){
     }
     return;
   }
-  if(a.waveArm==='owl')a.armR.rotation.x*=0.88;
-  if(a.waveArm==='cat'){
-    /* maneki paw stays raised and beckons; faster when greeting / high-five */
+  if(a.waveArm==='coo')a.armR.rotation.x*=0.88;
+  if(a.waveArm==='ceo'){
+    /* CEO wave arm: faster when greeting / high-five (GLB wave clip runs on top) */
     var rate=waving?10:3.4,depth=waving?0.5:0.3;
     a.armR.rotation.x=Math.sin(t*rate)*depth*amp-0.12;
     a.armR.rotation.z=-0.3+Math.sin(t*rate*0.5)*0.07*amp;
@@ -7428,60 +10599,68 @@ function poseActor(a,dt,t,amp){
   }
 }
 function commandArrive(who){
-  var a=who==='ceo'?actors.cat:actors.owl;
-  var arrive=who==='ceo'?ceoArrive:cooArrive;
-  var mode=who==='ceo'?ceoMode:cooMode;
-  if(!mode||!arrive||a.queue.length)return;
-  a.sitting=arrive.sitting;a.atDesk=arrive.atDesk;
-  a.faceYaw=arrive.faceYaw;a.using=arrive.use||null;
-  a.seatExit=arrive.approach||null;
-  a.seatLift=arrive.seatLift===undefined?null:arrive.seatLift;
-  if(arrive.wave){
-    if(who==='ceo')waveUntil=performance.now()+2000;
-    else owlWaveUntil=performance.now()+2000;
+  var a=actorOf(who);
+  var arrive=charArrives[who];
+  var mode=charModes[who];
+  if(!mode||!arrive||a.queue.length||a.seatAnim)return;
+  if(arrive.sitting&&arrive.spot&&!a.sitting){
+    startSitAnim(who,arrive.spot);return;
   }
+  a.pendingSeat=null;
+  if(arrive.spot)a.lastWasMain=!!arrive.spot.isMain;
+  a.faceYaw=arrive.faceYaw;a.using=arrive.use||null;
+  if(arrive.wave)setWave(who,2000);
   if(arrive.use)burst(a.g.position.x,1.8,a.g.position.z,8);
   if(['sofa','armchair','cat_chair','chair','bench','bed','smallbed',
       'coffee_machine'].indexOf(arrive.use)>=0)
     showEmoji(who,'rest');
-  if(arrive.release){
-    if(who==='ceo')ceoMode=null;else cooMode=null;
-  }
-  if(who==='ceo')ceoArrive=null;else cooArrive=null;
+  if(arrive.release)charModes[who]=null;
+  charArrives[who]=null;
 }
 function updateRoutine(dt,t){
   var amp=reduced?0.3:1;
   /* CEO preview holds the scene until dismissed (a CEO command also
      ends it via executeCharCommand) */
-  if(previewHoldUntil&&performance.now()<previewHoldUntil&&!ceoMode){
-    poseActor(actors.cat,dt,t,amp);
-    poseActor(actors.owl,dt,t,amp);
-    catBody.userData.head.rotation.y=Math.sin(t*0.6)*0.09*amp;
-    owlBody.userData.head.rotation.y=Math.sin(t*0.55+2)*0.09*amp;
+  if(previewHoldUntil&&performance.now()<previewHoldUntil&&!charModes.ceo){
+    updateDoors(dt);
+    poseActor(actors.ceo,dt,t,amp);
+    poseActor(actors.coo,dt,t,amp);
+    poseActor(actors.vivy,dt,t,amp);
+    ceoBody.userData.head.rotation.y=Math.sin(t*0.6)*0.09*amp;
+    cooBody.userData.head.rotation.y=Math.sin(t*0.55+2)*0.09*amp;
+    vivyBody.userData.head.rotation.y=Math.sin(t*0.5+4)*0.09*amp;
     return;
   }
   /* each character follows its own scene-driven plan; a command hold
-     (ceoMode/cooMode) overrides that character's plan */
-  updatePlan('ceo');updatePlan('coo');
-  if(actors.cat.queue.length)moveActor(actors.cat,dt);
-  else actors.cat.moving=false;
-  if(actors.owl.queue.length)moveActor(actors.owl,dt);
-  else actors.owl.moving=false;
-  commandArrive('ceo');commandArrive('coo');
+     (charModes) overrides that character's plan */
+  updatePlan('ceo');updatePlan('coo');updatePlan('vivy');
+  updateDoors(dt);
+  /* seat departure gate: stand-up animation before walking;
+     sit-down animation runs here too (queue already empty) */
+  ['ceo','coo','vivy'].forEach(function(who){
+    var a=actorOf(who);
+    if(seatDepartureGate(who,dt)){a.moving=false;return;}
+    if(a.queue.length||a.doorStepAside)moveActor(a,dt);
+    else a.moving=false;
+  });
+  commandArrive('ceo');commandArrive('coo');commandArrive('vivy');
+  applySeatVisuals();
   /* ground height follows the scene: office slab y=0, grass y=-0.62 */
-  [actors.cat,actors.owl].forEach(function(a){
+  allActors().forEach(function(a){
     var gy=bmGroundY(a.g.position.x,a.g.position.z);
     a.g.position.y+=(gy-a.g.position.y)*Math.min(1,dt*6);
     if(!a.queue.length&&!a.sitting)charCollidePush(a);
   });
-  poseActor(actors.cat,dt,t,amp);
-  poseActor(actors.owl,dt,t,amp);
-  catBody.userData.head.rotation.y=Math.sin(t*0.6)*0.09*amp;
-  owlBody.userData.head.rotation.y=Math.sin(t*0.55+2)*0.09*amp;
-  var catHead=catBody.userData.head,owlHead=owlBody.userData.head;
-  catHead.rotation.x+=(((actors.cat.atDesk&&!actors.cat.moving)?0.15:0)-catHead.rotation.x)*Math.min(1,dt*5);
-  owlHead.rotation.x+=(((actors.owl.atDesk&&!actors.owl.moving)?0.15:0)-owlHead.rotation.x)*Math.min(1,dt*5);
-  owlBody.userData.head.rotation.z=Math.sin(t*0.8+1)*0.035*amp;
+  poseActor(actors.ceo,dt,t,amp);
+  poseActor(actors.coo,dt,t,amp);
+  poseActor(actors.vivy,dt,t,amp);
+  ceoBody.userData.head.rotation.y=Math.sin(t*0.6)*0.09*amp;
+  cooBody.userData.head.rotation.y=Math.sin(t*0.55+2)*0.09*amp;
+  vivyBody.userData.head.rotation.y=Math.sin(t*0.5+4)*0.09*amp;
+  var ceoHeadPivot=ceoBody.userData.head,cooHeadPivot=cooBody.userData.head;
+  ceoHeadPivot.rotation.x+=(((actors.ceo.atDesk&&!actors.ceo.moving)?0.15:0)-ceoHeadPivot.rotation.x)*Math.min(1,dt*5);
+  cooHeadPivot.rotation.x+=(((actors.coo.atDesk&&!actors.coo.moving)?0.15:0)-cooHeadPivot.rotation.x)*Math.min(1,dt*5);
+  cooBody.userData.head.rotation.z=Math.sin(t*0.8+1)*0.035*amp;
 }
 
 /* click a character / place: wave, burst, camera — never canned
@@ -7498,6 +10677,18 @@ renderer.domElement.addEventListener('pointerup',function(e){
   var dx=e.clientX-downPos[0],dy=e.clientY-downPos[1];
   downPos=null;
   if(dx*dx+dy*dy>121||performance.now()-downTime>600)return; /* was a camera drag */
+  var quotaWho=null,quotaDist=Infinity;
+  ['ceo','coo','vivy'].forEach(function(who){
+    var q=hudDebugState[who];
+    if(!q||typeof q.left!=='number')return;
+    var cx=(q.left+q.right)/2,cy=(q.top+q.bottom)/2;
+    var hw=Math.max((q.right-q.left)/2,22),hh=Math.max((q.bottom-q.top)/2,22);
+    if(Math.abs(e.clientX-cx)<=hw&&Math.abs(e.clientY-cy)<=hh){
+      var d=(e.clientX-cx)*(e.clientX-cx)+(e.clientY-cy)*(e.clientY-cy);
+      if(d<quotaDist){quotaDist=d;quotaWho=who;}
+    }
+  });
+  if(quotaWho){focusChar(quotaWho);return;}
   var rect=renderer.domElement.getBoundingClientRect();
   pointer.set(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);
   ray.setFromCamera(pointer,camera);
@@ -7506,13 +10697,18 @@ renderer.domElement.addEventListener('pointerup',function(e){
   var action=hits[0].object.userData.action;
   if(action==='ceo'){
     waveUntil=performance.now()+1600;
-    burst(cat.position.x,2.15,cat.position.z,10);
+    burst(ceoRoot.position.x,2.15,ceoRoot.position.z,10);
     previewCeo(false);
   }else if(action==='leo'){
-    owlWaveUntil=performance.now()+1600;
-    burst(ghost.position.x,2.3,ghost.position.z,10);
+    cooWaveUntil=performance.now()+1600;
+    burst(cooRoot.position.x,2.3,cooRoot.position.z,10);
     showEmoji('coo','greet'); /* flyToChar's greet is cooldown-blocked */
     if(followWho!=='coo')flyToChar('coo');
+  }else if(action==='vivy'){
+    vivyWaveUntil=performance.now()+1600;
+    burst(vivyRoot.position.x,2.3,vivyRoot.position.z,10);
+    showEmoji('vivy','greet');
+    if(followWho!=='vivy')flyToChar('vivy');
   }else if(action==='board'){
     openPanel(true);
   }else if(action==='coffee'){
@@ -7521,7 +10717,7 @@ renderer.domElement.addEventListener('pointerup',function(e){
     waveUntil=performance.now()+1400;
   }else if(action==='pantry'||action==='leo-desk'
       ||action==='open-work'){
-    owlWaveUntil=performance.now()+1400;
+    cooWaveUntil=performance.now()+1400;
   }
 });
 
@@ -7533,12 +10729,99 @@ function ease(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
 
 var frameCount=0;
 var __lastFrame=0;
+var firstFrameDrawn=false;
+/* Adaptive render quality (2026-12-30 startup freeze, pixel-clarity
+   revision same day): on slow GPUs (software WebGL, low-end phones)
+   a full-res frame of the 572-item scene can take so long the page
+   looks dead, so sustained slowness steps quality down — shadow
+   refresh + frame-rate cap first (step 1, ratio untouched), ratio
+   to the 1.5 soft floor next (step 2), and the 1.25 absolute floor
+   only under extreme sustained slowness (step 3). A single hitch
+   (GLB decode, texture upload) never degrades: thresholds are
+   time-sustained, and recovery needs a long fast stretch
+   (hysteresis 24ms up vs 90ms down) so quality cannot flap.
+   Fast devices never step down; layout/camera/materials untouched.
+   Constants live with the renderer above; check-pixel-ratio.mjs
+   pins the numbers. */
+var frameCostEma=0;
+var QUALITY_SLOW_MS=90;        /* EMA frame cost above this = slow */
+var QUALITY_SLOW_SUSTAIN_MS=3000;
+var QUALITY_EXTREME_MS=200;    /* EMA above this may reach step 3 */
+var QUALITY_EXTREME_SUSTAIN_MS=6000;
+var QUALITY_RECOVER_MS=24;     /* EMA below this = fast again */
+var QUALITY_RECOVER_SUSTAIN_MS=8000;
+var QUALITY_GRACE_MS=5000;     /* no step-down right after load/step */
+var qualitySlowSince=0,qualityExtremeSince=0,qualityFastSince=0;
+var qualityGraceUntil=performance.now()+QUALITY_GRACE_MS;
+var qualityPinned=false;       /* software renderer: no step-up */
+function applyQualityStep(step){
+  step=Math.max(0,Math.min(QUALITY_RATIO_CAPS.length-1,step));
+  if(step===qualityStep)return;
+  qualityStep=step;
+  shadowEvery=QUALITY_SHADOW_EVERY[qualityStep];
+  /* Slow devices also get idle gaps between frames so input,
+     timers and the loader stay responsive instead of the render
+     loop saturating the main thread back-to-back. */
+  frameIntervalMs=QUALITY_FRAME_MS[qualityStep];
+  if(qualityPinned){
+    /* Software rasteriser at the 1.25 ratio floor costs ~2.8x the
+       pixels of the old 0.75 step; shed shadow refresh and frame
+       rate further instead of dropping ratio below the floor. */
+    shadowEvery=30;
+    frameIntervalMs=150;
+    if(typeof sun!=='undefined')sun.castShadow=false;
+  }
+  applyPixelRatio();
+  qualitySlowSince=0;qualityExtremeSince=0;qualityFastSince=0;
+  qualityGraceUntil=performance.now()+QUALITY_GRACE_MS;
+}
+function adaptRenderQuality(costMs){
+  /* One-off spikes (texture upload, GC) are not sustained slowness:
+     clamp their EMA contribution instead of jumping steps. */
+  var clamped=Math.min(costMs,250);
+  frameCostEma=frameCostEma?frameCostEma*0.9+clamped*0.1:clamped;
+  var now=performance.now();
+  if(frameCostEma>QUALITY_SLOW_MS){
+    if(!qualitySlowSince)qualitySlowSince=now;
+    qualityFastSince=0;
+  }else qualitySlowSince=0;
+  if(frameCostEma>QUALITY_EXTREME_MS){
+    if(!qualityExtremeSince)qualityExtremeSince=now;
+  }else qualityExtremeSince=0;
+  if(frameCostEma<QUALITY_RECOVER_MS){
+    if(!qualityFastSince)qualityFastSince=now;
+  }else qualityFastSince=0;
+  if(now<qualityGraceUntil)return;
+  var maxStep=QUALITY_RATIO_CAPS.length-1;
+  if(qualityStep<maxStep&&qualitySlowSince
+      &&now-qualitySlowSince>=QUALITY_SLOW_SUSTAIN_MS){
+    /* Step 3 (ratio 1.25) is reserved for extreme sustained
+       slowness; ordinary slowness stops at the 1.5 soft floor. */
+    if(qualityStep+1<maxStep
+        ||(qualityExtremeSince
+          &&now-qualityExtremeSince>=QUALITY_EXTREME_SUSTAIN_MS))
+      applyQualityStep(qualityStep+1);
+    return;
+  }
+  if(!qualityPinned&&qualityStep>0&&qualityFastSince
+      &&now-qualityFastSince>=QUALITY_RECOVER_SUSTAIN_MS)
+    applyQualityStep(qualityStep-1);
+}
+/* Software rasterisers (SwiftShader/llvmpipe — audit renderer,
+   some low-end devices) start at the lowest step immediately
+   instead of discovering it frame by frame, and stay pinned there
+   (ratio 1.25, never the old 0.75). */
+if(isSoftwareRenderer()){
+  qualityPinned=true;
+  applyQualityStep(QUALITY_RATIO_CAPS.length-1);
+}
 function animate(now){
   requestAnimationFrame(animate);
-  if(now&&now-__lastFrame<33)return; /* ~30fps cap: plenty for a diorama, halves software-GL load */
+  if(now&&now-__lastFrame<frameIntervalMs)return; /* ~30fps cap (slower on weak GPUs): plenty for a diorama, halves software-GL load */
   __lastFrame=now||0;
+  var frameStart=performance.now();
   try{
-    if((frameCount++%4)===0)renderer.shadowMap.needsUpdate=true;
+    if((frameCount++%shadowEvery)===0)renderer.shadowMap.needsUpdate=true;
     var dt=Math.min(clock.getDelta(),0.05);
     var t=clock.elapsedTime;
 
@@ -7559,6 +10842,7 @@ function animate(now){
     }
     bmDesktopPan(dt);
     controls.update();
+    updateNearWalls(dt);
 
     var amp=reduced?0.3:1;
     updateRoutine(dt,t);
@@ -7582,6 +10866,7 @@ function animate(now){
     updateSky(dt,t);
     updateGlb(dt,t);
     updateCeoGlb(dt,t);
+    updateVivyGlb(dt,t);
     updateEmojiBubbles();
 
     /* plants sway, signs bob */
@@ -7625,28 +10910,49 @@ function animate(now){
     if(performance.now()>bubbleUntil)bubble.classList.remove('show');
     if(bubble.classList.contains('show')){
       bubbleAnchor.getWorldPosition(bubbleV);
-      bubbleV.y+=bubbleAnchor===ghost?3.25:3.25;
+      bubbleV.y+=bubbleAnchor===cooRoot?3.25:3.25;
       bubbleV.project(camera);
       var srect=renderer.domElement.getBoundingClientRect();
-      var halfB=Math.min(150,innerWidth*0.38);
-      bubble.style.left=Math.max(halfB,Math.min(innerWidth-halfB,srect.left+(bubbleV.x*0.5+0.5)*srect.width))+'px';
-      bubble.style.top=(srect.top+(-bubbleV.y*0.5+0.5)*srect.height)+'px';
+      /* translate(-50%,-100%) + who-badge above (-13px) + tail below
+         (-9px): clamp the measured box inside the viewport with the
+         same safe margin as the quota bars and emoji bubbles */
+      var bw=bubble.offsetWidth||260,bh=bubble.offsetHeight||80;
+      bubble.style.left=clampHud(
+        srect.left+(bubbleV.x*0.5+0.5)*srect.width,
+        bw/2+HUD_MARGIN,innerWidth-bw/2-HUD_MARGIN)+'px';
+      bubble.style.top=clampHud(
+        srect.top+(-bubbleV.y*0.5+0.5)*srect.height,
+        bh+HUD_MARGIN+16,innerHeight-HUD_MARGIN-10)+'px';
       bubble.style.visibility=bubbleV.z<1?'visible':'hidden';
     }
 
     bmUpdateSpawnFlash();
+    clampCharacterHud();
     renderer.render(scene,camera);
+    if(!firstFrameDrawn){
+      firstFrameDrawn=true;
+      if(window.__officeLoader)window.__officeLoader.mark('scene');
+    }
+    adaptRenderQuality(performance.now()-frameStart);
   }catch(e){showErr(e.message||String(e));}
 }
 animate(); /* first frame synchronously, then rAF loop */
-/* scene is drawn: tell the loading screen; it hides once the layout is in too */
-if(window.__officeLoader)window.__officeLoader.mark('scene');
+/* loading screen hides once the layout is in AND the first frame
+   has drawn; characters stream in sequentially behind it. App.tsx
+   owns the safety timeout (error + reload button, never a silent
+   infinite spinner). */
 /* Load on 全景: the initial camera above is the all-zone framing
    (portrait / landscape-phone / desktop variants match flyTo('all'))
    and nothing flies away from it on load. Tapping 高速ババア still
    opens her preview. */
 
 window.addEventListener('resize',layoutScene);
+window.addEventListener('orientationchange',function(){
+  layoutScene();
+  /* Some browsers report pre-rotation sizes on orientationchange;
+     re-check once the new viewport settles. */
+  setTimeout(layoutScene,300);
+});
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(function(){
   boardTex.redraw();whiteboard.redraw();
   ceoSign.userData.redraw('高速ババア','CEO','#e8a83c');

@@ -3,11 +3,11 @@ client/dist/
 server/dist/
 .space-build/
 .space-build-*/
-.harness/
-audits/
 app.db
-app.db-*
+app.db-shm
+app.db-wal
+backups/
+audits/
+*.tsbuildinfo*
 .env
 .env.*
-*.tsbuildinfo
-.bun-cache/
