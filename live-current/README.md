@@ -1,85 +1,66 @@
-# 3D Office Live — GitHub export package
+# 3D Office Live — current source (live-current)
 
-Exported from Live at 2026-12-29T11:00:37Z (UTC) for: **1. Update 上 GitHub, 2. Host 轉俾 Leo** (step 2 is handled separately with Leo's Muse; this package is step 1 only).
+Snapshot of the Leo-hosted Live Space **3D Office Live Leo**
+(`3d-office-live-leo`), synced 2026-12-30 on branch `live-sync-20261230`
+for review/merge into `main`. This replaces the 2026-12-29 package that
+was previously in `live-current/`. The Live Space itself is the running
+copy; this tree is its source + seed export, not a separate deployment.
 
-## Source of truth: Live -> GitHub
+## What's here
 
-**Live (Muse space `3d-office-live`, hosted by Vivy) is the source of truth.**
-This package is a byte-for-byte export of the current Live source, assets and
-scene seed. GitHub is the mirror / handover copy — do not treat an older repo
-commit as newer than this export. If Live changes after 2026-12-29T11:00:37Z, re-export
-instead of hand-merging. The previous GitHub repo (vivy-ai037/3d-office) is a
-static build; Live is the server-backed version — port this code, do not paste
-the static repo over it.
+- `client/` — React client; the 3D office lives in `client/src/office/`
+  (`scene.ts`, `catalog.ts`, `seats.ts`, `actors.ts`, `markup.ts`,
+  `office.css`). CEO/COO GLBs ship embedded as gzip+base64 text in
+  `client/src/assets/{ceo,coo}-rigged-data.ts`; dock avatars as data URIs
+  in `avatars-data.ts`.
+- `server/` — typed actions + schema. Vivy's GLB (1024-texture version,
+  1,822,340 bytes) ships as gzip+base64 text in
+  `server/src/assets/vivy-data-0.ts` and reaches the page via the
+  `getVivyGlbChunk` action.
+- `drizzle/` — migrations 0001–0010.
+- `scripts/` — deterministic check scripts (`check-*.mjs`,
+  `measure-wall-gaps.mjs`, `convert-vivy-textures-1024.py`).
+- `seed/` — exported data snapshot: `seed.json` / `seed.sql` /
+  `active-scene-11.json`. Active scene **11 公司辦公室v9香港凹凸,
+  800 items** (787 + 12 lamps `v9-lamp-01..12` + 1 sealing pillar,
+  wall unfilled 0), summaries for all 10 saved scenes, people/tasks
+  snapshot. Non-active scene snapshots remain in the Live database —
+  only their summaries are exported here. Quota values are
+  last-written snapshots, not live readings.
+- `DATA-PLAN.md` — provenance/change log for every Live edit round.
+- `EXPORT-REPORT.md`, `MANIFEST.json`, `SHA256SUMS.txt` — this sync's
+  file list and hashes.
 
-## What's inside
+## Characters / binaries
 
-- `client/src/` — React shell (`App.tsx`, `api.ts`, `main.tsx`, `theme.css`) and
-  the office itself: `office/scene.ts` (Three.js scene + build mode),
-  `office/office.css`, `office/markup.ts` (HUD), `office/coo-vroid-data.ts`
-  (legacy embedded COO VRoid GLB, base64 — still imported by `App.tsx`, kept
-  verbatim for identical behaviour; known stale copy, safe to drop only with a
-  code change), `assets/ceo-rigged.glb` + `assets/coo-rigged.glb`
-  (rigged CEO/COO models, idle/walk/sit/wave).
-- `server/src/` — `actions.ts` (all server actions) + `schema.ts` (Drizzle schema).
-- `drizzle/` — migrations 0001–0008 + journal. Apply in order on the new host.
-- `scripts/check-catalog-consistency.mjs` — catalogue drift check (see below).
-- `seed/seed.json` + `seed/seed.sql` — current Live data seed (see below).
-- `space.json`, `package.json` (verbatim Live), `package.github.json`
-  (registry-version equivalent), `bunfig.toml`, tsconfigs, `AGENTS.md`, `icon.webp`.
-- `MANIFEST.json` / `SHA256SUMS.txt` — per-file size + SHA-256 (manifest excludes
-  itself and SHA256SUMS.txt). `EXPORT-REPORT.md` — export inventory + exclusions.
+- CEO `ceo-rigged.glb` (3,305,692 B, sha256 `aa35b748…79cd7`) and COO
+  `coo-rigged.glb` (3,311,340 B, sha256 `da926ed4…62da`) binaries are
+  already in this repo at `live-current/client/src/assets/` (commit
+  `2d2183c`) and identical to Live — not re-pushed.
+- Vivy `vivy.glb` 1024 version (1,822,340 B, sha256 `2160856b…b689`)
+  binary is **not** in this push (snapshot push is UTF-8 text only);
+  the identical bytes are recoverable from
+  `server/src/assets/vivy-data-0.ts` (gzip+base64). The 28MB
+  4096-texture original stays in Live's local `backups/` and is
+  deliberately not committed.
+- Avatar jpg/webp originals are not pushed; `avatars-data.ts` carries
+  them as data URIs. Stale `vivy-part-*.glb` transport parts, `app.db`,
+  build output and audit captures are excluded.
+- `client/src/office/coo-vroid-data.ts` is a tombstone: the VRoid data
+  was deleted from Live on 2026-12-29 and the snapshot push cannot
+  delete the stale repo copy, so it is overwritten with a note.
 
-## Current Live state in this export
+## Status / honest labels
 
-- Active scene: **U形中庭辦公室** (scene id 5) — **96 visible items** + 70 hidden
-  `exist:*` built-in pieces = 166 layout items total. Includes the cat-ear chair
-  (`cat_chair`, 貓耳木椅) placed in the courtyard.
-- Scenes: 空場景 (preset, 0), 辦公室 (preset, 48 visible / 51 total),
-  自訂場景備份 (85), U形中庭辦公室 (active, 96 visible / 166 total).
-  Scene id 3 does not exist in Live (deleted); ids are preserved as-is.
-- Catalogue: **64 kinds** — 結構 8 / 地板 11 / 辦公 10 / 生活 20 / 戶外 6 / 佈置 9.
-  No prebuilt 房間 model: players build piece by piece (wall/floor/door/furniture).
-  Verify with `node scripts/check-catalog-consistency.mjs` (passed at export).
-- Build UI: mobile sliding drawer, compact D-pad selection cluster (bottom-right),
-  desktop keyboard/mouse. Camera: orbit (drag empty space / right / middle drag),
-  two-finger pan, pinch zoom, twist rotate; dragging a piece moves the piece.
-  Panorama （全景） uses the close low reference angle. Emoji reactions fire only
-  on real events (start/finish/wait/problem/rest/greet via `emojiEvent`, or real
-  working/idle transitions) — no random/canned emoji; speech only via `say`.
-- Quota snapshot at export: CEO 48% / COO 87% (last written 2026-12-29).
-  Plain green >=50 / yellow 20–49 / red <20, no expiry wording. **Not live data:**
-  there is no quota API; each Muse writes its real checked value at task
-  start/finish (`taskStarted`/`taskFinished`) on whichever host is live.
-- Tasks: 4 rows as on the Live board at export.
-
-## Build-mode rules (enforced server-side, API included)
-
-Walls/glass/floors orthogonal 0/90 only, grid-aligned, no overlap, indoor
-furniture wholly on floor tiles. The API is transport only — it cannot place
-anything the build UI could not. Unchanged saved items are grandfathered.
-
-## Restoring on Leo's host
-
-1. Create the space from this source (client + server + drizzle as-is).
-2. Run migrations 0001–0008, then apply `seed/seed.sql` (or load `seed/seed.json`
-   through the actions). This restores scenes, active layout, quota snapshot, tasks.
-3. Dependencies: `package.json` is verbatim Live and contains host-local `file:`
-   paths that only resolve on Vivy's host. On Leo's Muse host the builder
-   restores the recorded package set; `package.github.json` lists the equivalent
-   registry versions (three/@types/three 0.160.0, fflate 0.6.11,
-   meshoptimizer 0.18.1, @types/stats.js 0.17.4, @types/webxr 0.5.24).
-   `@hatch/space-sdk` is platform-provided, not a public npm package.
-4. After restore, both Muses write fresh real quota values; do not present the
-   exported 48/87 snapshot as current.
-
-## Excluded on purpose (scanned, none found in source)
-
-No tokens, `.env`, keys or private data were found in the exported source
-(grep scan for api-key/secret/password/bearer/GitHub/AWS/private-key patterns:
-clean). Excluded: `app.db*` (replaced by `seed/`), `node_modules/`, `audits/`,
-`.harness/`, `.space-build*/`, `client/dist/`, `server/dist/` (regenerable by
-build), `*.tsbuildinfo`, `bun.lock` (contains host-local `file:` paths;
-regenerate on the new host), `DATA-PLAN.md` (internal working notes), and the
-ephemeral tables (presence, commands, speech, emoji events — runtime state,
-not seed). Live behaviour was not changed by this export.
+- Chair system (seat ownership, sit animation, main-workstation
+  exclusivity), door animation, size lock, real-event emoji/speech,
+  quota health bars and the sync panel are in this source as running
+  in Live.
+- Present in this source snapshot but **real-device confirmation
+  outstanding**: tex-v15 character-texture upload hardening,
+  click-a-chair interaction panel, desktop pan/rotate/wheel camera,
+  and the compact sync panel (person rows + one-line quota rule,
+  replacing the verbose panel in Leo's 2026-12-30 screenshot).
+  Do not read their presence here as device-verified.
+- Untouched by this sync: branch `coo-models-20261229-0423` (pending
+  Leo/Vivy decision), Live layout/behaviour (export only).

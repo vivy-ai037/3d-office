@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Downscale Vivy's GLB textures 4096 PNG -> 1024 JPEG (owner decision
+2026-12-30, matching CEO/COO: 1024x1024 JPEG, 4:2:0).
+
+Input is the untouched original, kept at backups/vivy-original-4096.glb
+(28,783,868 bytes, sha256 bfee6b62...3071; NOT imported anywhere, so it
+never enters the bundle). Output is client/src/assets/vivy.glb, the
+source the server slice data is generated from.
+
+Only the three image payloads change: every geometry bufferView is
+copied byte-for-byte, and the glTF JSON differs only in image
+mimeType, image bufferView offset/length and buffers[0].byteLength.
+Restore: copy backups/vivy-original-4096.glb back over
+client/src/assets/vivy.glb, regenerate server/src/assets/vivy-data-0.ts
+(gzip+base64, 1M-char lines), and put the original byte count / sha256
+back in scene.ts (VIVY_DATA_BYTES / VIVY_GLB_SHA256), App.tsx
+(VIVY_GLB_CHUNK_COUNT) and scripts/check-vivy-glb-load.mjs.
+
+Usage: python3 scripts/convert-vivy-textures-1024.py [in.glb] [out.glb]
+"""
+import base64
+import gzip
+import hashlib
+import io
+import json
+import struct
+import sys
+
+from PIL import Image
+
+ORIGINAL_SHA256 = (
+    "bfee6b623b7d0b84526f0e213e062c65f09069fa3c21e8cd4ceb3e5053ea3071"
+)
+SIZE = 1024
+JPEG_QUALITY = 90
+JPEG_SUBSAMPLING = 2  # 4:2:0, same as the CEO/COO GLB textures
+
+
+def parse_glb(buf):
+    assert buf[:4] == b"glTF", "not a GLB"
+    json_len = struct.unpack("<I", buf[12:16])[0]
+    gltf = json.loads(buf[20:20 + json_len])
+    bin_off = 20 + json_len
+    bin_len = struct.unpack("<I", buf[bin_off:bin_off + 4])[0]
+    assert buf[bin_off + 4:bin_off + 8] == b"BIN\x00"
+    return gltf, buf[bin_off + 8:bin_off + 8 + bin_len]
+
+
+def main():
+    src = sys.argv[1] if len(sys.argv) > 1 else "backups/vivy-original-4096.glb"
+    dst = sys.argv[2] if len(sys.argv) > 2 else "client/src/assets/vivy.glb"
+    buf = open(src, "rb").read()
+    sha = hashlib.sha256(buf).hexdigest()
+    assert sha == ORIGINAL_SHA256, f"input is not the original GLB: {sha}"
+    gltf, bin_chunk = parse_glb(buf)
+
+    image_views = {img["bufferView"] for img in gltf["images"]}
+    new_images = {}
+    for img in gltf["images"]:
+        bv = gltf["bufferViews"][img["bufferView"]]
+        off = bv.get("byteOffset", 0)
+        data = bin_chunk[off:off + bv["byteLength"]]
+        im = Image.open(io.BytesIO(data))
+        assert img["mimeType"] == "image/png" and im.size == (4096, 4096), (
+            img["name"], img["mimeType"], im.size)
+        assert im.mode == "RGB", (img["name"], im.mode)  # no alpha to lose
+        small = im.resize((SIZE, SIZE), Image.LANCZOS)
+        out = io.BytesIO()
+        small.save(out, "JPEG", quality=JPEG_QUALITY,
+                   subsampling=JPEG_SUBSAMPLING)
+        new_images[img["bufferView"]] = (img["name"], bv["byteLength"],
+                                         out.getvalue())
+        img["mimeType"] = "image/jpeg"
+
+    # Rebuild the BIN chunk in bufferView order, 4-byte aligned,
+    # geometry views byte-identical to the original.
+    new_bin = bytearray()
+    for i, bv in enumerate(gltf["bufferViews"]):
+        while len(new_bin) % 4:
+            new_bin.append(0)
+        if i in image_views:
+            payload = new_images[i][2]
+        else:
+            off = bv.get("byteOffset", 0)
+            payload = bin_chunk[off:off + bv["byteLength"]]
+        bv["byteOffset"] = len(new_bin)
+        bv["byteLength"] = len(payload)
+        new_bin += payload
+    while len(new_bin) % 4:
+        new_bin.append(0)
+    gltf["buffers"][0]["byteLength"] = len(new_bin)
+
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode()
+    while len(json_bytes) % 4:
+        json_bytes += b" "
+    total = 12 + 8 + len(json_bytes) + 8 + len(new_bin)
+    glb = (b"glTF" + struct.pack("<II", 2, total)
+           + struct.pack("<I", len(json_bytes)) + b"JSON" + json_bytes
+           + struct.pack("<I", len(new_bin)) + b"BIN\x00" + bytes(new_bin))
+    open(dst, "wb").write(glb)
+
+    print(f"input  {src}: {len(buf)} bytes sha256 {sha}")
+    for name, old_len, payload in new_images.values():
+        print(f"texture {name}: 4096x4096 PNG {old_len}B -> "
+              f"{SIZE}x{SIZE} JPEG q{JPEG_QUALITY} {len(payload)}B")
+    print(f"output {dst}: {len(glb)} bytes "
+          f"sha256 {hashlib.sha256(glb).hexdigest()}")
+
+    # Server transport data: gzip+base64 of the output GLB in
+    # 1M-char lines (the actions channel serves it in 6MB slices;
+    # at this size that is a single slice).
+    gz = gzip.compress(glb, compresslevel=9, mtime=0)
+    b64 = base64.b64encode(gz).decode()
+    lines = [b64[i:i + 1_000_000] for i in range(0, len(b64), 1_000_000)]
+    data_path = "server/src/assets/vivy-data-0.ts"
+    with open(data_path, "w") as f:
+        f.write("// vivy.glb (1024 JPEG textures) embedded gzip+base64;\n"
+                "// decoded bytes are the identical GLB in\n"
+                "// client/src/assets/vivy.glb. Generated by\n"
+                "// scripts/convert-vivy-textures-1024.py from the\n"
+                "// 4096 original in backups/ (never bundled).\n")
+        f.write("export const VIVY_DATA_GZIP_B64_0: string[] = [\n")
+        for line in lines:
+            f.write(f'"{line}",\n')
+        f.write("];\n")
+    print(f"transport {data_path}: gzip {len(gz)} bytes, "
+          f"base64 {len(b64)} chars, "
+          f"{(len(b64) + 5_999_999) // 6_000_000} slice(s) at 6MB")
+
+
+if __name__ == "__main__":
+    main()

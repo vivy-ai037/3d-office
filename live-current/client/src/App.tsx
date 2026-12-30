@@ -11,15 +11,75 @@ import { useSpaceViewer } from "@hatch/space-sdk/client";
 import { api } from "./api";
 import { OFFICE_MARKUP } from "./office/markup";
 import { initOffice } from "./office/scene";
-import { COO_GLB_B64 } from "./office/coo-vroid-data";
 import "./office/office.css";
+
+// Vivy's GLB (1,822,340 bytes; 1024 JPEG textures like CEO/COO,
+// owner decision 2026-12-30 — the 4096 original, 28,783,868 bytes,
+// is kept unbundled in backups/) ships as gzip+base64 in the
+// server bundle and arrives in 6MB slices over the actions
+// channel — the blob iframe cannot fetch ./assets.
+// Measured 2026-12-30: 1,844,060 base64 chars = 1 slice
+// (was 36,040,684 chars = 7 slices). The scene starts this fetch
+// at init,
+// in parallel with the CEO/COO bundle decode (network-bound,
+// sliced decode yields), instead of only after CEO/COO finished
+// plus an idle wait — that serial wait was pure added latency.
+// Concurrency is capped at 3 so at most three 6MB JSON payloads
+// parse on the main thread in one burst; slices assemble by
+// index regardless of arrival order, one retry each, and the
+// scene SHA-256-verifies the decoded GLB before use.
+const VIVY_GLB_CHUNK_COUNT = 1;
+const VIVY_GLB_FETCH_CONCURRENCY = 3;
+let vivyGlbPromise: Promise<string[]> | null = null;
+function fetchVivyGlbB64(): Promise<string[]> {
+  if (!vivyGlbPromise) {
+    const fetchChunk = async (index: number) => {
+      try {
+        return await api.getVivyGlbChunk({ index });
+      } catch {
+        return api.getVivyGlbChunk({ index });
+      }
+    };
+    vivyGlbPromise = (async () => {
+      const chunks: string[] = [];
+      let total = VIVY_GLB_CHUNK_COUNT;
+      let next = 0;
+      const worker = async () => {
+        while (next < total) {
+          const index = next++;
+          const r = await fetchChunk(index);
+          // Trust the server's slice count over the constant: if
+          // the GLB ever changes size, fetch the extra slices too
+          // (scripts/check-vivy-glb-load.mjs locks the constant).
+          if (r.total > total) total = r.total;
+          chunks[r.index] = r.chunk;
+        }
+      };
+      await Promise.all(
+        Array.from(
+          { length: VIVY_GLB_FETCH_CONCURRENCY },
+          () => worker(),
+        ),
+      );
+      if (chunks.length !== total || chunks.some((c) => !c))
+        throw new Error("Vivy GLB slices incomplete");
+      return chunks;
+    })();
+    // A failed fetch must not poison the cache: the scene's
+    // retry button calls again and gets a fresh fetch.
+    vivyGlbPromise.catch(() => { vivyGlbPromise = null; });
+  }
+  return vivyGlbPromise;
+}
 
 type PushPayload = {
   reason: string;
   ceoQuota: number;
   cooQuota: number;
+  vivyQuota: number | null;
   ceoWorking: boolean | null;
   cooWorking: boolean | null;
+  vivyWorking: boolean | null;
   tasks: { id: number | null; text: string; status: "todo" | "doing" | "done" }[];
 };
 
@@ -79,12 +139,18 @@ declare global {
     __officeSendCommand?: (who: string, command: string) => Promise<void>;
     __officeSendGoto?: (who: string, x: number, z: number) => Promise<void>;
     __officeSay?: (who: string, text: string) => Promise<void>;
+    __officeRecordDoorEvents?: (events: {
+      actor: "ceo" | "coo" | "vivy";
+      event: "stand" | "reach_peak" | "door_peak" | "pass" | "closed";
+      x: number; z: number; doorReach: number;
+      doorId: string; angleDeg: number; clientAt: string;
+    }[]) => Promise<{ ok: boolean; recorded: number }>;
+    __officeVivyGlbB64?: () => Promise<string[]>;
     __officeLoader?: {
       mark: (key: string) => void;
       hide: () => void;
       msg: (text: string) => void;
     };
-    __COO_GLB_B64?: string;
   }
 }
 
@@ -166,8 +232,12 @@ export function App() {
     if (document.querySelector("#scene canvas")) return;
 
     // Loading screen controller, ported from the local package's inline
-    // script (innerHTML scripts do not run): hides when the scene marks
-    // itself drawn and the layout has loaded; 12s safety timeout.
+    // script (innerHTML scripts do not run): hides when the first frame
+    // has drawn and the saved layout is in (characters stream in
+    // sequentially behind it). Safety timeout is stage-aware: if the
+    // scene drew but the layout never arrived, open anyway; if nothing
+    // drew, say which stage stalled and offer a reload button instead
+    // of spinning forever (2026-12-30 "space broken" report).
     if (!window.__officeLoader) {
       const state = { scene: false, layout: false, hidden: false };
       const loader = {
@@ -191,9 +261,24 @@ export function App() {
         },
       };
       window.__officeLoader = loader;
-      setTimeout(() => loader.hide(), 12_000);
+      const reloadBtn = document.getElementById("loaderReload");
+      reloadBtn?.addEventListener("click", () => window.location.reload());
+      setTimeout(() => {
+        if (state.hidden) return;
+        if (state.scene) {
+          // Scene is drawn and interactive; only the layout fetch
+          // stalled. Open with what's on screen.
+          loader.hide();
+          return;
+        }
+        loader.msg(
+          state.layout
+            ? "場景建立唔到（佈局已載入，但第一幀未畫出）。㩒下面重新載入再試。"
+            : "載入逾時：佈局同場景都未準備好。㩒下面重新載入再試。",
+        );
+        if (reloadBtn) reloadBtn.hidden = false;
+      }, 20_000);
     }
-    window.__COO_GLB_B64 = COO_GLB_B64;
     window.__officeRefresh = () => {
       void queryClient.invalidateQueries({ queryKey: ["office-state"] });
     };
@@ -218,26 +303,36 @@ export function App() {
       return res;
     };
     type CharCommand =
-      | "desk" | "meeting" | "coffee" | "goto" | "ceo" | "coo"
+      | "desk" | "meeting" | "coffee" | "goto" | "ceo" | "coo" | "vivy"
       | "use" | "wave" | "idle" | "routine";
+    const whoOf = (who: string) =>
+      who === "ceo" ? ("ceo" as const) : who === "vivy" ? ("vivy" as const) : ("coo" as const);
     window.__officeSendCommand = async (who: string, command: string) => {
       await api.setCommand({
-        who: who === "ceo" ? "ceo" : "coo",
+        who: whoOf(who),
         command: command as CharCommand,
       });
       await queryClient.invalidateQueries({ queryKey: ["office-state"] });
     };
     window.__officeSendGoto = async (who: string, x: number, z: number) => {
-      await api.moveTo({ who: who === "ceo" ? "ceo" : "coo", x, z });
+      await api.moveTo({ who: whoOf(who), x, z });
       await queryClient.invalidateQueries({ queryKey: ["office-state"] });
     };
     window.__officeSendCooCommand = async (command: string) => {
       await window.__officeSendCommand?.("coo", command);
     };
     window.__officeSay = async (who: string, text: string) => {
-      await api.say({ who: who === "ceo" ? "ceo" : "coo", text });
+      await api.say({ who: whoOf(who), text });
       await queryClient.invalidateQueries({ queryKey: ["office-state"] });
     };
+    // Door-crossing evidence: the scene writes each real door phase
+    // immediately as it happens. Errors and ok:false (stale presence)
+    // propagate back so the scene requeues and retries the phase
+    // instead of silently dropping it (the old fire-and-forget batch
+    // is why only 'stand' ever reached the live log).
+    window.__officeRecordDoorEvents = async (events) =>
+      api.recordDoorEvents({ clientId: clientIdRef.current, events });
+    window.__officeVivyGlbB64 = fetchVivyGlbB64;
     window.__officePresence = (role: string) => {
       roleRef.current = role;
       heartbeatRef.current(role);
@@ -254,9 +349,14 @@ export function App() {
               if (reason === "quota") {
                 await api.updateQuota({ who: "ceo", quota: payload.ceoQuota });
                 await api.updateQuota({ who: "coo", quota: payload.cooQuota });
+                // Vivy quota unknown until a real figure is reported:
+                // never write an invented number for her.
+                if (payload.vivyQuota !== null && payload.vivyQuota !== undefined)
+                  await api.updateQuota({ who: "vivy", quota: payload.vivyQuota });
               } else if (reason === "status") {
                 await api.setStatus({ who: "ceo", working: payload.ceoWorking });
                 await api.setStatus({ who: "coo", working: payload.cooWorking });
+                await api.setStatus({ who: "vivy", working: payload.vivyWorking });
               } else {
                 await api.replaceTasks({ tasks: payload.tasks });
               }
@@ -271,6 +371,7 @@ export function App() {
     };
 
     try {
+      window.__officeLoader?.msg("建立緊場景…");
       initOffice();
     } catch (err) {
       window.__officeLoader?.hide();

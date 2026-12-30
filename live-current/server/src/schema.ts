@@ -1,12 +1,14 @@
 import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-// One row per office member: 'ceo' (高速ババア) and 'coo' (Leo's Muse).
+// One row per office member: 'ceo' (高速ババア), 'coo' (Leo's Muse) and
+// 'vivy' (GAME LEO's Muse, joined 2026-12-30).
 // quota = free quota remaining %, written by the Muses at task start/end
-// (there is no live quota API). working: 1 working, 0 idle, null = follow
-// the in-scene routine.
+// (there is no live quota API); null = never reported yet (Vivy starts
+// unknown and the bar shows ？ — never invent a number).
+// working: 1 working, 0 idle, null = follow the in-scene routine.
 export const people = sqliteTable("people", {
   who: text("who").primaryKey(),
-  quota: integer("quota").notNull(),
+  quota: integer("quota"),
   working: integer("working"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
@@ -83,10 +85,10 @@ export const cooCommands = sqliteTable("coo_commands", {
 // timestamp; open pages execute a new id once and never repeat it.
 export const charCommands = sqliteTable("char_commands", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  who: text("who", { enum: ["ceo", "coo"] }).notNull(),
+  who: text("who", { enum: ["ceo", "coo", "vivy"] }).notNull(),
   command: text("command", {
     enum: [
-      "desk", "meeting", "coffee", "goto", "ceo", "coo",
+      "desk", "meeting", "coffee", "goto", "ceo", "coo", "vivy",
       "use", "wave", "idle", "routine",
     ],
   }).notNull(),
@@ -105,10 +107,35 @@ export const charCommands = sqliteTable("char_commands", {
 // canned emoji anywhere — speech stays on speech_bubbles.
 export const emojiEvents = sqliteTable("emoji_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  who: text("who", { enum: ["ceo", "coo"] }).notNull(),
+  who: text("who", { enum: ["ceo", "coo", "vivy"] }).notNull(),
   event: text("event", {
     enum: ["start", "finish", "wait", "problem", "rest", "greet"],
   }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Door-crossing evidence log: open pages append one row per real
+// door interaction phase (stand at handle / doorReach peak / leaf
+// peak angle / passed through / latched closed) with the actor's
+// coordinates, doorReach, door id and leaf angle. Append-only from
+// the page; getDoorLog reads the recent timeline and nothing here
+// can change the scene, layout or characters.
+export const doorEvents = sqliteTable("door_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  actor: text("actor", { enum: ["ceo", "coo", "vivy"] }).notNull(),
+  event: text("event", {
+    enum: ["stand", "reach_peak", "door_peak", "pass", "closed"],
+  }).notNull(),
+  x: real("x").notNull(),
+  z: real("z").notNull(),
+  doorReach: real("door_reach").notNull(),
+  doorId: text("door_id").notNull(),
+  angleDeg: real("angle_deg").notNull(),
+  // Page-side event instant (the crossing moment), kept beside the
+  // server receipt time so batched flushes keep a true timeline.
+  clientAt: integer("client_at", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -119,7 +146,7 @@ export const emojiEvents = sqliteTable("emoji_events", {
 // open pages show it once, anchored to that character.
 export const speechBubbles = sqliteTable("speech_bubbles", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  who: text("who", { enum: ["ceo", "coo"] }).notNull(),
+  who: text("who", { enum: ["ceo", "coo", "vivy"] }).notNull(),
   text: text("text").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
