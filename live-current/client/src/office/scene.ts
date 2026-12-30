@@ -59,7 +59,15 @@ const VIVY_GLB_SHA256 =
 
 const THREE = { ...THREE_NS, OrbitControls, GLTFLoader, RoundedBoxGeometry };
 
-export function initOffice() {
+import {ensureBaseMaps} from './baseMaps.js';
+import {touchCamera,editDrag} from './camera.js';
+import {dashboard, quotaColor as selectedColor} from './dashboard.js';
+import {guestLayer} from './guests.js';
+import {wardrobe} from './wardrobe.js';
+import {fitAvatar} from './autoRig.js';
+export function initOffice(api) {
+const looks=wardrobe({});
+
 var errBox=document.getElementById('err');
 function showErr(m){errBox.style.display='block';errBox.textContent='出咗少少問題：'+m;
   if(window.__officeLoader)window.__officeLoader.hide();}
@@ -154,8 +162,24 @@ var controls=new THREE.OrbitControls(camera,renderer.domElement);
 if(isPortrait)controls.target.set(0,0.8,-4);
 else controls.target.set(0,0.8,-3.5);
 controls.enableDamping=true;controls.dampingFactor=0.07;
-controls.rotateSpeed=0.85;
-controls.touches={ONE:THREE.TOUCH.PAN,TWO:THREE.TOUCH.DOLLY_ROTATE};
+controls.rotateSpeed=0.62;
+function takeCamera(){camAnim=null;stopFollow();downPos=null;}
+const touch=touchCamera(THREE,renderer.domElement,camera,controls,takeCamera);
+renderer.domElement.addEventListener('pointerdown',function(e){
+  if(e.pointerType!=='touch')return;
+  e.stopImmediatePropagation();
+  touch.start(e,bmOpen&&(bmDrag||bmGhostDrag),bmOpen&&bmTopDown);
+  downPos=(!bmOpen&&!touch.moved)?[e.clientX,e.clientY]:null;
+  downTime=performance.now();
+},true);
+window.addEventListener('pointermove',e=>touch.move(e),true);
+window.addEventListener('pointerup',e=>touch.end(e),true);
+window.addEventListener('pointercancel',e=>{touch.end(e);downPos=null},true);
+window.addEventListener('blur',function(){
+  touch.reset();downPos=null;bmActivePointers={};bmEmptyDown=null;
+  bmEndDrag();bmGhostDrag=null;controls.enabled=true;bmKeysDown={};
+});
+controls.touches={ONE:null,TWO:null};
 controls.minDistance=4.5;controls.maxDistance=80;
 controls.maxPolarAngle=Math.PI*0.495;controls.minPolarAngle=0.12;
 controls.enablePan=true;controls.panSpeed=0.7;
@@ -387,7 +411,7 @@ window.addEventListener('pointermove',function(e){
   var dx=e.clientX-g.lastX,dy=e.clientY-g.lastY;
   if(g.mode==='rotate-pending'){
     if(!camDragCrossed(e.clientX-g.startX,e.clientY-g.startY))return;
-    g.mode='rotate';g.moved=true;camAnim=null;
+    g.mode='rotate';g.moved=true;camAnim=null;stopFollow();
     downPos=null; /* a drag, not a click: chair/character pick off */
     g.lastX=e.clientX;g.lastY=e.clientY;
     try{renderer.domElement.setPointerCapture(e.pointerId);}catch(err){}
@@ -423,7 +447,7 @@ container.addEventListener('wheel',function(e){
   /* zoom-to-cursor owns the wheel over the canvas: no page scroll,
      no OrbitControls dolly-to-target, no browser ctrl-zoom */
   e.preventDefault();e.stopPropagation();
-  camAnim=null;
+  camAnim=null;stopFollow();
   if(window.__officeCancelZoomStep)window.__officeCancelZoomStep();
   var delta=e.deltaY*(e.deltaMode===1?33:(e.deltaMode===2?400:1));
   var factor=Math.exp(camClampNum(delta,-240,240)*0.0016);
@@ -1588,7 +1612,7 @@ function nameSprite(main,sub,accent){
       var tw=ctx.measureText(text).width;
       if(tw>w-64){px=Math.floor(px*(w-64)/tw);ctx.font='900 '+px+'px '+FONT;}}
     ctx.fillStyle='#5b4636';fitFont(main,54);
-    ctx.fillText(main,w/2,92);
+    ctx.fillText(main,w/2,92,w-66);
     ctx.fillStyle=accent;fitFont(sub,42);
     ctx.fillText(sub,w/2,146);
   });
@@ -1604,7 +1628,7 @@ function deskNameplate(parent,x,y,z,main,sub,accentCss){
     ctx.fillStyle='#fff8e7';ctx.fillRect(0,0,w,h);
     ctx.strokeStyle=accentCss;ctx.lineWidth=8;ctx.strokeRect(10,10,w-20,h-20);
     ctx.textAlign='center';
-    ctx.fillStyle='#5b4636';ctx.font='900 56px '+FONT;ctx.fillText(main,w/2,80);
+    ctx.fillStyle='#5b4636';ctx.font='900 56px '+FONT;ctx.fillText(main,w/2,80,w-66);
     ctx.fillStyle=accentCss;ctx.font='900 44px '+FONT;ctx.fillText(sub,w/2,138);
   });
   var g=new THREE.Group();g.position.set(x,y,z);parent.add(g);
@@ -2429,7 +2453,7 @@ function quotaBar(pct){ /* pct null = unknown, shown as ? (never invent a number
          No grey, no hatching, no extra wording — however old the
          number is, the bar is one of those three colours (the panel
          still shows how long ago it was updated). */
-      var col=pct<20?'#e04b3a':(pct<50?'#f2b53a':'#57b84e');
+      var col=selectedColor(pct);
       ctx.fillStyle=col;ctx.font='900 52px '+FONT;
       ctx.fillText(pct+'%',w-36,64);
       rr(ctx,34,92,w-68,44,22);ctx.fillStyle='#e9dfc9';ctx.fill();
@@ -2467,6 +2491,7 @@ function quotaBar(pct){ /* pct null = unknown, shown as ? (never invent a number
     }
     quotaAnim=requestAnimationFrame(step);
   };
+  sp.userData.refreshColor=()=>ct.redraw();
   sp.userData.getQuota=function(){return pct;};
   sp.userData.setStale=function(v){
     v=!!v;if(v!==stale){stale=v;ct.redraw();}
@@ -2645,7 +2670,7 @@ function quotaStale(who){
 }
 function quotaColor(pct,stale){
   /* green / yellow / red only — stale never greys the bar or chips */
-  return pct<20?'#e04b3a':(pct<50?'#d99a16':'#57b84e');
+  return selectedColor(pct);
 }
 function refreshQuotaStale(){
   ceoQuota.userData.setStale(quotaStale('ceo'));
@@ -3026,8 +3051,7 @@ var bubbleUntil=0,bubbleAnchor=ceoRoot,greetHoldUntil=0;
 function say(text,anchor,ms,hold){
   bubbleText.textContent=text;
   var who=document.getElementById('bubbleWho');
-  who.textContent=anchor===vivyRoot?'Vivy · CCO Chief Creative Officer 創意總監'
-    :(anchor===cooRoot?'Leo 嘅 Muse · COO':'高速ババア · CEO');
+  who.textContent=speechName(anchor);
   who.style.background=anchor===vivyRoot?'#e56aa0'
     :(anchor===cooRoot?'#5da8d8':'#79c25f');
   bubbleAnchor=anchor||cat;
@@ -3086,7 +3110,7 @@ document.body.appendChild(followChip);
 function charGroup(who){
   return who==='ceo'?ceoRoot:(who==='vivy'?vivyRoot:cooRoot);}
 function charName(who){
-  return who==='ceo'?'高速ババア':(who==='vivy'?'Vivy':'Leo 嘅 Muse');}
+  return looks.actors[who];}
 function renderFollow(){
   followChip.style.display=followWho?'block':'none';
   if(followWho)followChip.textContent='跟隨緊 '+charName(followWho)+' · 撳呢度取消跟隨';
@@ -3193,7 +3217,8 @@ function flyToRoom(id){
 var panel=document.getElementById('panel');
 var boardToggle=document.getElementById('boardToggle');
 function openPanel(force){
-  if(innerWidth<=820)panel.classList.toggle('open',force===true?true:undefined);
+  panel.classList.toggle('open',force===true||!panel.classList.contains('open'));
+  if(force)panel.querySelector('#officeTabs button')?.click();
 }
 boardToggle.addEventListener('click',function(){panel.classList.toggle('open');});
 var panelClose=document.getElementById('panelClose');
@@ -3219,7 +3244,7 @@ var panelClose=document.getElementById('panelClose');
       });
       row.appendChild(b);
     });
-    panel.insertBefore(sec,panel.children[insertAt++]||null);
+    sec.dataset.page='指令';panel.insertBefore(sec,panel.children[insertAt++]||null);
   }
   cmdSection('CEO 指令','ceo',[['desk','返 CEO 位'],['meeting','去會議室'],
     ['coffee','去咖啡房'],['reception','去接待區'],['coo','去 COO 度'],
@@ -3247,7 +3272,7 @@ var panelClose=document.getElementById('panelClose');
     +'<button type="button" id="sayVivy">Vivy 講</button>'
     +'</div>'
     +'<p class="hint" id="sayHint"></p>';
-  panel.insertBefore(sec,panel.children[insertAt++]||null);
+  sec.dataset.page='指令';panel.insertBefore(sec,panel.children[insertAt++]||null);
   function sendSay(who){
     var input=sec.querySelector('#sayInput');
     var hint=sec.querySelector('#sayHint');
@@ -7165,110 +7190,6 @@ function bmGhostHit(e){
   return Math.abs(lx)<=bmGhost.w/2+0.45
     &&Math.abs(lz)<=bmGhost.d/2+0.45;
 }
-/* Per-gesture touch mode, set in the capture-phase pointerdown BEFORE
-   OrbitControls (on the canvas) sees the event: starting on a piece /
-   ghost sets ONE=null so that finger drags the piece; starting on
-   empty background sets ONE=ROTATE: one finger orbits the camera.
-   Top-down plan keeps its fixed orientation: empty drag pans instead
-   of tilting out of plan. TWO is always null in build mode:
-   OrbitControls can only pick DOLLY_PAN or DOLLY_ROTATE, so the
-   two-finger camera (parallel drag pans, pinch zooms, twist orbits)
-   is handled by bmTwoFinger* below instead. */
-function bmTouchMode(onPiece){
-  controls.touches={
-    ONE:onPiece?null:(bmTopDown?THREE.TOUCH.PAN:THREE.TOUCH.ROTATE),
-    TWO:null};
-}
-/* ---------- two-finger build camera (Vivy 2026-12-29) ----------
-   加雙指拖動平移: two fingers moving in parallel pan the camera
-   target, spreading/closing them pinch-zooms, twisting them orbits
-   (azimuth). The three are told apart by movement thresholds from
-   where the second finger landed: centroid travel (pan, 12px),
-   separation change (pinch, 8px) and twist arc at the fingers
-   (angle change x half the separation, 8px). Whichever crosses its
-   threshold with the largest ratio locks in for the rest of that
-   gesture, so a pinch never also pans and a parallel drag never
-   zooms. Only incremental movement after the lock is applied, so
-   crossing a threshold never makes the camera jump. A second finger
-   always cancels any piece/ghost drag first (see pointerdown), so
-   the ghost/piece stays put through pan, zoom and twist. Top-down
-   plan has a fixed orientation: twist is not a candidate there,
-   pan + pinch only. Desktop mouse/WASD camera is untouched. */
-var bmTwoFinger=null;
-function bmAngleDelta(a,b){
-  var d=b-a;
-  while(d>Math.PI)d-=2*Math.PI;
-  while(d<-Math.PI)d+=2*Math.PI;
-  return d;
-}
-function bmTwoFingerMetrics(){
-  var p=bmActivePointers[bmTwoFinger.ids[0]];
-  var q=bmActivePointers[bmTwoFinger.ids[1]];
-  if(!p||!q)return null;
-  return{cx:(p.x+q.x)/2,cy:(p.y+q.y)/2,
-    dist:Math.max(1,Math.hypot(q.x-p.x,q.y-p.y)),
-    angle:Math.atan2(q.y-p.y,q.x-p.x)};
-}
-function bmTwoFingerStart(){
-  var ids=Object.keys(bmActivePointers).filter(function(id){
-    return bmActivePointers[id].type==='touch';});
-  if(ids.length!==2){bmTwoFinger=null;return;}
-  bmTwoFinger={ids:ids,mode:null,start:null,last:null};
-  var m=bmTwoFingerMetrics();
-  bmTwoFinger.start=m;bmTwoFinger.last=m;
-  camAnim=null; /* camera gesture now, not after the fly-in */
-  bmEmptyDown=null; /* not a tap: never deselect on release */
-}
-function bmTwoFingerMove(e){
-  if(!bmTwoFinger
-    ||bmTwoFinger.ids.indexOf(String(e.pointerId))<0)return false;
-  var m=bmTwoFingerMetrics();if(!m)return true;
-  var g=bmTwoFinger,last=g.last;
-  if(!g.mode){
-    var ratios=[
-      ['pan',Math.hypot(m.cx-g.start.cx,m.cy-g.start.cy)/12],
-      ['pinch',Math.abs(m.dist-g.start.dist)/8],
-      ['twist',bmTopDown?0
-        :Math.abs(bmAngleDelta(g.start.angle,m.angle))*g.start.dist/16]
-    ];
-    var best=null,bestRatio=1;
-    ratios.forEach(function(r){
-      if(r[1]>=bestRatio){best=r[0];bestRatio=r[1];}
-    });
-    if(best)g.mode=best;
-  }
-  if(g.mode==='pan'){
-    /* same ground-plane pan as OrbitControls: drag right/down and
-       the scene follows the fingers, target moves the other way */
-    var offset=camera.position.clone().sub(controls.target);
-    var scale=2*offset.length()*Math.tan(camera.fov*Math.PI/360)
-      /(renderer.domElement.clientHeight||innerHeight)
-      *controls.panSpeed;
-    var right=new THREE.Vector3()
-      .setFromMatrixColumn(camera.matrix,0);
-    var upGround=new THREE.Vector3().crossVectors(camera.up,right);
-    var move=new THREE.Vector3()
-      .addScaledVector(right,-(m.cx-last.cx)*scale)
-      .addScaledVector(upGround,(m.cy-last.cy)*scale);
-    camera.position.add(move);controls.target.add(move);
-  }else if(g.mode==='pinch'){
-    var off=camera.position.clone().sub(controls.target);
-    var d=off.length()
-      *Math.pow(last.dist/m.dist,controls.zoomSpeed||1);
-    d=Math.max(controls.minDistance,
-      Math.min(controls.maxDistance,d));
-    camera.position.copy(controls.target).add(off.setLength(d));
-  }else if(g.mode==='twist'){
-    /* fingers clockwise on screen = scene rotates clockwise =
-       camera swings the other way round the target */
-    var off2=camera.position.clone().sub(controls.target);
-    off2.applyAxisAngle(new THREE.Vector3(0,1,0),
-      bmAngleDelta(last.angle,m.angle));
-    camera.position.copy(controls.target).add(off2);
-  }
-  g.last=m;
-  return true;
-}
 function bmCarriedFor(item){
   var carried=[];
   if(item.kind!=='room')return carried;
@@ -7287,7 +7208,7 @@ function bmDragChanged(){
 var bmRightDown=null; /* desktop right-click vs right-drag orbit */
 var bmActivePointers={}; /* canvas pointers currently down, by id:
    {x,y,type}; a second one always means the two-finger camera
-   gesture (pan/pinch/twist), never a new piece/ghost drag */
+   gesture (pan/pinch), never a new piece/ghost drag */
 function bmEndDrag(){
   document.body.classList.remove('bm-dragging');
   if(!bmDrag)return;
@@ -7303,7 +7224,7 @@ container.addEventListener('contextmenu',function(e){
   if(bmOpen)e.preventDefault(); /* right-drag pans (desktop camera layer) */
 });
 container.addEventListener('pointerdown',function(e){
-  if(!bmOpen)return;
+  if(!bmOpen||e.target!==renderer.domElement)return;
   if(e.button!==undefined&&e.button>0){
     /* right/middle/Shift+left pan is intercepted earlier by the
        desktop camera layer (short right-click still cancels /
@@ -7320,14 +7241,14 @@ container.addEventListener('pointerdown',function(e){
   if(secondPointer){
     /* second finger mid-gesture: cancel any piece/ghost drag and
        hand both fingers to the two-finger camera (parallel drag
-       pans, pinch zooms, twist orbits), even if this finger landed
+       pans, pinch zooms), even if this finger landed
        on the ghost itself; a third finger cancels the gesture */
     if(bmGhostDrag){
       bmGhostDrag=null;controls.enabled=true;
       document.body.classList.remove('bm-dragging');
     }
     if(bmDrag)bmEndDrag();
-    bmTwoFingerStart();
+    bmEmptyDown=null;
     return;
   }
   if(bmGhost){
@@ -7350,7 +7271,7 @@ container.addEventListener('pointerdown',function(e){
       return;
     }
     if(bmGhostDrag){ /* second finger: hand both to the camera —
-       this upgrades to the two-finger camera (pan/pinch/twist);
+       this upgrades to the two-finger camera (pan/pinch);
        the ghost stays put */
       bmGhostDrag=null;controls.enabled=true;
       document.body.classList.remove('bm-dragging');
@@ -7369,10 +7290,10 @@ container.addEventListener('pointerdown',function(e){
       onGhost=!!doorPick||bmGhostHit(e);
     }else onGhost=bmGhostHit(e);
     if(!onGhost){
-      bmTouchMode(false);camAnim=null; /* orbit now, not after fly-in */
+      camAnim=null; /* orbit now, not after fly-in */
       return; /* OrbitControls orbits; ghost untouched */
     }
-    bmTouchMode(true);
+
     e.preventDefault();
     if(e.pointerType==='mouse'||e.pointerType==='pen')
       controls.enabled=false;
@@ -7386,15 +7307,15 @@ container.addEventListener('pointerdown',function(e){
     return;
   }
   if(bmDrag){bmEndDrag();return;} /* second finger: hand both to
-     the camera (pan/pinch/twist), piece stays where it is */
+     the camera (pan/pinch), piece stays where it is */
   var pick=bmPick(e);
-  if(!pick||!pick.item){
-    bmEmptyDown=[e.clientX,e.clientY];
-    bmTouchMode(false);camAnim=null;
+  if(!editDrag(pick,bmSelectedId,bmIsFloorKind,e.altKey)){
+    bmEmptyDown=[e.clientX,e.clientY,pick?.item?.id??null,e.pointerId];
+    camAnim=null;
     return; /* empty background: one finger / left-drag orbits the
                camera; a tap (barely moved) still deselects */
   }
-  bmTouchMode(true); /* this finger drags the piece, not the camera */
+   /* this finger drags the piece, not the camera */
   e.preventDefault();
   if(e.pointerType==='mouse'||e.pointerType==='pen')e.stopPropagation();
   var item=pick.item;
@@ -7402,8 +7323,8 @@ container.addEventListener('pointerdown',function(e){
   bmSyncSelection();bmRenderSel();
   var floor=bmFloorPoint(e);
   if(!floor)return;
-  /* touch: bmTouchMode(true) set ONE=null for this finger, so it
-     drags the piece while a second finger can still pan/pinch/twist the
+  /* touch: the camera owns no drag for this finger, so it
+     drags the piece while a second finger can still pan/pinch the
      camera; mouse/pen: disable so left-drag moves, not orbits */
   if(e.pointerType==='mouse'||e.pointerType==='pen')
     controls.enabled=false;
@@ -7417,11 +7338,9 @@ container.addEventListener('pointerdown',function(e){
       carried:carried0.map(function(c){return{x:c.item.x,z:c.item.z};})}};
 },true);
 window.addEventListener('pointermove',function(e){
-  var tracked=bmActivePointers[e.pointerId];
-  if(tracked){tracked.x=e.clientX;tracked.y=e.clientY;}
-  /* two-finger camera wins over every drag/hover path: the piece or
-     ghost being placed never moves while panning/zooming/twisting */
-  if(bmOpen&&bmTwoFingerMove(e))return;
+  if(bmEmptyDown&&bmEmptyDown[3]===e.pointerId&&
+      Math.hypot(e.clientX-bmEmptyDown[0],e.clientY-bmEmptyDown[1])>6)bmEmptyDown=null;
+  if(e.pointerType==='touch'&&touch.mode==='hold')return;
   if(bmOpen&&bmGhost){
     if(bmGhostDrag&&bmGhostDrag.pointerId===e.pointerId){
       var gdx=e.clientX-bmGhostDrag.px,gdy=e.clientY-bmGhostDrag.py;
@@ -7534,14 +7453,8 @@ window.addEventListener('pointermove',function(e){
 });
 window.addEventListener('pointerup',function(e){
   delete bmActivePointers[e.pointerId];
-  if(bmTwoFinger
-    &&bmTwoFinger.ids.indexOf(String(e.pointerId))>=0){
-    /* one finger lifted: gesture over. The finger still down does
-       nothing until it lifts too (OrbitControls state is NONE after
-       a two-finger gesture), so nothing jumps or resumes a drag. */
-    bmTwoFinger=null;
-    if(bmGhost)bmGhostRefresh(); /* validity re-checked at the new
-       angle; the ghost itself never moved */
+  if(e.pointerType==='touch'&&touch.mode==='hold'){
+    if(bmGhost)bmGhostRefresh();
     return;
   }
   if(e.button===2&&bmRightDown){
@@ -7567,19 +7480,19 @@ window.addEventListener('pointerup',function(e){
   if(bmOpen&&bmGhost&&e.target===renderer.domElement)
     bmGhostRefresh(); /* empty-background orbit / pinch ended */
   if(bmDrag&&e.pointerId===bmDrag.pointerId)bmEndDrag();
-  else if(bmOpen&&bmEmptyDown){
+  else if(bmOpen&&bmEmptyDown&&bmEmptyDown[3]===e.pointerId){
     var dx=e.clientX-bmEmptyDown[0],dy=e.clientY-bmEmptyDown[1];
+    const tapped=bmEmptyDown[2];
     bmEmptyDown=null;
-    if(dx*dx+dy*dy<=36&&bmSelectedId){ /* tap empty floor: deselect */
-      bmSelectedId=null;bmSyncSelection();bmRenderSel();
+    if(dx*dx+dy*dy<=36){
+      bmSelectedId=tapped;
+      if(tapped!==null){bmSelCollapsed=false;bmCatSetOpen(false);}
+      bmSyncSelection();bmRenderSel();
     }
   }
 });
 window.addEventListener('pointercancel',function(e){
   delete bmActivePointers[e.pointerId];
-  if(bmTwoFinger
-    &&bmTwoFinger.ids.indexOf(String(e.pointerId))>=0)
-    bmTwoFinger=null;
   if(bmDrag&&e.pointerId===bmDrag.pointerId)bmEndDrag();
   if(bmGhostDrag&&e.pointerId===bmGhostDrag.pointerId){
     bmGhostDrag=null;controls.enabled=true;
@@ -7953,7 +7866,7 @@ function bmSetTopDown(on){
 }
 function bmSetOpen(open){
   bmOpen=open;
-  bmKeysDown={};bmRightDown=null;bmActivePointers={};bmTwoFinger=null;
+  bmKeysDown={};bmRightDown=null;bmActivePointers={};touch.reset();
   document.body.classList.remove('bm-dragging');
   bmCatSetOpen(false);bmSelCollapsed=false;
   document.body.classList.toggle('building',open);
@@ -7962,11 +7875,7 @@ function bmSetOpen(open){
   if(open){
     stopFollow();panel.classList.remove('open');
     controls.maxDistance=190; /* zoom right out over the 140m map */
-    /* touch: drag a piece/ghost itself to move it, drag empty
-       background to orbit, two fingers pan/pinch/twist via
-       bmTwoFinger* (TWO=null so OrbitControls stays out of it).
-       bmTouchMode re-picks ONE per gesture at pointerdown. */
-    controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:null};
+    controls.touches={ONE:null,TWO:null};
     bmEnsureThumbs();
     var portrait=innerHeight>innerWidth;
     var landscapePhone=!portrait&&innerHeight<=520;
@@ -7977,7 +7886,7 @@ function bmSetOpen(open){
     bmRenderSel();bmUpdateSaveLine();bmSyncHistoryBtns();
   }else{
     bmGhostEnd();bmEndDrag();bmSelectedId=null;controls.maxDistance=80;
-    controls.touches={ONE:THREE.TOUCH.PAN,TWO:THREE.TOUCH.DOLLY_ROTATE};
+    controls.touches={ONE:null,TWO:null};
     if(bmTopDown)bmSetTopDown(false);
     bmPrePlanCam=null;
     flyTo('all'); /* back to the exact reference panorama angle */
@@ -8268,7 +8177,7 @@ window.__officeBuildState=function(){
     redoDepth:bmRedoStack.length,
     recent:bmRecent.slice(),favs:bmFavs.slice(),
     touches:{one:controls.touches.ONE,two:controls.touches.TWO},
-    twoFinger:bmTwoFinger?bmTwoFinger.mode:null,
+    twoFinger:touch.mode,
     savedAt:bmSavedAt,cell:BM_CELL,items:bmClone(bmItems),
     plate:{w:PLATE_W,d:PLATE_D,cols:PLATE_W/BM_CELL,rows:PLATE_D/BM_CELL,
       cells:(PLATE_W/BM_CELL)*(PLATE_D/BM_CELL)},
@@ -8469,6 +8378,7 @@ function canvasHasPixels(canvas,g){
   }catch(e){return true;}
 }
 function normalizeCharacterTextureImage(tex){
+  if(tex.isDataTexture)return "rgba";
   var img=tex.image;
   if(!img)return'none';
   /* On a software renderer (audit/headless) sampling large
@@ -8543,7 +8453,7 @@ function forceCharacterTextureUpload(textures){
         ||(tex.image&&Math.max(tex.image.width||0,tex.image.height||0)>2048))
         ?1:8);
     tex.flipY=false;
-    tex.dispose();
+    if(!tex.isDataTexture)tex.dispose();
     tex.needsUpdate=true;
     try{renderer.initTexture(tex);}catch(e){}
   });
@@ -8583,8 +8493,8 @@ function prepareCharacterTextures(model,who){
   return Promise.race([decoded,timeout]).then(function(){
     forceCharacterTextureUpload(found.textures);
     found.materials.forEach(function(m){m.needsUpdate=true;});
-    setTimeout(function(){forceCharacterTextureUpload(found.textures);},700);
-    setTimeout(function(){forceCharacterTextureUpload(found.textures);},2500);
+    setTimeout(function(){if(!who||charTexRegistry[who]?.textures===found.textures)forceCharacterTextureUpload(found.textures);},700);
+    setTimeout(function(){if(!who||charTexRegistry[who]?.textures===found.textures)forceCharacterTextureUpload(found.textures);},2500);
     return{count:found.textures.length,kinds:kinds,
       materials:found.materials.length,locked:lock.locked,
       lockSkipped:lock.skipped,
@@ -9021,11 +8931,11 @@ async function rigVivySkeleton(model){
 }
 /* VIVY-SKELETON-END */
 
-function installCharacterGlb(who,gltf){
+function installCharacterGlb(who,gltf,look=who){
   if(!gltf||!gltf.scene)throw new Error('GLB 入面冇場景');
-  return prepareCharacterTextures(gltf.scene,who).then(async function(texInfo){
+  return ensureBaseMaps(THREE,gltf,look).then(()=>prepareCharacterTextures(gltf.scene,who)).then(async function(texInfo){
     var rig=null;
-    if(who==='vivy')rig=await rigVivySkeleton(gltf.scene);
+    if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene);
     installCharacterGlbReady(who,gltf,texInfo,rig);
   });
 }
@@ -9076,15 +8986,27 @@ function installCharacterGlbReady(who,gltf,texInfo,rig){
     }
   }
   if(state.mixer)state.mixer.stopAllAction();
-  if(state.model)holder.remove(state.model);
+  if(state.model){
+    const old=new Set();
+    state.model.traverse(n=>{
+      if(!n.isMesh)return;
+      old.add(n);n.geometry.dispose();n.skeleton?.dispose();
+      [n.material].flat().forEach(m=>{
+        Object.values(m).forEach(tex=>{if(tex?.isTexture)tex.dispose()});
+        m.dispose();
+      });
+    });
+    clickables=clickables.filter(m=>!old.has(m));
+    holder.remove(state.model);
+  }
   holder.add(wrapper);
   holder.visible=true;
   holder.position.y=0;holder.rotation.set(0,0,0);
   state.model=wrapper;state.mixer=mixer;state.actions=actions;
   state.texInfo=texInfo||null;
-  state.upperArmR=model.getObjectByName('upperArm_R');
-  state.foreArmR=model.getObjectByName('foreArm_R');
-  state.handR=model.getObjectByName('hand_R');
+  state.upperArmR=model.getObjectByName('upperArm_R')||model.getObjectByName('office_armR');
+  state.foreArmR=model.getObjectByName('foreArm_R')||model.getObjectByName('office_elbowR');
+  state.handR=model.getObjectByName('hand_R')||model.getObjectByName('office_handR');
   state.current=null;state.currentAction=null;state.hasClips=clips.length>0;
   state.bones=rig?rig.bones:null;
   state.rigStats=rig?rig.stats:null;
@@ -9402,6 +9324,7 @@ async function decodeEmbeddedGlbBytes(who,entry,b64Chunks,quiet){
   });
 }
 function loadCharacterGlb(who,isRetry){
+  const look=looks.chosen[who];
   charLoad[who]='loading';charLoadError[who]='';refreshCharLoadUi();
   if(window.__officeLoader&&window.__officeLoader.msg)
     window.__officeLoader.msg('載入緊 '+(CHAR_LOAD_LABEL[who]||who)+' 模型…');
@@ -9424,7 +9347,7 @@ function loadCharacterGlb(who,isRetry){
   }
   function install(gltf){
     Promise.resolve()
-      .then(function(){return installCharacterGlb(who,gltf);})
+      .then(function(){return installLook(who,look,gltf);})
       .then(function(){reportTextures(who);done(true);})
       .catch(function(e){
         console.warn(who+' model: '+((e&&e.message)||e));done(false,e);
@@ -9432,7 +9355,7 @@ function loadCharacterGlb(who,isRetry){
   }
   if(!THREE.GLTFLoader){done(false,new Error('GLTFLoader 未載入'));
     return settledPromise;}
-  decodeEmbeddedGlb(who).then(function(buffer){
+  readLook(look).then(function(buffer){
     new THREE.GLTFLoader().parse(buffer,'',install,function(e){
       done(false,e instanceof Error?e
         :new Error(String((e&&e.message)||e||who+' GLB parse 失敗')));
@@ -9464,7 +9387,7 @@ async function loadCharactersSequentially(isRetry){
      her turn comes (decodeEmbeddedGlb returns the same promise);
      the catch here only prevents an unhandled rejection if the
      user never reaches her turn. */
-  loadVivyGlbBuffer().catch(function(){});
+  if(Object.values(looks.chosen).includes('vivy'))loadVivyGlbBuffer().catch(function(){});
   for(var i=0;i<3;i++){
     var who=['ceo','coo','vivy'][i];
     if(isRetry&&charLoad[who]==='loaded')continue;
@@ -9481,6 +9404,65 @@ function retryCharacterGlbs(){
 if(glbRetryBtn)glbRetryBtn.addEventListener('click',retryCharacterGlbs);
 var charErrorRetry=document.getElementById('charErrorRetry');
 if(charErrorRetry)charErrorRetry.addEventListener('click',retryCharacterGlbs);
+async function readLook(id){
+  if(['ceo','coo','vivy'].includes(id))return decodeEmbeddedGlb(id);
+  const payload=await api.getOfficeLook({id});
+  return decodeEmbeddedGlbBytes(id,payload,[payload.chunk],true);
+}
+function speechName(anchor){
+  return anchor===vivyRoot?charName('vivy')+' · CCO':anchor===cooRoot?charName('coo')+' · COO':charName('ceo')+' · CEO';
+}
+function refreshIdentity(){
+  for(const who of ['ceo','coo','vivy']){
+    const button=document.querySelector('#charDock button[data-char="'+who+'"]');
+    const label=charName(who),title=label+' · '+(who==='vivy'?'CCO':who.toUpperCase());
+    if(button){
+      button.title=title;button.setAttribute('aria-label',title);
+      if(button.nextElementSibling)button.nextElementSibling.textContent=label;
+    }
+    const head=document.querySelector('.personRow[data-who="'+who+'"] .pHead b');
+    if(head)head.textContent=label;
+  }
+  for(const [id,plate,sign,color] of [['ceo',ceoPlate,ceoSign,'#e8a83c'],['coo',leoPlate,leoSign,'#5da8d8']]){
+    plate.userData.redraw(charName(id),id.toUpperCase(),color);
+    sign.userData.redraw(charName(id),id.toUpperCase(),color);
+  }
+  el('bubbleWho').textContent=speechName(bubbleAnchor);renderFollow();
+}
+const activeLook={},switching=new Set();
+async function installLook(who,id,gltf){
+  if(id==='vroid'||gltf.parser?.json?.extensions?.VRM)gltf.scene.rotation.y=Math.PI;
+  const previous=charTexRegistry[who];
+  try{await installCharacterGlb(who,gltf,id);}
+  catch(error){charTexRegistry[who]=previous;throw error;}
+  activeLook[who]=id;
+}
+async function changeLook(who,id,commit,file){
+  const note=el('lookNote');
+  if(charLoad[who]==='loading'||switching.has(who)){note.textContent='角色載入中，請稍後再試。';return;}
+  if(!file&&activeLook[who]===id){commit();return;}
+  switching.add(who);
+  try{
+    note.textContent='正在載入造型…';
+    if(file&&file.size>80*1024*1024)throw Error('檔案超過 80 MB');
+    const bytes=file?await file.arrayBuffer():await readLook(id);
+    const gltf=await new THREE.GLTFLoader().parseAsync(bytes,'');
+    const report=file&&el('rigAuto').checked?fitAvatar(THREE,gltf):'本機預覽';
+    await installLook(who,id,gltf);
+    charLoad[who]='loaded';charLoadError[who]='';refreshCharLoadUi();
+    if(file)note.textContent=report;else commit();
+    reportTextures(who);
+  }catch(err){note.textContent='未能切換造型。'+err.message;}
+  finally{switching.delete(who);}
+}
+looks.bind(changeLook,refreshIdentity);
+el('glbBtnPanel').onclick=()=>el('glbFile').click();
+el('glbFile').onchange=e=>{
+  const file=e.target.files[0];
+  if(file)changeLook(el('rigTarget').value,'preview',null,file);
+  e.target.value='';
+};
+
 refreshCharLoadUi();
 loadCharactersSequentially(false);
 window.__officeCharDebug=function(){
@@ -9563,6 +9545,7 @@ function applyDoorReach(state,a){
   }
 }
 function updateCeoGlb(dt,t){
+  if(ceoGlb.bones)return updateVivyGlb(dt,t,ceoGlb,ceoGlbHolder,actors.ceo,waveUntil);
   if(!ceoGlb.model)return;
   if(ceoGlb.mixer)ceoGlb.mixer.update(dt);
   applyDoorReach(ceoGlb,actors.ceo);
@@ -9577,6 +9560,10 @@ function updateCeoGlb(dt,t){
   ceoGlbHolder.position.y+=(lift-ceoGlbHolder.position.y)*Math.min(1,dt*6);
 }
 function updateGlb(dt,t){
+  if(glbState.bones){
+    leoQuota.position.y+=(2.28-0.62*(actors.coo.sitBlend||0)-leoQuota.position.y)*Math.min(1,dt*6);
+    return updateVivyGlb(dt,t,glbState,glbHolder,actors.coo,cooWaveUntil);
+  }
   if(!glbState.model)return;
   if(glbState.mixer)glbState.mixer.update(dt);
   applyDoorReach(glbState,actors.coo);
@@ -9611,32 +9598,45 @@ function updateGlb(dt,t){
    by rotating her real 19 bones (vivyPoseAngles). The holder only
    carries root height (walk bob / sit sink); it never leans, rocks
    or sways as a whole model. */
-function updateVivyGlb(dt,t){
-  if(!vivyGlb.model||!vivyGlb.bones)return;
+function updateVivyGlb(dt,t,state,holder,actor,until){
+  if(!state)return updateVivyGlb(dt,t,vivyGlb,vivyGlbHolder,actors.vivy,vivyWaveUntil);
+  if(!state.model)return;
+  if(!state.bones){
+    if(!state.mixer)return;
+    state.mixer.update(dt);applyDoorReach(state,actor);
+    const a=state.actions;
+    const next=(performance.now()<until&&a.wave)||(actor.moving&&a.walk)||
+      ((actor.sitBlend||0)>.4&&a.desk)||a.idle;
+    if(next&&state.currentAction!==next){
+      state.currentAction?.fadeOut(.22);next.reset().fadeIn(.22).play();state.currentAction=next;
+    }
+    holder.position.y+=((actor.seatLift||0)*(actor.sitBlend||0)-holder.position.y)*Math.min(1,dt*6);
+    return;
+  }
   if(!updateVivyGlb._euler){
     updateVivyGlb._euler=new THREE.Euler();
     updateVivyGlb._quat=new THREE.Quaternion();
   }
-  var a=actors.vivy;
+  var a=actor;
   var pose=vivyPoseAngles({
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
     seatLift:a.seatLift||0,phase:a.phase||0,t:t,reduced:reduced,
-    waving:performance.now()<vivyWaveUntil,
+    waving:performance.now()<until,
     doorReach:a.doorReach||0});
   var k=Math.min(1,dt*(a.moving?14:8));
   /* Slerp quaternions, never lerp Euler components: sit poses use
      large foreArm y rotations, and component-wise lerp between
      hang and lap swung the forearm through a twisted path. */
   Object.keys(pose.angles).forEach(function(name){
-    var bone=vivyGlb.bones[name];if(!bone)return;
+    var bone=state.bones[name];if(!bone)return;
     var target=pose.angles[name];
     updateVivyGlb._euler.set(target[0],target[1],target[2]);
     updateVivyGlb._quat.setFromEuler(updateVivyGlb._euler);
     bone.quaternion.slerp(updateVivyGlb._quat,k);
   });
-  vivyGlbHolder.position.y+=(pose.rootY-vivyGlbHolder.position.y)*k;
-  vivyGlbHolder.rotation.set(0,0,0);
+  holder.position.y+=(pose.rootY-holder.position.y)*k;
+  holder.rotation.set(0,0,0);
 }
 
 
@@ -10666,6 +10666,14 @@ function updateRoutine(dt,t){
 /* click a character / place: wave, burst, camera — never canned
    speech (dialogue only via the say API) */
 var ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+guestLayer(THREE,scene,bmGroundY);
+const placeGuest=dashboard(api,controls,()=>{
+  for(const [key,bar] of [['ceo',ceoQuota],['coo',leoQuota],['vivy',vivyQuota]]){
+    bar.userData.refreshColor();
+    const val=bar.userData.getQuota();
+    if(val!=null)el(key+'QuotaVal').style.color=selectedColor(val);
+  }
+},bmFloorPoint);
 var downPos=null,downTime=0;
 renderer.domElement.addEventListener('pointerdown',function(e){
   if(bmOpen)return; /* build mode: pointer edits the scene */
@@ -10693,7 +10701,7 @@ renderer.domElement.addEventListener('pointerup',function(e){
   pointer.set(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);
   ray.setFromCamera(pointer,camera);
   var hits=ray.intersectObjects(clickables,false);
-  if(!hits.length)return;
+  if(!hits.length){placeGuest(e);return;}
   var action=hits[0].object.userData.action;
   if(action==='ceo'){
     waveUntil=performance.now()+1600;
@@ -10955,8 +10963,7 @@ window.addEventListener('orientationchange',function(){
 });
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(function(){
   boardTex.redraw();whiteboard.redraw();
-  ceoSign.userData.redraw('高速ババア','CEO','#e8a83c');
-  leoSign.userData.redraw('Leo 嘅 Muse','COO','#5da8d8');
+  refreshIdentity();
 });
 
 }

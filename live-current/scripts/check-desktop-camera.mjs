@@ -115,8 +115,8 @@ check("wheel handler non-passive + preventDefault (no page scroll)",
   && /addEventListener\('wheel'[\s\S]{0,400}e\.preventDefault\(\)/.test(src));
 check("mouse-only layer (touch untouched)",
   src.includes("e.pointerType!=='mouse'"));
-check("touch mapping preserved",
-  src.includes("controls.touches={ONE:THREE.TOUCH.PAN,TWO:THREE.TOUCH.DOLLY_ROTATE}"));
+check("touch handled only by touchCamera",
+  src.includes("controls.touches={ONE:null,TWO:null}") && src.includes("touch.start(e,") && src.includes("touch.move(e)"));
 check("mouseButtons pan fallback mapping",
   src.includes("MIDDLE:THREE.MOUSE.PAN,RIGHT:THREE.MOUSE.PAN"));
 check("panorama preset preserved (flyTo all southeast)",

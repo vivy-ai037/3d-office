@@ -12,6 +12,8 @@ import { api } from "./api";
 import { OFFICE_MARKUP } from "./office/markup";
 import { initOffice } from "./office/scene";
 import "./office/office.css";
+import "./office/responsive.css";
+import {useOfficeExtras} from "./useOfficeExtras";
 
 // Vivy's GLB (1,822,340 bytes; 1024 JPEG textures like CEO/COO,
 // owner decision 2026-12-30 — the 4096 original, 28,783,868 bytes,
@@ -372,7 +374,7 @@ export function App() {
 
     try {
       window.__officeLoader?.msg("建立緊場景…");
-      initOffice();
+      initOffice(api);
     } catch (err) {
       window.__officeLoader?.hide();
       const box = document.getElementById("err");
@@ -393,6 +395,7 @@ export function App() {
     return () => clearInterval(beat);
   }, [queryClient]);
 
+  useOfficeExtras();
   return <OfficeHud />;
 }
 

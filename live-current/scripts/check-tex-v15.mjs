@@ -56,7 +56,7 @@ for (const who of ["ceo", "coo"]) {
 
 // 2/3. Extract tex helpers and run them against stubs.
 const start = src.indexOf("var TEX_SLOTS=");
-const end = src.indexOf("function installCharacterGlb(who,gltf){");
+const end = src.indexOf("function installCharacterGlb(who,gltf,look=who){");
 if (start < 0 || end < 0 || end <= start)
   throw new Error("tex helpers not found in scene.ts");
 const body = src.slice(start, end);

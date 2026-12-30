@@ -159,7 +159,7 @@ console.log(`sit-desk upperArm z L=${deg(sit.angles.upperArm_L[2])}deg foreArm z
 check("sit arms inward/forward, not horizontal",
   sit.angles.upperArm_L[2] > 0.34 && sit.angles.upperArm_L[2] < 0.42
   && sit.angles.foreArm_L[1] > 2.2
-  && sofaPose.angles.upperArm_L[2] > 0.34 && sofaPose.angles.upperArm_L[2] < 0.42
+  && sofaPose.angles.upperArm_L[2] > 0.48 && sofaPose.angles.upperArm_L[2] < 0.56
   && sofaPose.angles.foreArm_L[1] > 2.4);
 const wavePose = vivyPoseAngles({ waving: true, t: 0.3 });
 console.log(`wave upperArm_R z=${deg(wavePose.angles.upperArm_R[2])}deg foreArm_R z=${deg(wavePose.angles.foreArm_R[2])}deg left upperArm z=${deg(wavePose.angles.upperArm_L[2])}deg foreArm z=${deg(wavePose.angles.foreArm_L[2])}deg`);
@@ -291,9 +291,9 @@ const u0 = src.indexOf("function updateVivyGlb");
 const u1 = src.indexOf("\n}\n", u0);
 const updateFn = src.slice(u0, u1);
 check("updateVivyGlb poses bones, never leans holder",
-  updateFn.includes("vivyGlb.bones") && updateFn.includes("bone.quaternion.slerp")
-  && !/vivyGlbHolder\.rotation\.[xz]\s*[+\-]?=/.test(updateFn)
-  && updateFn.includes("vivyGlbHolder.rotation.set(0,0,0)"));
+  updateFn.includes("state.bones") && updateFn.includes("bone.quaternion.slerp")
+  && !/holder\.rotation\.[xz]\s*[+\-]?=/.test(updateFn)
+  && updateFn.includes("holder.rotation.set(0,0,0)"));
 check("no no-rig badge / procedural claim left",
   !src.includes("no-rig") && !src.includes("procedural:true"));
 

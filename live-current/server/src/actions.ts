@@ -1,3 +1,4 @@
+import {extensions} from "./extensions";
 // Server state for the 3D Office: quota bars, working/idle status, the
 // shared task board and presence. Mutations push to every open page over
 // the host's realtime (WebSocket) channel via targeted query invalidation
@@ -796,6 +797,7 @@ async function upsertPerson(
 }
 
 export const Actions = {
+  ...extensions,
   getVivyGlbChunk: defineAction({
     description:
       "Returns one 6MB slice of Vivy's embedded GLB (gzip+base64, 1,822,340 bytes with 1024 JPEG textures; one slice total) for the page to reassemble; used instead of an ./assets fetch, which fails in the sandboxed blob iframe.",

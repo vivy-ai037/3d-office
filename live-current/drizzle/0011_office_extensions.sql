@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS office_theme (
+  id INTEGER PRIMARY KEY NOT NULL,
+  low TEXT NOT NULL, mid TEXT NOT NULL, high TEXT NOT NULL, accent TEXT NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS office_visitors (
+  id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL,
+  name TEXT NOT NULL, color TEXT NOT NULL,
+  x REAL NOT NULL, z REAL NOT NULL, seen INTEGER NOT NULL
+);
