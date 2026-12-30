@@ -114,3 +114,6 @@ body:has(#panel.open) :is(#charDock,#zoomCtl){visibility:hidden}
 #wardrobe #applyLook{background:var(--office-accent);color:var(--office-contrast);border:0}
 #charDock b{max-width:min(104px,24vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #panel .pHead b:first-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#panel label:has(#assetLooks),#panel label:has(#floorBatch){display:flex;align-items:center;gap:10px;min-height:44px}
+#assetLooks,#floorBatch{width:22px;height:22px;accent-color:var(--office-accent)}
+#assetStats{min-height:44px}

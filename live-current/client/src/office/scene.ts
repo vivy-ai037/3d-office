@@ -64,6 +64,8 @@ import {touchCamera,editDrag} from './camera.js';
 import {dashboard, quotaColor as selectedColor} from './dashboard.js';
 import {guestLayer} from './guests.js';
 import {wardrobe} from './wardrobe.js';
+import {assetLibrary} from './assetLibrary.js';
+import {floorBatches} from './floorBatches.js';
 import {fitAvatar} from './autoRig.js';
 export function initOffice(api) {
 const looks=wardrobe({});
@@ -1301,6 +1303,10 @@ document.addEventListener('visibilitychange',function(){
    cells of 0.5m (3,456 cells), NE corner chamfered for the sea view,
    SW corner stepped back. Gross floor area ~837 m2. */
 var office=new THREE.Group();scene.add(office);
+const instanceFloors=floorBatches(THREE,office,bmIsFloorKind);
+const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>bmApplyToScene());
+let batchingEnabled=true;
+try{batchingEnabled=localStorage.getItem('office.batchFloors')!=='off'}catch{}
 var FW=PLATE_W,FD=PLATE_D,WH=4.2; /* overall plate w/d (m), slab-to-slab height */
 var PLATE=[[-18,-12],[13,-12],[18,-7],[18,12],[-13,12],[-13,9],[-18,9]];
 
@@ -3715,6 +3721,11 @@ function bmClamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
 function bmBuildAdded(item,opts){
   var preview=!!(opts&&opts.preview);
   var g=new THREE.Group(),w=item.w,d=item.d;
+  // Shared GLB geometry is never given to thumbnail/ghost disposal.
+  if(!preview){
+    const model=library.model(item);
+    if(model){g.add(model);return g;}
+  }
   if(item.kind==='room'){
     box(g,w,0.05,d,0xd8efe4,0,0.03,0,{cast:false,rough:0.95});
     function wall(len,x,z,ry){
@@ -5218,6 +5229,7 @@ window.__officeContactShadowDebug=function(){
     pool:contactShadowPool.length};
 };
 function bmApplyToScene(){
+  instanceFloors.clear();
   var seen={},wallGroups={};
   bmItems.forEach(function(item){
     if(item.exist){
@@ -5226,7 +5238,7 @@ function bmApplyToScene(){
       ecsSyncBuildItem(item,reg.group,reg);
     }else{
       seen[item.id]=true;
-      var sig=item.kind+'|'+item.w+'|'+item.d+'|'+item.label;
+      var sig=item.kind+'|'+item.w+'|'+item.d+'|'+item.label+'|'+library.key(item);
       var cur=bmAddedGroups[item.id];
       if(!cur||cur.sig!==sig){
         if(cur)office.remove(cur.group);
@@ -5277,6 +5289,8 @@ function bmApplyToScene(){
   Object.keys(bmAddedGroups).forEach(function(id){
     if(!seen[id]){office.remove(bmAddedGroups[id].group);delete bmAddedGroups[id];}
   });
+  instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!bmOpen);
+  library.refresh(bmItems);
   doorSyncFromLayout();
   bmSyncContactShadows();
   bmSyncHitPlanes();bmSyncSelection();bmSyncGridMode();
@@ -7866,6 +7880,7 @@ function bmSetTopDown(on){
 }
 function bmSetOpen(open){
   bmOpen=open;
+  instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!open);
   bmKeysDown={};bmRightDown=null;bmActivePointers={};touch.reset();
   document.body.classList.remove('bm-dragging');
   bmCatSetOpen(false);bmSelCollapsed=false;
@@ -10673,7 +10688,18 @@ const placeGuest=dashboard(api,controls,()=>{
     const val=bar.userData.getQuota();
     if(val!=null)el(key+'QuotaVal').style.color=selectedColor(val);
   }
-},bmFloorPoint);
+},bmFloorPoint,{
+  enableAssets:on=>library.setEnabled(on,bmItems),
+  setBatching:on=>{
+    batchingEnabled=on;
+    try{localStorage.setItem('office.batchFloors',on?'on':'off')}catch{}
+    instanceFloors.rebuild(bmItems,bmAddedGroups,on&&!bmOpen);
+  },
+  stats:()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
+    calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep})
+});
+window.__officeAssetDebug=()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
+  calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null});
 var downPos=null,downTime=0;
 renderer.domElement.addEventListener('pointerdown',function(e){
   if(bmOpen)return; /* build mode: pointer edits the scene */

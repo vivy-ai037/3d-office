@@ -2,7 +2,7 @@ export const defaults={low:'#e04b3a',mid:'#e7a421',high:'#57b84e',accent:'#15695
 export const palette={...defaults}
 export const quotaColor=pct=>pct<20?palette.low:pct<50?palette.mid:palette.high
 
-export function dashboard(api,controls,redraw,groundPoint){
+export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
   const get=id=>document.getElementById(id)
   const panel=get('panel'),toggle=get('boardToggle')
   toggle.textContent='選單'
@@ -20,6 +20,11 @@ export function dashboard(api,controls,redraw,groundPoint){
     <p id="guestNote" role="status">加入後輕點地面移動。離線約一分鐘後消失。</p>
     <h2>鏡頭</h2><label>旋轉速度 <input id="orbitSpeed" type="range" min="25" max="105" value="62"></label>
     <p>單指或滑鼠左鍵拖曳旋轉，雙指平移、捏合縮放。建造時拖地板或未選物件轉視角，點選家具後再拖可搬動，地板可用方向鍵或 Alt 拖動，俯視圖拖動平移。</p>
+    <h2>模型及效能</h2>
+    <label><input id="assetLooks" type="checkbox"> 使用額外 GLB 家具（本機）</label>
+    <label><input id="floorBatch" type="checkbox" checked> 合併地板渲染（遊覽模式）</label>
+    <button id="assetStats" type="button">查看渲染統計</button>
+    <p id="assetNote" role="status">原有場景及互動資料保持不變。</p>
     <h2>辦公室配色</h2>
     <div id="swatches"></div>
     <button id="publishColors">套用至全辦公室</button> <button id="resetColors">預覽預設</button>
@@ -43,6 +48,23 @@ export function dashboard(api,controls,redraw,groundPoint){
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&panel.classList.contains('open')){panel.classList.remove('open');toggle.focus()}
   })
+  if(performanceOptions){
+    const assets=get('assetLooks'),batch=get('floorBatch'),note=get('assetNote')
+    batch.checked=performanceOptions.stats().batchingEnabled
+    batch.onchange=()=>performanceOptions.setBatching(batch.checked)
+    assets.onchange=async()=>{
+      assets.disabled=true;note.textContent='載入模型中…'
+      try{
+        const r=await performanceOptions.enableAssets(assets.checked)
+        note.textContent=assets.checked?'已載入 '+r.loaded+' 款 / 失敗 '+r.failed+' 款，失敗保留原樣':'已恢復原有家具'
+      }catch{assets.checked=false;note.textContent='模型庫暫時無法連線，保留原有家具'}
+      finally{assets.disabled=false}
+    }
+    get('assetStats').onclick=()=>{
+      const s=performanceOptions.stats()
+      note.textContent='地板：'+s.sourceMeshes+' 個 mesh → '+s.instanceDraws+' 批次；已載入 '+s.cached+' 款；畫面 draw calls '+(s.calls??'未有')+'；畫質級別 '+s.qualityStep
+    }
+  }
   const speed=get('orbitSpeed')
   try{speed.value=localStorage.getItem('office.orbit')||'62'}catch{}
   controls.rotateSpeed=Number(speed.value)/100

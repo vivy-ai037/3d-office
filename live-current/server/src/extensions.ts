@@ -14,7 +14,23 @@ import {vivy1} from "./assets/vivy1-look";
 import {legacy} from "./assets/legacy-look";
 import {vroid} from "./assets/vroid-look";
 const looks={vivy1,legacy,vroid};
+import {furnitureCatalog,furniturePayloads} from "./assets/furniture";
 export const extensions = {
+  listOfficeAssets: defineAction({
+    description:"List optional static furniture models and footprint contracts.",
+    request:z.object({}),
+    response:z.object({assets:z.array(z.object({id:z.string(),kind:z.string(),label:z.string(),w:z.number(),d:z.number(),seatTop:z.number().nullable(),sha256:z.string(),bytes:z.number()}))}),
+    async handler(){return {assets:[...furnitureCatalog]};},
+  }),
+  getOfficeAsset: defineAction({
+    description:"Get a catalogued furniture GLB, compressed for Muse's embedded page.",
+    request:z.object({id:z.string().max(64)}),
+    response:z.object({bytes:z.number(),chunk:z.string()}),
+    async handler(_ctx,args){
+      if(!Object.hasOwn(furniturePayloads,args.id))throw new Error("Unknown furniture asset");
+      return furniturePayloads[args.id as keyof typeof furniturePayloads];
+    },
+  }),
   getOfficeLook: defineAction({
     description:"Load one optional wardrobe GLB only when selected.",
     request:z.object({id:z.enum(["vivy1","legacy","vroid"])}),
