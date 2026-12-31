@@ -169,3 +169,4 @@ export const visitors = sqliteTable("office_visitors", {
   z: real("z").notNull(),
   seen: integer("seen").notNull(),
 });
+

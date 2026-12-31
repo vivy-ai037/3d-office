@@ -24,3 +24,8 @@ Update 2026-12-31 night: six more items prepared, NOT in Live, pushed to GitHub 
 - wall-system/ — one wall geometry (wood-slat base 2.0x2.5x0.1m), styles are texture swaps only; door/window openings are parametric panel cut-outs. Prototype + check (16 PASS locally), not wired to renderer.
 - door-attach/ — LifeAfter-style doors: door/window attachments on an existing wall, wall auto-opens a hole, door leaf independent with existing animation; deleting the leaf restores the wall. Patch + check (27 PASS locally). Attachment render not yet GLB-textured.
 - floor-system/ — one floor tile geometry (2x2m), 11 styles are texture/tint swaps, world-space UV, per-style InstancedMesh grouping, legacy floor_* migration map. Prototype + check (15 PASS locally), not wired to renderer.
+
+Update 2026-12-31 late night: Live v69 (v68 + PR #14/#15 integration) is now synced into `live-current/` in this same PR, so the items above that entered Live are in `live-current/` code, not only patches. Two more items prepared, NOT in Live, merged to GitHub main first at Leo's request:
+
+- catalog-style-cards/ — every wall style (3) and floor style (11) as its own build-catalog card, no style picker in the selection panel; old 15 floor/wall kinds deleted, legacy scenes migrate on read. Patch against Live v69 + check (25 PASS locally). NOT in Live, real-device unverified.
+- intersects-frustum-fix/ — guard for Leo's local `A.intersectsFrustum is not a function` (mixed three versions; project pins three 0.160.0). Patch + check (9 PASS locally). NOT in Live. `live-current/package.json` now uses registry three/@types/three 0.160.0 exact and a local @hatch/space-sdk stub so `bun install` works outside Muse.

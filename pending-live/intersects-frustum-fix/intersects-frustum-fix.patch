@@ -1,0 +1,34 @@
+--- a/client/src/office/scene.ts	2026-12-31 14:20:42.951859984 +0000
++++ b/client/src/office/scene.ts	2026-12-31 14:20:42.992148286 +0000
+@@ -11322,6 +11322,23 @@
+   qualityPinned=true;
+   applyQualityStep(QUALITY_RATIO_CAPS.length-1);
+ }
++/* three version-drift guard (Leo local 2026-12-31): newer three
++   renderers call object.intersectsFrustum(frustum); objects built
++   by an older duplicate three copy (e.g. 0.160 addons/chunks mixed
++   with a newer renderer) lack it and crash the frame. Give any
++   scene object missing the method a correct fallback: geometry
++   objects defer to frustum.intersectsObject, groups/plain nodes
++   always pass. Pinning one three version remains the real fix. */
++function ensureFrustumCompat(root){
++  root.traverse(function(o){
++    if(typeof o.intersectsFrustum!=="function"){
++      o.intersectsFrustum=function(frustum){
++        if(!this.geometry||!frustum||!frustum.intersectsObject)return true;
++        return frustum.intersectsObject(this);
++      };
++    }
++  });
++}
+ function animate(now){
+   requestAnimationFrame(animate);
+   if(now&&now-__lastFrame<frameIntervalMs)return; /* ~30fps cap (slower on weak GPUs): plenty for a diorama, halves software-GL load */
+@@ -11435,6 +11452,7 @@
+ 
+     bmUpdateSpawnFlash();
+     clampCharacterHud();
++    ensureFrustumCompat(scene);
+     renderer.render(scene,camera);
+     if(!firstFrameDrawn){
+       firstFrameDrawn=true;

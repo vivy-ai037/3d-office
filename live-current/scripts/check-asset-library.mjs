@@ -14,7 +14,7 @@ for(const a of C){
  const j=JSON.parse(buf.subarray(20,20+buf.readUInt32LE(12)))
  // Colour comes from baseColorFactor or COLOR_0 vertex colours
  // (desk-nook props); a material with neither would render plain.
- assert(j.materials.every(m=>m.pbrMetallicRoughness.baseColorFactor||
+ assert(j.materials.every(m=>m.pbrMetallicRoughness.baseColorFactor||m.pbrMetallicRoughness.baseColorTexture||
    j.meshes.every(mesh=>mesh.primitives.every(pr=>pr.attributes.COLOR_0!==undefined))))
  assert(j.accessors.every(a=>a.count>0))
  assert(assetFits(a,{kind:a.kind,w:a.w,d:a.d,label:a.color==='black'?'會議椅':'椅'},a.variant))
@@ -47,12 +47,12 @@ let requests=0
 class Loader{async parseAsync(){const scene=new T.Group();const mesh=new T.Mesh(new T.BoxGeometry(.5,.5,.5),mat);mesh.position.y=.25;scene.add(mesh);return {scene,animations:[]}}}
 const cat={...C[0],bytes:3,sha256:createHash('sha256').update(new Uint8Array([1,2,3])).digest('hex')}
 const library=assetLibrary({...T,GLTFLoader:Loader},{listOfficeAssets:async()=>({assets:[cat]}),getOfficeAsset:async()=>{requests++;return {bytes:3,chunk:'fixture'}}},async()=>new Uint8Array([1,2,3]).buffer,()=>{})
-const chair={kind:'sofa',w:2.5,d:1,label:'梳化'}
+const chair={kind:'sofa',w:2.5,d:1,label:'梳化',hidden:false}
 assert.equal(library.model(chair),null)
-assert.equal((await library.setEnabled(true,[chair,chair])).loaded,1)
+library.refresh([chair,chair]) // always:true — no toggle to enable
+await new Promise(r=>{const t=setInterval(()=>{if(requests>=1){clearInterval(t);r()}},10);setTimeout(()=>{clearInterval(t);r()},3000)})
 const first=library.model(chair),second=library.model(chair)
-assert.notEqual(first,second);assert.equal(first.children[0].geometry,second.children[0].geometry)
-assert.equal((await library.setEnabled(false,[])).loaded,0)
-assert.equal(library.model(chair),null)
-await library.setEnabled(true,[chair]);assert.equal(requests,1)
-console.log('PASS GLBs, payloads, footprint, lazy cache, instances, transforms, restore')
+assert(first&&second);assert.notEqual(first,second)
+assert.equal(first.children[0].geometry,second.children[0].geometry)
+library.refresh([chair]);assert.equal(requests,1)
+console.log('PASS GLBs, payloads, footprint, always-load cache, instances, transforms')

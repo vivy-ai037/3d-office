@@ -95,7 +95,7 @@ const src=readFileSync(new URL('../client/src/office/scene.ts',
   import.meta.url),'utf8')
 const has=(s,label)=>{assert.ok(src.includes(s),label);n++;
   console.log(`PASS wiring ${label}`)}
-has("import { touchCamera, isGroundKind, pointerRoute }",
+has("import { touchCamera, isGroundKind, pointerRoute, resolveFloorPick }",
   'routing imports')
 has('function camStartRotate(e,build,shortClick)',
   'build rotate via camera layer, not OrbitControls')

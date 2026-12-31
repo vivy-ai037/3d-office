@@ -74,6 +74,31 @@ for (const d of VIVY_BONE_DEFS) {
   console.log(`joint ${d.name} (${j.x.toFixed(3)}, ${j.y.toFixed(3)}, ${j.z.toFixed(3)})`);
 }
 check("all joints inside GLB bounds", jointsIn);
+// Correct skeleton (Leo 套用 2026-12-31 對比圖): torso fractions
+// hips .44/spine .50/chest .565/neck .605/head .645 of bounds H
+// (head at skull base, not head centre .840), arms on the real
+// near-horizontal T-pose axis, legs pelvis/knee/ankle.
+{
+  const H = bounds.maxY - bounds.minY, W = bounds.maxX - bounds.minX;
+  const fy = n => (joints[n].y - bounds.minY) / H;
+  const fx = n => Math.abs(joints[n].x - (bounds.minX + bounds.maxX) / 2) / W;
+  const near = (v, t, tol = 0.01) => Math.abs(v - t) < tol;
+  console.log(`torso fy hips=${fy("hips").toFixed(3)} spine=${fy("spine").toFixed(3)} chest=${fy("chest").toFixed(3)} neck=${fy("neck").toFixed(3)} head=${fy("head").toFixed(3)}`);
+  console.log(`arm fx/fy shoulder=${fx("shoulder_R").toFixed(3)}/${fy("shoulder_R").toFixed(3)} upperArm=${fx("upperArm_R").toFixed(3)}/${fy("upperArm_R").toFixed(3)} foreArm=${fx("foreArm_R").toFixed(3)}/${fy("foreArm_R").toFixed(3)} hand=${fx("hand_R").toFixed(3)}/${fy("hand_R").toFixed(3)}`);
+  console.log(`leg fx/fy thigh=${fx("thigh_R").toFixed(3)}/${fy("thigh_R").toFixed(3)} shin=${fx("shin_R").toFixed(3)}/${fy("shin_R").toFixed(3)} foot=${fx("foot_R").toFixed(3)}/${fy("foot_R").toFixed(3)}`);
+  check("torso joints at corrected fractions (head skull base)",
+    near(fy("hips"), .44) && near(fy("spine"), .50) && near(fy("chest"), .565)
+    && near(fy("neck"), .605) && near(fy("head"), .645) && fy("head") < .70);
+  check("arm joints on near-horizontal T-pose axis",
+    near(fx("shoulder_R"), .07) && near(fx("upperArm_R"), .16)
+    && near(fx("foreArm_R"), .34) && near(fx("hand_R"), .47)
+    && fy("shoulder_R") > fy("upperArm_R") && fy("upperArm_R") > fy("foreArm_R")
+    && fy("foreArm_R") - fy("hand_R") < .01 && fy("hand_R") > .48 && fy("hand_R") < .52);
+  check("leg joints pelvis/knee/ankle",
+    near(fx("thigh_R"), .085) && near(fy("thigh_R"), .435)
+    && near(fx("shin_R"), .09) && near(fy("shin_R"), .185)
+    && near(fx("foot_R"), .095) && near(fy("foot_R"), .075));
+}
 
 // --- Skin weights over every real vertex ---
 let minSum = 1e9, maxSum = 0, maxInf = 0, totalInf = 0, badIndex = 0;
@@ -105,12 +130,12 @@ const walk = vivyPoseAngles({ moving: true, phase: Math.PI / 2, t: 0 });
 console.log(`walk thigh_L=${deg(walk.angles.thigh_L[0])}deg thigh_R=${deg(walk.angles.thigh_R[0])}deg shin_L=${deg(walk.angles.shin_L[0])}deg shin_R=${deg(walk.angles.shin_R[0])}deg upperArm_L=${deg(walk.angles.upperArm_L[0])}deg upperArm_R=${deg(walk.angles.upperArm_R[0])}deg rootY=${walk.rootY.toFixed(3)}`);
 check("walk thighs anti-phase", walk.angles.thigh_L[0] < -0.5 && walk.angles.thigh_R[0] > 0.5
   && Math.abs(walk.angles.thigh_L[0] + walk.angles.thigh_R[0]) < 1e-9);
-// COO walk swing is +-16deg (0.28rad) around the hang; Vivy upperArm
-// x carries the +0.16 bind-tilt compensation, so L=0.44 / R=-0.12 at
-// phase pi/2 and the swing amplitude (L-R)/2 is the COO 0.28.
+// COO walk swing is +-16deg (0.28rad) around the hang; corrected
+// bind is near-horizontal so upperArm x is the pure swing:
+// L=+0.28 / R=-0.28 at phase pi/2.
 check("walk arms anti-phase to legs (COO +-16deg swing)",
-  walk.angles.upperArm_L[0] > 0.4 && walk.angles.upperArm_R[0] < -0.05
-  && Math.abs((walk.angles.upperArm_L[0] - walk.angles.upperArm_R[0]) / 2 - 0.28) < 0.01);
+  Math.abs(walk.angles.upperArm_L[0] - 0.28) < 0.01
+  && Math.abs(walk.angles.upperArm_R[0] + 0.28) < 0.01);
 const walk2 = vivyPoseAngles({ moving: true, phase: Math.PI / 2 + 2.2, t: 0 });
 check("walk knee bends during swing", Math.max(walk.angles.shin_L[0], walk.angles.shin_R[0],
   walk2.angles.shin_L[0], walk2.angles.shin_R[0]) > 0.55,
@@ -129,13 +154,13 @@ const reachHalf = vivyPoseAngles({ t: 0, doorReach: 0.5 });
 const reach1 = vivyPoseAngles({ t: 0, doorReach: 1 });
 console.log(`door upperArm_R reach0=${deg(reach0.angles.upperArm_R[0])}deg reach0.5=${deg(reachHalf.angles.upperArm_R[0])}deg reach1=${deg(reach1.angles.upperArm_R[0])}deg foreArm_R=${deg(reach1.angles.foreArm_R[0])}deg shoulder_R=${deg(reach1.angles.shoulder_R[0])}deg`);
 check("door right arm reaches forward with doorReach",
-  reach1.angles.upperArm_R[0] < -0.6
+  reach1.angles.upperArm_R[0] < -0.7
   && reachHalf.angles.upperArm_R[0] < reach0.angles.upperArm_R[0]
   && reachHalf.angles.upperArm_R[0] > reach1.angles.upperArm_R[0]
-  && reach1.angles.foreArm_R[0] < -0.4);
+  && reach1.angles.foreArm_R[0] < -0.3);
 
 const wave = vivyPoseAngles({ waving: true, t: 0.3 });
-check("wave raises right arm bone", wave.angles.upperArm_R[2] > 2.4,
+check("wave raises right arm bone", wave.angles.upperArm_R[2] > 2.1,
   `upperArm_R rz=${deg(wave.angles.upperArm_R[2])}deg`);
 
 // --- Anti-T-pose (2026-12-30 owner report): bind pose arms reach
@@ -144,33 +169,34 @@ check("wave raises right arm bone", wave.angles.upperArm_R[2] > 2.4,
 // bind pose, and the real arm vertices must be owned by arm bones.
 const idle = vivyPoseAngles({ t: 0 });
 console.log(`idle upperArm z L=${deg(idle.angles.upperArm_L[2])}deg R=${deg(idle.angles.upperArm_R[2])}deg foreArm z L=${deg(idle.angles.foreArm_L[2])}deg R=${deg(idle.angles.foreArm_R[2])}deg`);
-// COO has no shoulder bone: Vivy shoulder stays neutral and the
-// upperArm z 0.13 alone lands the upper segment at COO's 16deg out.
-check("idle arms hang like COO (shoulder neutral, upper z 0.13)",
+// Corrected near-horizontal bind: hang is upperArm z 1.21 +
+// foreArm z 0.63 (FK upper 15.9deg / fore 17.1deg out below).
+check("idle arms hang like COO (shoulder neutral, z 1.21/0.63)",
   idle.angles.shoulder_L[2] === 0 && idle.angles.shoulder_R[2] === 0
-  && idle.angles.upperArm_L[2] > 0.1 && idle.angles.upperArm_L[2] < 0.16
-  && idle.angles.upperArm_R[2] < -0.1 && idle.angles.upperArm_R[2] > -0.16
-  && idle.angles.foreArm_L[2] > 0.95 && idle.angles.foreArm_R[2] < -0.95);
+  && idle.angles.upperArm_L[2] > 1.15 && idle.angles.upperArm_L[2] < 1.27
+  && idle.angles.upperArm_R[2] < -1.15 && idle.angles.upperArm_R[2] > -1.27
+  && idle.angles.foreArm_L[2] > 0.57 && idle.angles.foreArm_L[2] < 0.69
+  && idle.angles.foreArm_R[2] < -0.57);
 check("walk arms swing around the hang (z inward kept)",
-  walk.angles.upperArm_L[2] > 0.1 && walk.angles.upperArm_R[2] < -0.1
-  && walk.angles.foreArm_L[2] > 0.9 && walk.angles.foreArm_R[2] < -0.9);
+  walk.angles.upperArm_L[2] > 1.15 && walk.angles.upperArm_R[2] < -1.15
+  && walk.angles.foreArm_L[2] > 0.57 && walk.angles.foreArm_R[2] < -0.57);
 const sofaPose = vivyPoseAngles({ sitting: true, atDesk: false, t: 0 });
 console.log(`sit-desk upperArm z L=${deg(sit.angles.upperArm_L[2])}deg foreArm z L=${deg(sit.angles.foreArm_L[2])}deg sofa upperArm z L=${deg(sofaPose.angles.upperArm_L[2])}deg foreArm z L=${deg(sofaPose.angles.foreArm_L[2])}deg`);
 check("sit arms inward/forward, not horizontal",
-  sit.angles.upperArm_L[2] > 0.34 && sit.angles.upperArm_L[2] < 0.42
-  && sit.angles.foreArm_L[1] > 2.2
-  && sofaPose.angles.upperArm_L[2] > 0.48 && sofaPose.angles.upperArm_L[2] < 0.56
-  && sofaPose.angles.foreArm_L[1] > 2.4);
+  sit.angles.upperArm_L[2] > 1.29 && sit.angles.upperArm_L[2] < 1.41
+  && sit.angles.foreArm_L[1] > 1.7
+  && sofaPose.angles.upperArm_L[2] > 1.01 && sofaPose.angles.upperArm_L[2] < 1.13
+  && sofaPose.angles.foreArm_L[1] > 1.85);
 const wavePose = vivyPoseAngles({ waving: true, t: 0.3 });
 console.log(`wave upperArm_R z=${deg(wavePose.angles.upperArm_R[2])}deg foreArm_R z=${deg(wavePose.angles.foreArm_R[2])}deg left upperArm z=${deg(wavePose.angles.upperArm_L[2])}deg foreArm z=${deg(wavePose.angles.foreArm_L[2])}deg`);
 check("wave right arm up, left arm still hangs",
-  wavePose.angles.upperArm_R[2] > 2.4 && wavePose.angles.foreArm_R[2] < -0.1
-  && wavePose.angles.upperArm_L[2] > 0.1
-  && wavePose.angles.foreArm_L[2] > 0.95);
+  wavePose.angles.upperArm_R[2] > 2.1 && wavePose.angles.foreArm_R[2] < -0.1
+  && wavePose.angles.upperArm_L[2] > 1.15
+  && wavePose.angles.foreArm_L[2] > 0.57);
 console.log(`door foreArm_R z reach1=${deg(reach1.angles.foreArm_R[2])}deg upperArm_R z reach1=${deg(reach1.angles.upperArm_R[2])}deg`);
 check("door reach forearm forward, not out to the side",
-  reach1.angles.foreArm_R[1] < -2.2 && reach1.angles.foreArm_R[2] < -0.8
-  && reach1.angles.upperArm_R[2] < 0);
+  reach1.angles.foreArm_R[1] < -1.7 && reach1.angles.foreArm_R[2] < -0.8
+  && reach1.angles.upperArm_R[2] < -0.8);
 // Arm joints sit on the measured arm, hands far out in bind pose.
 console.log(`joints hand_L=(${joints.hand_L.x.toFixed(3)},${joints.hand_L.y.toFixed(3)}) hand_R=(${joints.hand_R.x.toFixed(3)},${joints.hand_R.y.toFixed(3)}) foreArm_R=(${joints.foreArm_R.x.toFixed(3)},${joints.foreArm_R.y.toFixed(3)})`);
 check("hand joints on measured bind-pose hands (|x|>0.40)",
@@ -179,7 +205,7 @@ const armChain = (s) => (dominant["shoulder_" + s] || 0)
   + (dominant["upperArm_" + s] || 0) + (dominant["foreArm_" + s] || 0)
   + (dominant["hand_" + s] || 0);
 check("arm chain owns the arm vertices",
-  armChain("L") > 2400 && armChain("R") > 2400,
+  armChain("L") > 2000 && armChain("R") > 2000,
   `L=${armChain("L")} R=${armChain("R")}`);
 // Far-out vertices are the visible bind-pose arms/hands: their
 // dominant bone must be in the arm chain, not hips/chest/hair.
@@ -256,7 +282,7 @@ for (const [label, pose] of [["idle", idle], ["walk", walk]]) {
     check(`${label} ${s} arm hangs like COO (upper 13-18deg, fore 14-20deg out)`,
       outDeg(ua,el) > 13 && outDeg(ua,el) < 18
       && outDeg(el,ha) > 14 && outDeg(el,ha) < 20
-      && Math.abs(ha[0]) > 0.20 && Math.abs(ha[0]) < 0.32 && ha[1] < 0.50);
+      && Math.abs(ha[0]) > 0.12 && Math.abs(ha[0]) < 0.24 && ha[1] < 0.40);
   }
 }
 for (const [label, pose] of [["sitLap", sofaPose], ["sitDesk", sit]]) {
@@ -265,7 +291,7 @@ for (const [label, pose] of [["sitLap", sofaPose], ["sitDesk", sit]]) {
     const el = w["foreArm_"+s].p, ha = w["hand_"+s].p;
     console.log(`${label} ${s} elbow=(${el.map(v=>v.toFixed(3))}) hand=(${ha.map(v=>v.toFixed(3))})`);
     check(`${label} ${s} hand in lap inside armrests (|x|<0.128, forward, lap height)`,
-      Math.abs(ha[0]) < 0.128 && ha[2] > 0.16 && ha[1] > 0.52 && ha[1] < 0.66
+      Math.abs(ha[0]) < 0.128 && ha[2] > 0.14 && ha[1] > 0.38 && ha[1] < 0.52
       && Math.abs(el[0]) < 0.21);
   }
 }
@@ -274,10 +300,11 @@ for (const [label, pose] of [["sitLap", sofaPose], ["sitDesk", sit]]) {
   const ha = w.hand_R.p;
   console.log(`door R hand=(${ha.map(v=>v.toFixed(3))})`);
   check("door R hand forward at handle height, not out to the side",
-    ha[2] > 0.26 && Math.abs(ha[0]) < 0.22 && ha[1] > 0.54 && ha[1] < 0.70);
+    ha[2] > 0.22 && Math.abs(ha[0]) < 0.22 && ha[1] > 0.50 && ha[1] < 0.62);
   const ww = fkJoints(wavePose.angles);
-  check("wave R hand above head height, L hand still hanging",
-    ww.hand_R.p[1] > 1.0 && ww.hand_L.p[1] < 0.50);
+  console.log(`wave R hand=(${ww.hand_R.p.map(v=>v.toFixed(3))}) head joint y=${joints.head.y.toFixed(3)}`);
+  check("wave R hand above head joint, L hand still hanging",
+    ww.hand_R.p[1] > joints.head.y + 0.08 && ww.hand_L.p[1] < 0.40);
 }
 
 // --- Guardrails: real SkinnedMesh, chunked, no whole-model lean ---

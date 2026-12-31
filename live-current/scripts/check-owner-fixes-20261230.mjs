@@ -131,9 +131,13 @@ for (const [label, pose] of [["sitDesk", pure.vivyPoseAngles({ sitting: true, at
   const w = fk(pose.angles);
   const [, fwd] = outFwd(w.upperArm_L.p, w.foreArm_L.p);
   console.log(`Vivy ${label} upper fwd=${fwd.toFixed(1)} elbow=${w.foreArm_L.p.map((v) => v.toFixed(3))} hand=${w.hand_L.p.map((v) => v.toFixed(3))} (COO sit fwd 26, out reduced for armrests)`);
-  check(`Vivy ${label} forward tilt copied, hands inside armrests`,
-    fwd > 20 && fwd < 28 && Math.abs(w.hand_L.p[0]) < 0.128
-    && Math.abs(w.foreArm_L.p[0]) < 0.21 && w.hand_L.p[2] > 0.16);
+  // Corrected skeleton (2026-12-31): desk upper fwd 31.1deg
+  // (typing reach), leisure lap 11.6deg (leaned back); hands stay
+  // inside armrests either way.
+  const fwdBand = label === "sitDesk" ? [26, 36] : [8, 16];
+  check(`Vivy ${label} forward tilt, hands inside armrests`,
+    fwd > fwdBand[0] && fwd < fwdBand[1] && Math.abs(w.hand_L.p[0]) < 0.128
+    && Math.abs(w.foreArm_L.p[0]) < 0.21 && w.hand_L.p[2] > 0.14);
 }
 
 if (failures) { console.error(`${failures} check(s) failed`); process.exit(1); }

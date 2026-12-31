@@ -94,13 +94,15 @@ type LayoutItem = {
     | "fountain" | "bench" | "cherry_tree" | "flowerbed" | "telescope"
     | "reception_counter" | "task_board" | "coffee_machine" | "microwave"
     | "water_dispenser" | "snack_rack" | "pendant_light" | "sign"
-    | "workstation"
+    | "workstation" | "pc_desk"
     | "desk" | "chair" | "sofa" | "table"
     | "plant" | "bookshelf" | "rug" | "lamp" | "tv" | "whiteboard"
     | "fridge" | "counter" | "tree" | "decor"
     | "glasswall" | "door" | "pillar" | "stairs" | "railing" | "curtain" | "bed" | "wardrobe" | "armchair" | "piano" | "sink" | "toilet" | "bathtub" | "aquarium" | "fireplace" | "vending" | "screen" | "painting" | "mirror" | "clock"
     | "pooltable" | "smallbed" | "printer" | "cat_chair"
-    | "nook_lamp" | "nook_coffee" | "nook_planter" | "nook_journal";
+    | "nook_lamp" | "nook_coffee" | "nook_planter" | "nook_journal"
+    | "toilet_men_sign" | "toilet_women_sign"
+    | "wall_cream_panel" | "wall_glass_mint" | "wall_wood_slat";
   label: string;
   x: number;
   z: number;
@@ -109,6 +111,14 @@ type LayoutItem = {
   rot: number;
   exist: string | null;
   hidden: boolean;
+  // Player-set main-chair owner; absent/null = unset (old scenes).
+  seatOwner?: "ceo" | "coo" | "vivy" | "public" | null;
+  style?: string;
+  attachments?: { id: string; type: "door" | "window"; style: string;
+    along: number; w: number; h: number; sill: number }[];
+  wallId?: string;
+  attachId?: string;
+  doorStyle?: string;
 };
 
 type SceneSummary = {

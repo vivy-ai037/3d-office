@@ -1,0 +1,14 @@
+{
+  "name": "@hatch/space-sdk",
+  "version": "0.21.1-local-stub",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./client": "./client.ts"
+  },
+  "peerDependencies": {
+    "zod": "4.4.3",
+    "@tanstack/react-query": "5.100.10"
+  }
+}

@@ -29,9 +29,9 @@ const ASSETS=[
   {id:'office-chair-black-lite',kind:'chair',variant:'lite',color:'black',w:1,d:1,
    bytes:187828,tris:7048,sha256:'ee438e056aa5d6e4c4a5406be163b4b0eb162da5579a5a2c39dd1b12bda97dcf'},
   {id:'workstation-desk-5',kind:'workstation',variant:'standard',color:null,w:2,d:1,
-   bytes:1214676,tris:45256,sha256:'7314cca470d56e6a2d4a60487ae9ea74d446f15fa36a1566b270f445f36b0cc7'},
+   bytes:936928,tris:34124,sha256:'8df5f9bcef03188cca9de787e15a62407b8ad7e64e831864759ebefb9b008583'},
   {id:'workstation-desk-5-lite',kind:'workstation',variant:'lite',color:null,w:2,d:1,
-   bytes:921784,tris:34052,sha256:'455858d978c65e59799422febf5a4d7b4daeb790b71c6d28e43daba36f7ee379'},
+   bytes:412224,tris:14574,sha256:'cab837c6d0fb3d2ef8b000864481b55b8a24dbb7bef51acb965adc0903bd80b3'},
 ]
 
 ok(!existsSync(new URL('../client/src/assets/furniture/chair-teal.glb',import.meta.url))
@@ -39,8 +39,8 @@ ok(!existsSync(new URL('../client/src/assets/furniture/chair-teal.glb',import.me
   'old chair-teal GLB + payload deleted')
 ok(actions.includes('chair: { w: 1, d: 1 }')&&actions.includes('workstation: { w: 2, d: 1 }'),
   'server size lock chair 1x1 / workstation 2x1 unchanged')
-ok(seats.includes('chair:     { style: "work",    seatTop: 0.54, anchorZ: -0.02,'),
-  'chair seat contract 0.54m top, anchor -0.02')
+ok(seats.includes('chair:     { style: "work",    seatTop: 0.54, seatAnchor: 0.63, anchorZ: -0.02,'),
+  'chair seat contract 0.54m top, seatAnchor 0.63, anchorZ -0.02')
 ok(scene.includes('workstation:0.64'),'workstation desktop host height 0.64m')
 ok(scene.includes('office-chair GLB procedural approximation')
   &&scene.includes('workstation-desk-5 GLB procedural approximation'),
