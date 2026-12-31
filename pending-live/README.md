@@ -15,3 +15,12 @@ Update 2026-12-31 evening: the first six items below entered Leo-hosted Live v68
 Base: first six patches were prepared against the live-sync-20261231 snapshot and entered Live v68; floor-select-block patch is against v68. Rebase/recheck against current Live before applying. Real-device verification is Leo's refresh after entering Live; not claimed here.
 
 Not included: sofa GLB/PNG binaries (see above), and Live v66/v67 contents (toilet-sign pivot, chair facing, wall GLBs) which are already in Live but not yet synced to GitHub.
+
+Update 2026-12-31 night: six more items prepared, NOT in Live, pushed to GitHub first at Leo's request:
+
+- public-seats/ — all seats public by default, exclusive main-workstation ownership removed, one-character-per-seat lock kept. Patch + check (20 PASS locally).
+- no-chair-pull/ — chair pull-out animation on sit/stand removed, chair stays still. Patch + check (8 PASS locally).
+- call-to-seat/ — calling a character to sit tries every candidate seat (live scan, no hardcoded count, 50-seat check) and 9 approach variants; failure toast states the reason. Patch + check (20 PASS locally).
+- wall-system/ — one wall geometry (wood-slat base 2.0x2.5x0.1m), styles are texture swaps only; door/window openings are parametric panel cut-outs. Prototype + check (16 PASS locally), not wired to renderer.
+- door-attach/ — LifeAfter-style doors: door/window attachments on an existing wall, wall auto-opens a hole, door leaf independent with existing animation; deleting the leaf restores the wall. Patch + check (27 PASS locally). Attachment render not yet GLB-textured.
+- floor-system/ — one floor tile geometry (2x2m), 11 styles are texture/tint swaps, world-space UV, per-style InstancedMesh grouping, legacy floor_* migration map. Prototype + check (15 PASS locally), not wired to renderer.
