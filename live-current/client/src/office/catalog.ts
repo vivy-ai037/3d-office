@@ -7,7 +7,7 @@
 // changing it here requires the matching server BM_CATALOG_SIZE edit
 // plus a consistency-check run, or the two sides drift.
 //
-// Contract kept by scripts/check-catalog-consistency.mjs: the 74
+// Contract kept by scripts/check-catalog-consistency.mjs: the 59
 // kind ids (in order), categories and w/d footprints must match the
 // server enum / BM_CATALOG / BM_CATALOG_SIZE size lock in
 // server/src/actions.ts and the bmBuildAdded builders in scene.ts.
@@ -34,28 +34,13 @@ export const BM_TABS: readonly string[] = [
 ];
 
 export const BM_KINDS: Record<string, BuildKindSpec> = {
-  wall:{label:'牆',w:2,d:0.5,cat:'結構'},
-  doorwall:{label:'門框牆',w:2,d:0.5,cat:'結構'},
+  wall:{label:'牆',w:2,d:0.5,cat:'結構'}, /* unified wall model; style cards in scene.ts */
   door:{label:'門',w:1,d:0.5,cat:'結構'},
-  glasswall:{label:'玻璃牆',w:2,d:0.5,cat:'結構'},
-  wall_cream_panel:{label:'奶白牆',w:2,d:0.5,cat:'結構'},
-  wall_glass_mint:{label:'薄荷玻璃牆',w:2,d:0.5,cat:'結構'},
-  wall_wood_slat:{label:'木條牆',w:2,d:0.5,cat:'結構'},
   pillar:{label:'柱',w:0.5,d:0.5,cat:'結構'},
   stairs:{label:'樓梯',w:1.5,d:3,cat:'結構'},
   railing:{label:'欄杆',w:2,d:0.5,cat:'結構'},
   curtain:{label:'窗簾',w:2,d:0.5,cat:'結構'},
-  floor:{label:'地板',w:2,d:2,cat:'地板'},
-  floor_oak:{label:'橡木地板',w:2,d:2,cat:'地板'},
-  floor_dark:{label:'深色木地板',w:2,d:2,cat:'地板'},
-  floor_white:{label:'白瓷磚',w:2,d:2,cat:'地板'},
-  floor_marble:{label:'大理石',w:2,d:2,cat:'地板'},
-  floor_tatami:{label:'榻榻米',w:2,d:2,cat:'地板'},
-  floor_stone:{label:'石磚',w:2,d:2,cat:'地板'},
-  floor_grass:{label:'草地磚',w:2,d:2,cat:'地板'},
-  floor_sand:{label:'沙地磚',w:2,d:2,cat:'地板'},
-  floor_concrete:{label:'水泥地',w:2,d:2,cat:'地板'},
-  floor_carpet:{label:'地毯磚',w:2,d:2,cat:'地板'},
+  floor:{label:'地板',w:2,d:2,cat:'地板'}, /* unified floor model; style cards in scene.ts */
   desk:{label:'書枱',w:2,d:1,cat:'辦公'},
   chair:{label:'椅',w:1,d:1,cat:'辦公'},
   workstation:{label:'工作站',w:2,d:1,cat:'辦公'},
@@ -113,10 +98,10 @@ export const BM_KINDS: Record<string, BuildKindSpec> = {
 /* kinds with no floor collision: underlays and wall decor can sit
    under / against other pieces; everything else is solid and build
    mode will not let it overlap another solid piece or a wall */
-export const BM_NONSOLID: Record<string, 1> ={floor:1,floor_oak:1,floor_dark:1,floor_white:1,floor_marble:1,floor_tatami:1,floor_stone:1,floor_grass:1,floor_sand:1,floor_concrete:1,floor_carpet:1,rug:1,curtain:1,painting:1,mirror:1,clock:1,pendant_light:1,sign:1,decor:1,
+export const BM_NONSOLID: Record<string, 1> ={floor:1,rug:1,curtain:1,painting:1,mirror:1,clock:1,pendant_light:1,sign:1,decor:1,
   nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1,
   toilet_men_sign:1,toilet_women_sign:1};
-export const BM_FLOOR_KIND: Record<string, 1> ={floor:1,floor_oak:1,floor_dark:1,floor_white:1,floor_marble:1,floor_tatami:1,floor_stone:1,floor_grass:1,floor_sand:1,floor_concrete:1,floor_carpet:1};
+export const BM_FLOOR_KIND: Record<string, 1> ={floor:1};
 
 /* Desk-nook props (2026-12-31): small GLB ornaments that sit ON a
    desk / table / counter surface (height derived from the host
@@ -128,13 +113,13 @@ export const BM_DESK_PROP: Record<string, 1> ={nook_lamp:1,nook_coffee:1,nook_pl
 
 /* Kinds that snap on the fine half-cell lattice (thin pieces whose
    centre lands on a .25 offset at wall corners). */
-export const BM_FINE: Record<string, 1> ={wall:1,doorwall:1,glasswall:1,wall_cream_panel:1,wall_glass_mint:1,wall_wood_slat:1,door:1,pillar:1,railing:1,curtain:1};
+export const BM_FINE: Record<string, 1> ={wall:1,door:1,pillar:1,railing:1,curtain:1};
 
 /* Placement rule (2026-12-29): indoor pieces — walls and indoor
    furniture — can only be placed/moved onto floor; outdoor pieces
    and ground layers may go on grass. Saved pieces on grass are
    grandfathered; the rule only bites on new placement / moves. */
-export const BM_FLOOR_REQ: Record<string, 1> ={wall:1,doorwall:1,glasswall:1,wall_cream_panel:1,wall_glass_mint:1,wall_wood_slat:1,door:1,pillar:1,railing:1,
+export const BM_FLOOR_REQ: Record<string, 1> ={wall:1,door:1,pillar:1,railing:1,
   stairs:1,desk:1,chair:1,sofa:1,table:1,bookshelf:1,counter:1,fridge:1,
   tv:1,whiteboard:1,bed:1,smallbed:1,wardrobe:1,armchair:1,piano:1,
   sink:1,toilet:1,bathtub:1,aquarium:1,fireplace:1,vending:1,

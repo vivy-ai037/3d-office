@@ -1,13 +1,5 @@
 node_modules/
 client/dist/
-server/dist/
-.space-build/
-.space-build-*/
-app.db
-app.db-shm
-app.db-wal
-backups/
-audits/
-*.tsbuildinfo*
-.env
-.env.*
+local/*.db
+local/*.db-*
+.env*
