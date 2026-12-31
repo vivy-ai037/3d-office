@@ -53,3 +53,20 @@ Seed 排除咗：people/quota、tasks、presence、visitors/keys、speech、door
 - Port 俾人用咗：`PORT=9000 bun run dev`。
 - 場景唔見咗：睇 `local/office.db` 仲喺唔喺度；`bun run db:import` 只會喺空 DB 入 seed。
 - `bun run typecheck` 本地 stub 下有已知 implicit-any error（server/extensions），唔係你改爛；以 `check:local` + build + 真頁試為準，Muse host typecheck 先係正式。
+
+## Wall / 地板要求（Leo 定，2026-12-31）
+
+- 所有牆同一個木條牆模型（2.0×2.5×0.1m），款式只換貼圖：木條／奶白／薄荷玻璃。唔好一款一個模型、唔好疊件砌厚。
+- 門窗貼附牆自動挖洞（明日之後式）：門葉獨立附件有開關動畫，唔係 wall+門 combined model；刪門補牆、刪牆連門葉走。窗挖洞留窗台同玻璃，照 blocked。
+- 地板一個 2×2m tile 模型，款式只換貼圖。
+- 款式入建造目錄逐卡揀（牆 3 卡、地板 11 卡），唔好喺選取面板揀款；舊牆／舊地板 kind 已刪，舊場景自動遷移。
+
+## 沙發設計（Leo 定）
+
+- 跟 workstation 風格：奶白圓潤、mint/teal 邊、淺木扶手面同底板、圓腳；雙座，teal 抱枕＋蘑菇抱枕＋扶手搭毯，旁邊蘑菇燈邊几。設計圖已 send CEO、風格啱，等 Leo 定做唔做新 GLB，未批唔好建模／入 Live。
+- 家具 GLB：一件一件，先 2D 俾 Leo 批，再 `glb_furniture_vertex_color` 建模（量比例、採色、profile loft、gradient vertex colour，唔疊盒唔平色），standard+light、四視圖同 2D 並排俾 Leo 批先入 Live；批咗 2–3 件一批，急 fix 唔等。
+- 現有沙發 GLB v2 已入 Live（2.5×1m size-lock），新設計圖未取代佢。
+
+## 改完入 Live
+
+Branch 改 → `check:local && build:local` + 本地真頁試 → 改咗場景先 `db:export` → PR 入 main（寫明改咩、check、seed 有冇變）→ merge 後通知 COO 同步入 Muse Space（保留 Live DB、唔 seed 唔 reset，只入 code）。Space 冇 hot reload 要 build，audit timeout 唔等；merge ≠ 入 Live ≠ Leo 真機見到，Leo refresh 先算。
