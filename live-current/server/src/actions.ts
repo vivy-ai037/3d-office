@@ -25,9 +25,6 @@ const VIVY_GLB_CHUNKS = Math.ceil(VIVY_GLB_GZIP_B64.length / VIVY_GLB_CHUNK);
 const whoSchema = z.enum(["ceo", "coo", "vivy"]);
 type Who = z.infer<typeof whoSchema>;
 const taskStatusSchema = z.enum(["todo", "doing", "done"]);
-const cooCommandSchema = z.enum([
-  "desk", "meeting", "coffee", "ceo", "wave", "idle", "routine",
-]);
 const charCommandSchema = z.enum([
   "desk", "meeting", "coffee", "goto", "ceo", "coo", "vivy",
   "use", "wave", "idle", "routine",
@@ -109,12 +106,14 @@ const layoutItemSchema = z.object({
     "fountain", "bench", "cherry_tree", "flowerbed", "telescope",
     "reception_counter", "task_board", "coffee_machine", "microwave",
     "water_dispenser", "snack_rack", "pendant_light", "sign",
-    "workstation",
+    "workstation", "pc_desk",
     "desk", "chair", "sofa", "table", "plant",
     "bookshelf", "rug", "lamp", "tv", "whiteboard", "fridge", "counter",
     "tree", "glasswall", "door", "pillar", "stairs", "railing", "curtain", "bed", "wardrobe", "armchair", "piano", "sink", "toilet", "bathtub", "aquarium", "fireplace", "vending", "screen", "painting", "mirror", "clock",
     "pooltable", "smallbed", "printer", "cat_chair",
     "nook_lamp", "nook_coffee", "nook_planter", "nook_journal",
+    "toilet_men_sign", "toilet_women_sign",
+    "wall_cream_panel", "wall_glass_mint", "wall_wood_slat",
     // auto-registered built-in props (plants, signs, the floor slab…)
     "decor",
   ]),
@@ -127,6 +126,31 @@ const layoutItemSchema = z.object({
   rot: z.number().min(-360).max(360),
   exist: z.string().max(32).nullable(),
   hidden: z.boolean(),
+  // Player-set main-chair owner (Leo 2026-12-31, chair ownership
+  // popup): ceo/coo/vivy = exclusive main chair, public = player
+  // explicitly made it public (overrides label inference). Absent =
+  // unset, old scenes keep loading with no migration. Optional so
+  // the zod object does not strip it on save/parse.
+  seatOwner: z.enum(["ceo", "coo", "vivy", "public"]).nullable().optional(),
+  // Door/window attachments on a wall (Leo 2026-12-31, 明日之後式):
+  // the wall item carries the openings, the leaf is a door item with
+  // wallId+attachId. Optional so old scenes keep loading.
+  attachments: z.array(z.object({
+    id: z.string().min(1).max(64),
+    type: z.enum(["door", "window"]),
+    style: z.string().min(1).max(32),
+    along: z.number().min(-30).max(30),
+    w: z.number().min(0.4).max(4),
+    h: z.number().min(0.4).max(2.5),
+    sill: z.number().min(0).max(2.1),
+  })).max(64).optional(),
+  wallId: z.string().min(1).max(64).optional(),
+  attachId: z.string().min(1).max(64).optional(),
+  doorStyle: z.string().min(1).max(32).optional(),
+  // Unified wall/floor texture style (Leo 2026-12-31): style swap
+  // changes only texture/material, never kind/footprint. Optional
+  // so old scenes (legacy wall/floor kinds) load with no migration.
+  style: z.string().min(1).max(32).optional(),
 });
 // Cap raised 800 -> 1000 (2026-12-31): the sealed v9 scene sits at
 // exactly 800 items, so no new piece (incl. desk-nook props) could
@@ -180,36 +204,37 @@ type LayoutItem = LayoutItems[number];
    rules bite on new placement / moves, never auto-delete); every new
    or changed item must comply in full. Built-in `exist` pieces keep
    their authored sizes, so only their rotation step is checked. --- */
-const BM_FINE = new Set(["wall", "doorwall", "glasswall", "door", "pillar", "railing", "curtain"]);
+const BM_FINE = new Set(["wall", "doorwall", "glasswall", "wall_cream_panel", "wall_glass_mint", "wall_wood_slat", "door", "pillar", "railing", "curtain"]);
 const BM_FLOOR_KINDS = new Set(["floor", "floor_oak", "floor_dark", "floor_white", "floor_marble", "floor_tatami", "floor_stone", "floor_grass", "floor_sand", "floor_concrete", "floor_carpet"]);
 const BM_NONSOLID = new Set([...BM_FLOOR_KINDS, "rug", "curtain", "painting", "mirror", "clock", "pendant_light", "sign", "decor",
   // Desk-nook props sit ON a desk/counter surface, so they must be
   // allowed to overlap their host piece (height is derived client-side
   // from the host under them; nothing extra is stored).
-  "nook_lamp", "nook_coffee", "nook_planter", "nook_journal"]);
+  "nook_lamp", "nook_coffee", "nook_planter", "nook_journal",
+  "toilet_men_sign", "toilet_women_sign"]);
 // Desk-nook props snap on the fine 0.25m lattice so several can share
 // one desktop (mirrors BM_DESK_PROP in client catalog.ts).
 const BM_DESK_PROP = new Set(["nook_lamp", "nook_coffee", "nook_planter", "nook_journal"]);
 const BM_FLOOR_REQ = new Set([
-  "wall", "doorwall", "glasswall", "door", "pillar", "railing", "stairs",
+  "wall", "doorwall", "glasswall", "wall_cream_panel", "wall_glass_mint", "wall_wood_slat", "door", "pillar", "railing", "stairs",
   "desk", "chair", "sofa", "table", "bookshelf", "counter", "fridge", "tv",
   "whiteboard", "bed", "smallbed", "wardrobe", "armchair", "piano", "sink",
   "toilet", "bathtub", "aquarium", "fireplace", "vending", "pooltable",
   "printer", "screen", "telescope", "reception_counter", "task_board",
   "coffee_machine", "microwave", "water_dispenser", "snack_rack",
-  "pendant_light", "workstation", "cat_chair",
+  "pendant_light", "workstation", "cat_chair", "pc_desk",
 ]);
 // Catalogue kinds the build UI can place — exactly the client's
-// BM_KINDS (68 kinds). No prebuilt "room" piece (Vivy 2026-12-29:
+// BM_KINDS (74 kinds). No prebuilt "room" piece (Vivy 2026-12-29:
 // players assemble piece by piece); "room" stays in the kind enum
 // only so room items already in saved scenes keep loading, moving
 // and saving (grandfathered below) — new rooms cannot be created.
 // scripts/check-catalog-consistency.mjs fails if this list, BM_KINDS
 // or the builders drift.
 const BM_CATALOG = new Set([
-  "wall", "doorwall", "door", "glasswall", "pillar", "stairs",
+  "wall", "doorwall", "door", "glasswall", "wall_cream_panel", "wall_glass_mint", "wall_wood_slat", "pillar", "stairs",
   "railing", "curtain", ...BM_FLOOR_KINDS,
-  "desk", "chair", "workstation", "reception_counter", "task_board",
+  "desk", "chair", "workstation", "pc_desk", "reception_counter", "task_board",
   "whiteboard", "bookshelf", "counter", "printer", "tv",
   "sofa", "armchair", "cat_chair", "table", "bed", "smallbed", "wardrobe", "fridge",
   "sink", "toilet", "bathtub", "aquarium", "fireplace", "vending",
@@ -219,10 +244,11 @@ const BM_CATALOG = new Set([
   "rug", "lamp", "pendant_light", "sign", "screen", "painting", "mirror",
   "clock", "telescope",
   "nook_lamp", "nook_coffee", "nook_planter", "nook_journal",
+  "toilet_men_sign", "toilet_women_sign",
 ]);
 // Catalogue original sizes (Leo, 2026-12-30: 「鎖死返所有物品大小，
 // 就算經 API 都唔可以修改原本大小」). Exactly the client's BM_KINDS
-// w/d for all 68 kinds; scripts/check-catalog-consistency.mjs fails
+// w/d for all 74 kinds; scripts/check-catalog-consistency.mjs fails
 // if the two tables drift. Enforced in buildRuleViolations below:
 // a NEW catalogue item must carry exactly this w/d, and an EXISTING
 // item (catalogue, built-in `exist`, or legacy room) may never change
@@ -230,11 +256,12 @@ const BM_CATALOG = new Set([
 // saveScene reject the whole save on any mismatch.
 const BM_CATALOG_SIZE: Record<string, { w: number; d: number }> = {
   wall: { w: 2, d: 0.5 }, doorwall: { w: 2, d: 0.5 }, door: { w: 1, d: 0.5 }, glasswall: { w: 2, d: 0.5 },
+  wall_cream_panel: { w: 2, d: 0.5 }, wall_glass_mint: { w: 2, d: 0.5 }, wall_wood_slat: { w: 2, d: 0.5 },
   pillar: { w: 0.5, d: 0.5 }, stairs: { w: 1.5, d: 3 }, railing: { w: 2, d: 0.5 }, curtain: { w: 2, d: 0.5 },
   floor: { w: 2, d: 2 }, floor_oak: { w: 2, d: 2 }, floor_dark: { w: 2, d: 2 }, floor_white: { w: 2, d: 2 },
   floor_marble: { w: 2, d: 2 }, floor_tatami: { w: 2, d: 2 }, floor_stone: { w: 2, d: 2 }, floor_grass: { w: 2, d: 2 },
   floor_sand: { w: 2, d: 2 }, floor_concrete: { w: 2, d: 2 }, floor_carpet: { w: 2, d: 2 }, desk: { w: 2, d: 1 },
-  chair: { w: 1, d: 1 }, workstation: { w: 2, d: 1 }, reception_counter: { w: 2.5, d: 1 }, task_board: { w: 2, d: 0.5 },
+  chair: { w: 1, d: 1 }, workstation: { w: 2, d: 1 }, pc_desk: { w: 2, d: 1 }, reception_counter: { w: 2.5, d: 1 }, task_board: { w: 2, d: 0.5 },
   whiteboard: { w: 2, d: 0.5 }, bookshelf: { w: 1.5, d: 0.5 }, counter: { w: 2, d: 1 }, printer: { w: 1, d: 1 },
   tv: { w: 2, d: 0.5 }, sofa: { w: 2.5, d: 1 }, armchair: { w: 1, d: 1 }, cat_chair: { w: 1, d: 1 },
   table: { w: 1.5, d: 1 }, bed: { w: 1.5, d: 2.5 }, smallbed: { w: 1, d: 2 }, wardrobe: { w: 1.5, d: 0.5 },
@@ -247,6 +274,7 @@ const BM_CATALOG_SIZE: Record<string, { w: number; d: number }> = {
   painting: { w: 1.5, d: 0.5 }, mirror: { w: 1, d: 0.5 }, clock: { w: 1, d: 0.5 }, telescope: { w: 1, d: 1 },
   nook_lamp: { w: 0.5, d: 0.5 }, nook_coffee: { w: 0.5, d: 0.5 },
   nook_planter: { w: 0.5, d: 0.5 }, nook_journal: { w: 0.5, d: 0.5 },
+  toilet_men_sign: { w: 0.5, d: 0.5 }, toilet_women_sign: { w: 0.5, d: 0.5 },
 };
 
 function bmAxes(it: LayoutItem) {
@@ -364,8 +392,8 @@ function bmOverlapViolations(item: LayoutItem, items: LayoutItems): string[] {
     if (o.id === item.id || o.hidden || BM_NONSOLID.has(o.kind)) continue;
     if ((item.kind === "room") !== (o.kind === "room")) continue;
     if (
-      (item.kind === "door" && o.kind === "doorwall") ||
-      (item.kind === "doorwall" && o.kind === "door")
+      (item.kind === "door" && (o.kind === "doorwall" || item.wallId === o.id)) ||
+      (o.kind === "door" && (item.kind === "doorwall" || o.wallId === item.id))
     ) {
       continue;
     }
@@ -380,6 +408,10 @@ function bmOverlapViolations(item: LayoutItem, items: LayoutItems): string[] {
 const isMultiple = (v: number, step: number) =>
   Math.abs(v / step - Math.round(v / step)) < 1e-6;
 const normRot = (r: number) => ((r % 360) + 360) % 360;
+// seatOwner is deliberately NOT compared: an owner-only change on a
+// grandfathered piece (designed overlap etc.) must still save; the
+// value itself is enum-validated by zod and the one-main-chair rule
+// is checked separately in buildRuleViolations.
 function sameItem(a: LayoutItem, b: LayoutItem): boolean {
   return (
     a.kind === b.kind && a.label === b.label && a.x === b.x && a.z === b.z &&
@@ -389,13 +421,42 @@ function sameItem(a: LayoutItem, b: LayoutItem): boolean {
 }
 // Returns build-rule violations for every new/changed item in `items`
 // relative to the currently stored layout `baseline`.
+// Kinds that may carry a player-set seatOwner: every sittable kind
+// (mirrors seats.ts SEAT_KIND_SPECS). One main chair per person is
+// counted over chair-like kinds only — a desk keeps its inferred
+// owner beside the player's chosen chair.
+const SEAT_OWNER_KINDS = new Set([
+  "chair", "cat_chair", "armchair", "sofa", "bench", "bed",
+  "smallbed", "desk", "workstation",
+]);
+const MAIN_CHAIR_KINDS = new Set([
+  "chair", "cat_chair", "armchair", "sofa", "bench", "bed", "smallbed",
+]);
 function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[] {
   const base = new Map(baseline.map((i) => [i.id, i]));
   const out: string[] = [];
   const seen = new Set<string>();
+  // One main chair per person (Leo 2026-12-31): the build UI demotes
+  // the old chair to public when a new one is assigned; the API may
+  // not create a second one either.
+  for (const who of ["ceo", "coo", "vivy"]) {
+    const mains = items.filter(
+      (i) => !i.hidden && i.seatOwner === who && MAIN_CHAIR_KINDS.has(i.kind),
+    );
+    if (mains.length > 1) {
+      out.push(
+        `${who} 有 ${mains.length} 張主櫈（${mains.map((i) => i.id).join("、")}）：一人只可以一張主櫈`,
+      );
+    }
+  }
   for (const item of items) {
     if (seen.has(item.id)) out.push(`${item.id} id 重複`);
     seen.add(item.id);
+    if (item.seatOwner && !SEAT_OWNER_KINDS.has(item.kind)) {
+      out.push(
+        `${item.id}（${item.label}）kind=${item.kind} 唔可以 set seatOwner：只有櫈／梳化／枱先有工位歸屬`,
+      );
+    }
     const prev = base.get(item.id);
     if (prev && sameItem(prev, item)) continue; // grandfathered, untouched
     // Size lock (Leo, 2026-12-30), checked before the hidden/exist
@@ -837,7 +898,7 @@ export const Actions = {
     response: z.object({
       index: z.number(), total: z.number(), chunk: z.string(),
     }),
-    async handler(ctx, args) {
+    async handler(_ctx, args) {
       if (args.index >= VIVY_GLB_CHUNKS)
         throw new Error("Vivy GLB chunk index out of range");
       return {

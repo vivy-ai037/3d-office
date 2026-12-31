@@ -9,6 +9,7 @@
 //   - the doorwall doorway is clear (no skirting across the opening)
 //   - an L corner + straight run union has no gap along the seam
 import { readFileSync } from "node:fs";
+import { OFFICE_STYLE } from "../client/src/office/floorStyle.js";
 
 const src = readFileSync(new URL("../client/src/office/scene.ts", import.meta.url), "utf8");
 const start = src.indexOf("function bmBuildAdded");
@@ -61,11 +62,31 @@ const sph = () => ({ position: { set() {} }, rotation: {}, material: null, userD
 const C = { wall: 0, wallTeal: 0, floor: 0, walnut: 0, oak: 0, teal: 0, red: 0,
   gold: 0, ink: 0, white: 0, blue: 0, slate: 0, green: 0, leaf: 0, leaf2: 0, sofa: 0 };
 
+// Unified wall renderer stub: records the shared 2.5h x 0.1 panel
+// (+ end posts filling footprint depth, doorwall hole) the real
+// buildUnifiedWall emits, so seam assertions run on that geometry.
+function buildUnifiedWall(g, item) {
+  const rec = (w,h,d,x,y,z)=>g.add({__rec:{w,h,d,x,y,z},
+    position:{set(){}},rotation:{},userData:{}});
+  if (item.kind === "doorwall") {
+    rec(0.5,2.5,0.1,-0.75,1.25,0); rec(0.5,2.5,0.1,0.75,1.25,0);
+    rec(1,0.35,0.1,0,2.325,0);
+  } else rec(item.w,2.5,0.1,0,1.25,0);
+  rec(0.12,2.5,item.d,-(item.w/2-0.06),1.25,0);
+  rec(0.12,2.5,item.d,item.w/2-0.06,1.25,0);
+}
+function buildUnifiedFloor() {}
 const build = new Function("THREE", "box", "cyl", "sph", "C", "frameMat",
+  "buildUnifiedWall", "buildUnifiedFloor", "isWallKind", "library",
   "roomGlassMat", "registerLampFixture", "mug", "canvasTex", "rr", "FONT",
+  "STYLE", "frostedGlassMat", "floorMeshFor", "doubleDoorLeafSpecs",
+  "glassDoorLeaf",
   `${fnText}\nreturn bmBuildAdded;`)(
-  THREE, box, cyl, sph, C, {}, {}, () => {}, () => {},
-  () => ({ tex: {}, redraw() {} }), () => {}, "sans-serif");
+  THREE, box, cyl, sph, C, {}, buildUnifiedWall, buildUnifiedFloor,
+  () => true, { meshFor: () => null, model: () => null },
+  {}, () => {}, () => {},
+  () => ({ tex: {}, redraw() {} }), () => {}, "sans-serif",
+  OFFICE_STYLE, {}, () => null, () => [], () => ({}));
 
 function buildPiece(kind, w, d) {
   records = [];
@@ -93,7 +114,8 @@ const pieces = {
 // 1. Shared top height across all structural pieces.
 const tops = Object.fromEntries(Object.entries(pieces).map(([k, rs]) =>
   [k, Math.max(...rs.map((r) => r.y1))]));
-check("shared top height", new Set(Object.values(tops).map((v) => v.toFixed(3))).size === 1,
+check("unified wall top height 2.5 (pillar keeps 2.74 cap)",
+  ["wall","doorwall","glasswall"].every((k) => Math.abs(tops[k]-2.5)<EPS),
   JSON.stringify(tops));
 
 // 2. Nothing protrudes past the catalogue footprint.

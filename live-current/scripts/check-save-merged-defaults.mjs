@@ -142,6 +142,49 @@ for (const who of ["ceo", "coo", "vivy"]) {
 ok(responsive.includes("#charDock{z-index:40}"),
   "dock sits above top bar/panel overlays (z-index 40)");
 
+// 9. Unchanged round-trip: 801 stored items + merged hidden
+//    defaults save back to exactly the same 801 items/content.
+{
+  const stored = [...baseline, nook];
+  const clientPayload = [...stored, ...merged];
+  const items = server.stripMergedHiddenDefaults(clientPayload, stored);
+  ok(items.length === 801
+    && JSON.stringify(items) === JSON.stringify(stored)
+    && server.buildRuleViolations(items, stored).length === 0,
+    "unchanged 801 round-trip: count/content identical, 0 violations");
+}
+// 10. Adding legal pieces saves: 13 desk-nook props (Vivy list
+//     shape: 0.5x0.5, 0.25 grid) + one pc_desk at catalogue size.
+{
+  const stored = [...baseline, nook];
+  const nooks = Array.from({ length: 13 }, (_, i) => ({
+    id: `nook-20261231-${String(i + 1).padStart(2, "0")}`,
+    kind: ["nook_lamp", "nook_planter", "nook_journal", "nook_coffee"][i % 4],
+    label: "擺設", x: -16.75 + i * 0.5, z: -13.25,
+    w: 0.5, d: 0.5, rot: 0, exist: null, hidden: false,
+  }));
+  const pcDesk = {
+    id: "pc-desk-test-1", kind: "pc_desk", label: "電腦辦公枱",
+    x: 0, z: 0, w: 2, d: 1, rot: 0, exist: null, hidden: false,
+  };
+  const items = [...stored, ...nooks, pcDesk];
+  const v = server.buildRuleViolations(items, stored);
+  ok(items.length === 815 && v.length === 0,
+    `801 + 13 nook + 1 pc_desk = ${items.length} saves clean (${v.length} violations)`);
+}
+// 11. Real violations still rejected WITH a named reason.
+{
+  const stored = [...baseline, nook];
+  const bad = [...stored, {
+    id: "pc-desk-bad", kind: "pc_desk", label: "電腦辦公枱",
+    x: 0.3, z: 0, w: 3, d: 1, rot: 0, exist: null, hidden: false,
+  }];
+  const v = server.buildRuleViolations(bad, stored);
+  ok(v.length >= 2 && v.some((m) => m.includes("目錄原本大小"))
+    && v.some((m) => m.includes("格線")),
+    `violating pc_desk rejected with reasons: ${v.join("；")}`);
+}
+
 if (failures) {
   console.error(`\n${failures} check(s) FAILED`);
   process.exit(1);

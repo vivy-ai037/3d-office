@@ -42,8 +42,16 @@ import { ACTOR_DEFS } from "./actors";
 import { DEFAULT_LAYOUT_ITEMS } from "./default-layout";
 import {
   SEAT_KIND_SPECS, isSeatKind, seatSlotCount, seatSlotX,
-  seatOwnerOf, seatZoneOwner, canSitOn, seatZoneName, seatScore, seatPoseFor
+  seatOwnerOf, seatZoneOwner, canSitOn, seatZoneName, seatScore, seatPoseFor,
+  seatFacesAway, seatVisualYaw, seatServeTarget,
+  playerSeatOwner, assignSeatOwner, isOwnershipKind, seatOwnerLabel,
+  seatLiftFor, seatForwardFor
 } from "./seats";
+import {
+  FI_PEOPLE, classifyInteraction, interactionEligibility,
+  lampEffectiveLevel, lampOverrideExpired, nextLampOverride,
+  doorManualToggle
+} from "./furniture-interaction";
 /* Vivy's GLB arrives over the actions channel (server bundle
    gzip+base64, one 6MB slice at 1024 textures); the client bundle
    cannot hold it and ./assets fetches fail in the blob iframe. */
@@ -60,15 +68,29 @@ const VIVY_GLB_SHA256 =
 const THREE = { ...THREE_NS, OrbitControls, GLTFLoader, RoundedBoxGeometry };
 
 import { ensureBaseMaps } from './baseMaps.js';
-import { touchCamera, isGroundKind, pointerRoute } from './camera.js';
+import { touchCamera, isGroundKind, pointerRoute, resolveFloorPick } from './camera.js';
 import { dashboard, quotaColor as selectedColor } from './dashboard.js';
 import { guestLayer } from './guests.js';
 import { wardrobe } from './wardrobe.js';
 import { assetLibrary } from './assetLibrary.js';
+import { getCharacterGender, chooseToiletDestination } from './characterGender.js';
 import { floorBatches } from './floorBatches.js';
 import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
   from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
+/* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
+   to an existing wall, wall geometry digs the hole, leaf animates
+   independently. Pure logic in doorAttach.js + wallSystem.js. */
+import { attach as attachOpening, detach as detachOpening,
+  attachmentsOf, wallPanels, wallPanes, worldColliders,
+  doorItemFor, syncDoorItems, migrateLegacy, isWallKind }
+  from './doorAttach.js';
+import { WALL_STYLES, buildWall } from './wallSystem.js';
+import { FLOOR_STYLES, LEGACY_FLOOR_KIND_STYLE, buildFloor,
+  groupFloorTiles } from './floorSystem.js';
+import { WALL_TEXTURE_DATA } from '../assets/wall-textures-data';
+import { BEHAVIOUR, pickBehaviour, behaviourDuration,
+  pickDeskActivity, departureAllowed, routeJitter } from './behaviour.js';
 export function initOffice(api) {
 const looks=wardrobe({});
 
@@ -577,6 +599,19 @@ var LAMP_POOL_N=6; /* nearest fixtures get real light; the rest glow.
    Six keeps the fragment shader cheap on phones (and software WebGL)
    while covering every lamp in the current scene. */
 var lampFixtures=[],lampPool=[],lampLevel=0,lampPoolTimer=0;
+/* Manual lamp toggles (Leo 2026-12-31): itemId -> {on,phase}
+   override of the day/night auto level, expiring at the next
+   day/night phase switch (furniture-interaction.ts rules). */
+var lampOverrides={};
+function lampFixtureEffective(f){
+  return lampEffectiveLevel(lampLevel,
+    f.itemId?lampOverrides[f.itemId]:null);
+}
+function refreshLampFixtures(){
+  for(var i=0;i<lampFixtures.length;i++)
+    lampFixtureState(lampFixtures[i],lampLevel);
+  lampPoolTimer=1; /* pool reassignment on the next sky update */
+}
 var lampVisibleCount=0,lampPoolActive=0;
 var _lampGlowTex=null,_lampWorld=new THREE.Vector3();
 function lampGlowTexture(){
@@ -593,6 +628,8 @@ function lampGlowTexture(){
   return _lampGlowTex;
 }
 function lampFixtureState(f,level){
+  /* per-fixture effective level: manual override beats auto */
+  level=lampEffectiveLevel(level,f.itemId?lampOverrides[f.itemId]:null);
   if(f.bulbMat)f.bulbMat.color.copy(f.bulbOff).lerp(f.bulbOn,level);
   if(f.shadeMat&&f.shadeMat.emissive)
     f.shadeMat.emissiveIntensity=f.shadeEmissive*level;
@@ -613,6 +650,7 @@ function registerLampFixture(parent,x,y,z,opts){
   if(opts.shadeMat&&opts.shadeMat.emissive)
     opts.shadeMat.emissive.setHex(0xffbe55);
   var f={anchor:anchor,glow:glow,kind:opts.kind||'lamp',
+    itemId:opts.itemId||null,
     bulbMat:opts.bulbMat||null,shadeMat:opts.shadeMat||null,
     shadeEmissive:opts.shadeEmissive===undefined?0.85:opts.shadeEmissive,
     bulbOff:new THREE.Color(0xd8d2c4),bulbOn:new THREE.Color(0xffe9bb),
@@ -625,7 +663,14 @@ function registerLampFixture(parent,x,y,z,opts){
 }
 function setLampLevel(level){
   level=Math.max(0,Math.min(1,level));
-  if(Math.abs(level-lampLevel)<0.002&&lampFixtures.length)return;
+  /* manual overrides expire at the day/night phase switch */
+  var expired=false;
+  Object.keys(lampOverrides).forEach(function(id){
+    if(lampOverrideExpired(lampOverrides[id],level)){
+      delete lampOverrides[id];expired=true;
+    }
+  });
+  if(!expired&&Math.abs(level-lampLevel)<0.002&&lampFixtures.length)return;
   lampLevel=level;
   for(var i=0;i<lampFixtures.length;i++)
     lampFixtureState(lampFixtures[i],level);
@@ -664,14 +709,18 @@ function updateLampPool(){
     visible.push(f);
   }
   lampVisibleCount=visible.length;
-  visible.sort(function(a,b){return a.distSq-b.distSq;});
+  visible.forEach(function(f){f.eff=lampFixtureEffective(f);});
+  /* lit fixtures (night auto or manual-on) claim the pool before
+     dark ones, nearest first within each group */
+  visible.sort(function(a,b){
+    return ((b.eff>0.01)-(a.eff>0.01))||(a.distSq-b.distSq);});
   lampPoolActive=0;
   for(var k=0;k<lampPool.length;k++){
     var light=lampPool[k],fix=visible[k];
-    if(fix&&lampLevel>0.01){
+    if(fix&&fix.eff>0.01){
       light.position.copy(fix.world);
       light.distance=fix.distance;
-      light.intensity=fix.intensity*lampLevel;
+      light.intensity=fix.intensity*fix.eff;
       lampPoolActive++;
     }else light.intensity=0;
   }
@@ -1393,11 +1442,12 @@ var doorGlassMat=new THREE.MeshPhysicalMaterial({color:0xe2f1f2,
 /* Near-wall fade (owner approved 2026-12-30; deepened same day
    after the owner screenshot "透明咗但仲係睇唔到隻人"): only
    building shell pieces on the camera side of the orbit target
-   fade, now to near-invisible so characters behind them read
-   clearly, not as silhouettes — solid wall/pillar/door leaf ->
-   opacity 0.05 (was 0.22, and stacked layers compounded it),
-   glass -> base x 0.09 (room glass 0.16 -> 0.0144, outer glass
-   0.13 -> 0.0117). Walls, glass, doorwalls, wall pillars and
+   fade by camera distance (Leo 2026-12-31: near 20%, mid 50%,
+   far 100% opacity) so zooming in opens the shell up and
+   zooming out restores the solid building. Solid wall/pillar/
+   door leaf -> distance opacity below; glass scales toward
+   base x 0.09 at the near anchor. Walls, glass, doorwalls,
+   wall pillars and
    door leaves all register — the saved building is mostly
    glasswall + 44 pillars, so leaving pillars/doors solid made
    the fade read as "not in Live" (CEO report 2026-12-30).
@@ -1415,9 +1465,22 @@ var doorGlassMat=new THREE.MeshPhysicalMaterial({color:0xe2f1f2,
    Materials are cloned per unit at registration
    (frameMat/roomGlassMat are shared, so fading a shared
    material would fade every wall at once).
-   scripts/check-near-wall.mjs runs this exact code headless. */
-var NEAR_WALL_MIN=0.05;
+   scripts/check-near-wall-distance.mjs checks the anchors. */
+var NEAR_WALL_MIN=0.20; /* near-anchor opacity (20%) */
 var NEAR_GLASS_MIN=0.09; /* glass factor at full fade (see above) */
+/* Camera-distance opacity anchors (Leo 2026-12-31): near <=12m
+   -> 20%, mid 20m (around the reference panorama) -> 50%,
+   far >=32m -> 100%. Smoothstep between anchors, no steps. */
+function nearWallDistanceOpacity(dist){
+  function seg(a,b,oa,ob){
+    var t=Math.max(0,Math.min(1,(dist-a)/(b-a)));
+    t=t*t*(3-2*t);return oa+(ob-oa)*t;
+  }
+  if(dist<=12)return 0.20;
+  if(dist<20)return seg(12,20,0.20,0.50);
+  if(dist<32)return seg(20,32,0.50,1.00);
+  return 1.00;
+}
 var nearWallUnits=[]; /* {group,root,id,cur,mats:[{mesh,mat,baseOp,baseTr,baseDw,baseCast}]} */
 var nearWallTmp=new THREE.Vector3();
 function nearWallRegister(group,root,id){
@@ -1457,6 +1520,8 @@ function updateNearWalls(dt){
       oz=camera.position.z-controls.target.z;
   var olen=Math.hypot(ox,oz);if(olen<0.001)return;
   ox/=olen;oz/=olen;
+  var distOpacity=nearWallDistanceOpacity(
+    camera.position.distanceTo(controls.target));
   var k=Math.min(1,dt*6);
   nearWallUnits.forEach(function(u){
     u.group.getWorldPosition(nearWallTmp);
@@ -1465,7 +1530,7 @@ function updateNearWalls(dt){
     /* solid at <=1m toward camera, fully faded at >=5m */
     var t=Math.max(0,Math.min(1,(signed-1)/4));
     t=t*t*(3-2*t);
-    var target=1-(1-NEAR_WALL_MIN)*t;
+    var target=1-(1-distOpacity)*t;
     if(typeof bmTopDown!=='undefined'&&bmTopDown)target=1;
     if(typeof bmOpen!=='undefined'&&bmOpen
       &&typeof bmSelectedId!=='undefined'&&bmSelectedId
@@ -1475,9 +1540,9 @@ function updateNearWalls(dt){
     if(Math.abs(target-u.cur)<0.002)u.cur=target;
     var faded=u.cur<0.999;
     /* glass panes (already transparent, base opacity well under
-       0.5) scale by their own factor so they land at ~0.01-0.02
-       while solid pieces land at NEAR_WALL_MIN */
-    var fadeT=(1-u.cur)/(1-NEAR_WALL_MIN);
+       0.5) follow the same distance curve proportionally:
+       near anchor -> NEAR_GLASS_MIN, far -> authored opacity */
+    var fadeT=Math.max(0,Math.min(1,(1-u.cur)/(1-NEAR_WALL_MIN)));
     var glassCur=1-(1-NEAR_GLASS_MIN)*fadeT;
     u.mats.forEach(function(m){
       if(faded){
@@ -1497,6 +1562,10 @@ window.__officeNearWallDebug=function(){
   return{units:nearWallUnits.length,
     faded:nearWallUnits.filter(function(u){return u.cur<0.999;}).length,
     min:NEAR_WALL_MIN,glassMin:NEAR_GLASS_MIN,
+    cameraDistance:Math.round(
+      camera.position.distanceTo(controls.target)*100)/100,
+    distanceOpacity:nearWallDistanceOpacity(
+      camera.position.distanceTo(controls.target)),
     sample:nearWallUnits.slice(0,400).map(function(u){
       u.group.getWorldPosition(nearWallTmp);
       return{id:u.id,ownerId:u.ownerId||null,
@@ -3653,12 +3722,25 @@ ecsWorld.addSystem('character-position',function(){
 /* build pieces as entities; the transform system applies their
    Transform/Hidden/Footprint components onto the 3D groups */
 var ecsBuildIds={}; /* layout item id -> entity id */
+/* Chair facing (Leo 2026-12-31: 把所有櫈轉返向枱): the ONE visual
+   yaw offset for a seat, from seats.ts — PI when the saved rot
+   puts the backrest toward the desk/table it serves, else 0.
+   Applied here (empty chair, GLB clone and procedural builder
+   alike, since both live in the item group), in applySeatVisuals
+   (occupied — same value, never a second flip) and on the
+   build-mode ghost, so every path faces the desk identically.
+   Saved rot/coordinates are never touched. bmItems is declared
+   below this section, hence the typeof guard for early calls. */
+function seatYawOf(item){
+  return seatVisualYaw(item,
+    (typeof bmItems!=='undefined'&&bmItems)?bmItems:[]);
+}
 ecsWorld.addSystem('build-transform',function(){
   ecsWorld.query('Transform','Renderable').forEach(function(e){
     var tr=e.components.Transform,r=e.components.Renderable;
     r.group.visible=!e.components.Hidden;
     r.group.position.set(tr.x,tr.y,tr.z);
-    r.group.rotation.y=r.baseRot+tr.rot*Math.PI/180;
+    r.group.rotation.y=r.baseRot+tr.rot*Math.PI/180+(r.visualYaw||0);
     if(r.baseW){
       var fp=e.components.Footprint;
       r.group.scale.set(r.baseScale.x*fp.w/r.baseW,r.baseScale.y,
@@ -3681,6 +3763,7 @@ function ecsSyncBuildItem(item,group,base){
   ecsWorld.addComponent(id,'Hidden',!!item.hidden);
   ecsWorld.addComponent(id,'Renderable',
     {group:group,baseRot:base?base.baseRot:0,
+     visualYaw:seatYawOf(item),
      baseW:base?base.baseW:0,baseD:base?base.baseD:0,
      baseScale:base?base.baseScale:null});
 }
@@ -3714,7 +3797,7 @@ window.__officeECS=function(){
    (getLayout -> window.__officeApplyLayout). Built-in rooms and key
    furniture are registered as movable items; added pieces are built
    procedurally from their kind + size. */
-/* Build catalogue (2026-12-29): 64 kinds in clear categories
+/* Build catalogue (2026-12-29, walls added 2026-12-31): 74 kinds in clear categories
    結構/地板/辦公/生活/戶外/佈置 (+全部 tab + desktop search). NO
    prebuilt 房間/room piece (Vivy: 一件一件咁拼出黎) — walls, floors,
    doors and furniture only. Room items already in saved scenes keep
@@ -3908,6 +3991,180 @@ function bmItemY(item){
 /* --- build an added piece in 3D from kind + size ---
    opts.preview (catalogue thumbnail / placement ghost) builds the
    same meshes without registering lamp fixtures into the scene. */
+
+/* ---------- unified wall + floor renderer (Leo 2026-12-31) ----------
+   Wall: ONE panel geometry (wood-slat wall model, 2.0x2.5x0.1m at
+   catalogue size; legacy widths keep their footprint width, height
+   2.5, thickness 0.1) for every wall kind — wood_slat / cream_panel
+   / mint_glass are texture styles only (WALL_STYLES registry, one
+   line per new style), textures extracted from the three wall GLBs.
+   Door/window attachments dig holes via wallPanels (continuous UV:
+   each panel samples its sub-rect of the style texture). Legacy
+   wall/glasswall/doorwall kinds load unchanged and render through
+   this same path (doorwall = implicit centre door attachment);
+   no layout item is moved or批量 converted. Near-wall fade,
+   0/90 rule, size-lock and collision (worldColliders) unchanged.
+   Floor: ONE 2x2m tile model for all 11 floor_* kinds — style is
+   texture/material only (FLOOR_STYLES registry), legacy kind maps
+   via LEGACY_FLOOR_KIND_STYLE, item.style overrides when the
+   player picks a style on the unified floor kind. World-space UV
+   (tatami per-tile), grouped InstancedMesh via floorBatches
+   (bins keyed by style + UV offset), size-lock 2x2, nonsolid,
+   walkable, never fades. */
+var WALL_KIND_STYLE={wall_wood_slat:'wood_slat',wall_cream_panel:'cream_panel',
+  wall_glass_mint:'mint_glass',glasswall:'mint_glass',wall:'cream_panel',
+  doorwall:'cream_panel'};
+function wallStyleOf(item){
+  return (item.style&&WALL_STYLES[item.style])?item.style
+    :(WALL_KIND_STYLE[item.kind]||'cream_panel');}
+function floorStyleOf(item){
+  return (item.style&&FLOOR_STYLES[item.style])?item.style
+    :(LEGACY_FLOOR_KIND_STYLE[item.kind]||'plain');}
+var wallTexCache={},wallMatCache={};
+function wallTexture(style){
+  if(!wallTexCache[style]){
+    var tx=new THREE.TextureLoader().load(
+      WALL_TEXTURE_DATA[WALL_STYLES[style].texture]||'');
+    tx.colorSpace=THREE.SRGBColorSpace;
+    tx.wrapS=tx.wrapT=THREE.ClampToEdgeWrapping;
+    tx.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy()||1);
+    wallTexCache[style]=tx;
+  }
+  return wallTexCache[style];
+}
+function wallMaterial(style,uv){
+  var key=style+'|'+uv.u0.toFixed(4)+'|'+uv.v0.toFixed(4)
+    +'|'+uv.u1.toFixed(4)+'|'+uv.v1.toFixed(4);
+  if(!wallMatCache[key]){
+    var tx=wallTexture(style).clone();
+    tx.needsUpdate=true;
+    tx.repeat.set(Math.max(uv.u1-uv.u0,0.001),Math.max(uv.v1-uv.v0,0.001));
+    tx.offset.set(uv.u0,uv.v0);
+    var def=WALL_STYLES[style];
+    wallMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
+      roughness:def.roughness||0.8,metalness:0,
+      transparent:!!def.transparent,opacity:def.transparent?0.55:1,
+      side:THREE.DoubleSide});
+  }
+  return wallMatCache[key];
+}
+function buildUnifiedWall(g,item){
+  var style=wallStyleOf(item);
+  /* validate via wall-system (0/90, openings inside wall) */
+  buildWall({width:item.w,height:2.5,thickness:0.1,style:style,
+    rot:item.rot||0,openings:attachmentsOf(item).map(function(att){
+      return{type:att.type,x:item.w/2+att.along-att.w/2,
+        y:att.sill||0,w:att.w,h:att.h};})});
+  wallPanels(item).forEach(function(pn){
+    var mesh=new THREE.Mesh(new THREE.BoxGeometry(pn.w,pn.h,0.1),
+      wallMaterial(style,pn.uv));
+    mesh.position.set(pn.x+pn.w/2,pn.y+pn.h/2,0);
+    mesh.castShadow=true;mesh.receiveShadow=true;g.add(mesh);
+  });
+  /* end posts fill the footprint depth so L/T corners meet flush
+     (check-wall-seams), textured with the same style edge UV */
+  [-1,1].forEach(function(sx){
+    var post=new THREE.Mesh(new THREE.BoxGeometry(0.12,2.5,item.d),
+      wallMaterial(style,sx<0?{u0:0,v0:0,u1:0.06,v1:1}
+        :{u0:0.94,v0:0,u1:1,v1:1}));
+    post.position.set(sx*(item.w/2-0.06),1.25,0);
+    post.castShadow=true;post.receiveShadow=true;g.add(post);
+  });
+  wallPanes(item).forEach(function(pn){
+    var pane=new THREE.Mesh(new THREE.PlaneGeometry(pn.w,pn.h),
+      roomGlassMat);
+    pane.position.set(pn.x+pn.w/2,pn.y+pn.h/2,0);
+    pane.renderOrder=5;g.add(pane);
+  });
+  attachmentsOf(item).forEach(function(att){
+    [-1,1].forEach(function(sx){
+      box(g,0.1,att.h,0.14,STYLE.alu,
+        att.along+sx*(att.w/2-0.05),(att.sill||0)+att.h/2,0,
+        {metal:0.35,rough:0.35});
+    });
+    box(g,att.w,0.12,0.14,STYLE.alu,att.along,
+      (att.sill||0)+att.h+0.06,0,{metal:0.35,rough:0.35});
+    if(att.type==='window')
+      box(g,att.w,0.08,0.16,STYLE.alu,att.along,(att.sill||0)-0.04,0,
+        {metal:0.35,rough:0.35});
+  });
+}
+var floorTexCache={},floorMatCache={},floorGeoCache={};
+function floorTexture(style){
+  if(floorTexCache[style])return floorTexCache[style];
+  var draw=function(ctx,w,h){
+    var P={oak:['#d9b382','#c79a63','#b98a52'],dark:['#8a6242','#755134','#654628'],
+      white:['#f7f9f9','#eef2f2','#d3dadb'],marble:['#f7fafb','#e2e8ec','#c9d4da'],
+      tatami:['#d6ce93','#cbc282','#8a9a62'],stone:['#a7aeb2','#979fa4','#83898d'],
+      grass:['#8fd07a','#7cc46a','#6fbf73'],sand:['#f6e3b8','#eed9a8','#e2c98f'],
+      concrete:['#c6c9cb','#b9bcbe','#adb1b4'],carpet:['#9aa3a8','#8b959c','#7d878f'],
+      plain:['#e8e2d4','#ded4c2','#cfc2ab']}[style]||['#e8e2d4','#ded4c2','#cfc2ab'];
+    ctx.fillStyle=P[0];ctx.fillRect(0,0,w,h);
+    if(style==='oak'||style==='dark'||style==='plain'){
+      for(var r=0;r<4;r++){ctx.fillStyle=r%2?P[1]:P[0];
+        ctx.fillRect(0,r*h/4,w,h/4-3);
+        ctx.fillStyle=P[2];ctx.fillRect((r%2)*w/2,r*h/4,3,h/4-3);
+        for(var i=0;i<14;i++){ctx.fillStyle='rgba(90,60,30,.12)';
+          ctx.fillRect(0,r*h/4+4+i*(h/4-8)/14,w,1);}}
+    }else if(style==='tatami'){
+      ctx.strokeStyle=P[2];ctx.lineWidth=14;ctx.strokeRect(7,7,w-14,h-14);
+      ctx.fillStyle=P[1];ctx.fillRect(w/2-2,0,4,h);
+      for(var i2=0;i2<40;i2++){ctx.fillStyle='rgba(120,110,60,.15)';
+        ctx.fillRect(0,i2*h/40,w,1);}
+    }else if(style==='grass'||style==='sand'||style==='carpet'){
+      for(var gy=0;gy<8;gy++)for(var gx=0;gx<8;gx++){
+        ctx.fillStyle=(gx+gy)%2?P[1]:P[0];
+        ctx.fillRect(gx*w/8,gy*h/8,w/8,h/8);}
+      for(var i3=0;i3<500;i3++){ctx.fillStyle=P[2];
+        ctx.fillRect((i3*73)%w,(i3*149)%h,2,2);}
+      if(style==='carpet'){ctx.fillStyle='#5da8a0';
+        ctx.fillRect(w*0.62,h*0.62,w/8,h/8);}
+    }else{
+      var n=style==='marble'||style==='concrete'?2:4;
+      for(var ty=0;ty<n;ty++)for(var tx2=0;tx2<n;tx2++){
+        ctx.fillStyle=(tx2+ty)%2?P[1]:P[0];
+        ctx.fillRect(tx2*w/n+2,ty*h/n+2,w/n-4,h/n-4);}
+      if(style==='marble'){ctx.strokeStyle='rgba(140,160,175,.5)';
+        ctx.lineWidth=2;for(var i4=0;i4<6;i4++){ctx.beginPath();
+          ctx.moveTo((i4*61)%w,0);ctx.lineTo((i4*61+80)%w,h);ctx.stroke();}}
+    }
+  };
+  var made=canvasTex(256,256,draw);
+  made.tex.wrapS=made.tex.wrapT=THREE.RepeatWrapping;
+  floorTexCache[style]=made.tex;
+  return made.tex;
+}
+function buildUnifiedFloor(g,item){
+  var style=floorStyleOf(item);
+  var spec=buildFloor({style:style,x:item.x,z:item.z,rot:item.rot||0});
+  var uv=spec.uv;
+  var key=style+'|'+(uv.u0%1).toFixed(3)+'|'+(uv.v0%1).toFixed(3)
+    +'|'+(uv.u1-uv.u0).toFixed(3)+'|'+(uv.v1-uv.v0).toFixed(3);
+  if(!floorMatCache[key]){
+    var tx=floorTexture(style).clone();tx.needsUpdate=true;
+    tx.wrapS=tx.wrapT=THREE.RepeatWrapping;
+    tx.repeat.set(uv.u1-uv.u0,uv.v1-uv.v0);tx.offset.set(uv.u0,uv.v0);
+    floorMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
+      roughness:spec.material.roughness,metalness:0});
+  }
+  var geoKey=item.w+'x'+item.d;
+  if(!floorGeoCache[geoKey])
+    floorGeoCache[geoKey]=new THREE.BoxGeometry(item.w,0.05,item.d);
+  var mesh=new THREE.Mesh(floorGeoCache[geoKey],floorMatCache[key]);
+  mesh.position.y=0.025;mesh.receiveShadow=true;mesh.castShadow=false;
+  mesh.userData.floorStyleTile=style;
+  mesh.userData.floorUvKey=key;
+  g.add(mesh);
+}
+window.__officeWallFloorDebug=function(){
+  return{wallStyles:Object.keys(WALL_STYLES),
+    floorStyles:Object.keys(FLOOR_STYLES),
+    floorGroups:groupFloorTiles(bmItems).map(function(gr){
+      return{style:gr.style,count:gr.count};}),
+    walls:bmItems.filter(function(i){return isWallKind(i.kind)&&!i.hidden;}).length,
+    floors:bmItems.filter(function(i){return bmIsFloorKind(i.kind)&&!i.hidden;}).length};
+};
+
 function bmBuildAdded(item,opts){
   var preview=!!(opts&&opts.preview);
   var g=new THREE.Group(),w=item.w,d=item.d;
@@ -3917,7 +4174,7 @@ function bmBuildAdded(item,opts){
        (bmSyncPropBatches); the per-item group stays empty so
        selection/drag still have a transform to drive */
     if(library.meshFor(item))return g;
-    const model=library.model(item);
+    const model=isWallKind(item.kind)?null:library.model(item);
     if(model){g.add(model);return g;}
   }
   if(item.kind==='room'){
@@ -4106,35 +4363,40 @@ function bmBuildAdded(item,opts){
     [-0.075,0,0.075].forEach(function(tx){
       sph(g,0.026,0xf2a7b8,tx,railY+0.065,railZ-0.035,{sz:0.35,cast:false,rough:0.9});});
   }else if(item.kind==='sofa'){
-    /* Leisure sofa: one seat cushion per lockable slot (seats.ts
-       seatSlotCount), cushion tops at exactly 0.82m, back cushions,
-       padded armrests, throw pillows, turned wooden legs. Sitter
-       faces local -z. Footprint unchanged. */
-    box(g,w,0.46,d,C.sofa,0,0.36,0,{round:0.1,rough:0.92});
-    box(g,w,0.85,0.3,C.sofa,0,0.92,d/2-0.15,{round:0.1,rough:0.92});
+    /* sofa v2 GLB procedural approximation (thumbnail / ghost /
+       load failure only — the old sofa-sage look is deleted, Leo
+       2026-12-31 入Live PR14): cream蓬鬆 frame, mint cushions,
+       light-wood arm tops, authored 1.600x0.720x0.820m bottom
+       pivot x/z centred inside the locked 2.5x1 footprint.
+       Seat slots/anchors unchanged (seats.ts); sitter faces
+       local -z, backrest at local +z. */
+    box(g,1.44,0.1,0.7,0xebbf8b,0,0.05,0,{round:0.03,rough:0.7});
+    box(g,1.6,0.34,0.82,0xf2e5cc,0,0.27,0,{round:0.1,rough:0.95});
+    box(g,1.6,0.42,0.24,0xf2e5cc,0,0.51,0.29,{round:0.1,rough:0.95});
     [-1,1].forEach(function(sgn){
-      box(g,0.32,0.42,d,C.sofa,sgn*(w/2-0.16),0.79,0,{round:0.1,rough:0.92});
-      box(g,0.34,0.09,d*0.8,0x93d3b8,sgn*(w/2-0.16),1.03,-0.04,{round:0.04,rough:0.95});
-      cyl(g,0.035,0.028,0.16,0x8a5a3b,sgn*(w/2-0.2),0.08,-d/2+0.18,{rough:0.6,seg:12});
-      cyl(g,0.035,0.028,0.16,0x8a5a3b,sgn*(w/2-0.2),0.08,d/2-0.18,{rough:0.6,seg:12});
+      box(g,0.26,0.3,0.82,0xf2e5cc,sgn*0.67,0.5,0,{round:0.1,rough:0.95});
+      box(g,0.28,0.05,0.7,0xebbf8b,sgn*0.67,0.68,0,{round:0.02,rough:0.6});
     });
     var nC=seatSlotCount(item);
     for(var ci=0;ci<nC;ci++){
-      var cx2=seatSlotX(item,ci);
-      box(g,0.86,0.2,d-0.42,0x93d3b8,cx2,0.72,-0.06,{round:0.08,rough:0.95});
-      var bc2=box(g,0.84,0.52,0.18,0x7fc7a8,cx2,1.08,d/2-0.36,{round:0.08,rough:0.95});
+      var cx2=(ci-(nC-1)/2)*0.52;
+      box(g,0.5,0.16,0.52,0x9fcab7,cx2,0.46,-0.08,{round:0.08,rough:0.95});
+      var bc2=box(g,0.5,0.34,0.14,0x83baae,cx2,0.6,0.2,{round:0.08,rough:0.95});
       bc2.rotation.x=0.14;
     }
-    var tp1=box(g,0.42,0.42,0.14,C.gold,-w/2+0.55,1.0,d/2-0.42,{round:0.07,rough:0.95});
-    tp1.rotation.set(0.18,0.15,0.14);
-    var tp2=box(g,0.42,0.42,0.14,C.red,w/2-0.55,1.0,d/2-0.42,{round:0.07,rough:0.95});
-    tp2.rotation.set(0.18,-0.12,-0.12);
   }else if(item.kind==='table'){
-    box(g,w,0.09,d,C.walnut,0,0.8,0,{round:0.04,rough:0.45});
+    /* table-oak GLB procedural approximation (thumbnail / ghost /
+       load failure only — the old table look is deleted, Leo
+       2026-12-31): oak top 0x986d49 (top surface 0.845m, the
+       BM_SURFACE_Y host height), darker apron 0x795236, dark
+       metal legs 0x394a4d, authored 1.5x0.845x1.0 inside the
+       locked 1.5x1 footprint. */
+    box(g,w,0.09,d,0x986d49,0,0.8,0,{round:0.03,rough:0.45});
+    box(g,w-0.18,0.08,d-0.16,0x795236,0,0.72,0,{round:0.02,rough:0.7});
     [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
-      box(g,0.09,0.76,0.09,0xa9744f,p[0]*(w/2-0.14),0.38,p[1]*(d/2-0.14),{});
+      box(g,0.07,0.72,0.07,0x394a4d,p[0]*(w/2-0.14),0.36,p[1]*(d/2-0.14),
+        {metal:0.5,rough:0.45});
     });
-    mug(g,-w/4,0.85,0,C.red);mug(g,w/4,0.85,0.1,C.blue);
   }else if(item.kind==='tree'){
     var ts=Math.min(w,d)/3;
     cyl(g,0.16*ts,0.24*ts,1.5*ts,0x9a6b4a,0,0.75*ts,0,{rough:0.9});
@@ -4184,119 +4446,19 @@ function bmBuildAdded(item,opts){
         bx+=bw+0.015;bi++;
       }
     }
-  }else if(item.kind==='wall'){
-    /* solid partition wall with skirting + top trim.
-       The body fills the full footprint depth (d) so two walls snapped
-       side by side on the 0.5m grid meet flush — before, the body was
-       only d*0.4 (0.2m) inside a 0.5m footprint, which left a visible
-       0.3m gap between neighbouring walls. */
-    /* thickness matches the glass wall frame (0.1m) — the footprint d
-       (0.5m) is only the grid slot it occupies */
-    var wt=Math.min(d,0.1);
-    /* Office wall (2026-12-31): warm-white panel body with vertical
-       panel lines, grey skirting, and a frosted-glass clerestory
-       band under an aluminium cap — the partition look from the
-       approved design sheet, still one build-editable piece. */
-    box(g,w,1.98,wt,STYLE.warmWhite,0,0.99,0,{round:0.005,rough:0.9});
-    var band=new THREE.Mesh(new THREE.PlaneGeometry(w,0.56),
-      frostedGlassMat);
-    band.position.y=2.3;band.renderOrder=5;g.add(band);
-    box(g,w,0.07,wt+0.03,STYLE.alu,0,2.0,0,{metal:0.35,rough:0.35});
-    [-0.5,0,0.5].forEach(function(px){
-      box(g,0.04,0.56,0.06,STYLE.alu,px*w/2,2.3,0,
-        {metal:0.35,rough:0.35});
-      [1,-1].forEach(function(face){
-        box(g,0.025,1.8,0.012,STYLE.panelLine,px*w/2,1.02,
-          face*(wt/2+0.006),{cast:false,rough:0.9});
-      });
-    });
-    [1,-1].forEach(function(face){
-      box(g,w*0.96,0.025,0.012,STYLE.panelLine,0,1.02,
-        face*(wt/2+0.006),{cast:false,rough:0.9});
-    });
-    /* end posts fill the full footprint depth: on the 0.25m structural
-       snap an L corner / T junction then meets flush with no notch
-       gap (check-wall-seams.mjs). Top 2.74 = shared structural height. */
-    [-1,1].forEach(function(sx){
-      box(g,0.12,2.74,d,STYLE.warmWhite,sx*(w/2-0.06),1.37,0,
-        {round:0.02,rough:0.85});
-    });
-    box(g,w,0.16,wt+0.02,STYLE.alu,0,2.66,0,
-      {round:0.02,metal:0.35,rough:0.35});
-    box(g,w,0.16,wt+0.025,STYLE.skirting,0,0.08,0,
-      {round:0.02,metal:0.3,rough:0.7});
-  }else if(item.kind==='doorwall'){
-    /* 門框牆: wall with a 1m doorway opening (two side panels +
-       lintel + aluminium frame) — the piece a double glass door
-       goes into. Warm-white panels, frosted clerestory band over
-       the side panels, grey skirting (office style 2026-12-31). */
-    var dw=Math.min(d,0.1);
-    var ow=Math.max(0.8,Math.min(1.0,w-0.6)),oh=2.15,side=(w-ow)/2;
-    [-1,1].forEach(function(sx){
-      var cx=sx*(ow/2+side/2);
-      box(g,side,1.98,dw,STYLE.warmWhite,cx,0.99,0,{round:0.02,rough:0.9});
-      var sband=new THREE.Mesh(new THREE.PlaneGeometry(side,0.56),
-        frostedGlassMat);
-      sband.position.set(cx,2.3,0);sband.renderOrder=5;g.add(sband);
-      box(g,side,0.07,dw+0.03,STYLE.alu,cx,2.0,0,{metal:0.35,rough:0.35});
-      [1,-1].forEach(function(face){
-        box(g,0.025,1.8,0.012,STYLE.panelLine,cx,1.02,
-          face*(dw/2+0.006),{cast:false,rough:0.9});
-      });
-      /* skirting on the side panels only — never across the doorway */
-      box(g,side,0.16,dw+0.025,STYLE.skirting,cx,0.08,0,
-        {round:0.02,metal:0.3,rough:0.7});
-      box(g,0.12,2.74,d,STYLE.warmWhite,sx*(w/2-0.06),1.37,0,
-        {round:0.02,rough:0.85});
-    });
-    box(g,ow,2.6-oh,dw,STYLE.warmWhite,0,oh+(2.6-oh)/2,0,
-      {round:0.005,rough:0.9});
-    box(g,w,0.16,dw+0.02,STYLE.alu,0,2.66,0,
-      {round:0.02,metal:0.35,rough:0.35});
-    box(g,0.1,oh,0.14,STYLE.alu,-ow/2+0.05,oh/2,0,
-      {metal:0.35,rough:0.35});
-    box(g,0.1,oh,0.14,STYLE.alu,ow/2-0.05,oh/2,0,
-      {metal:0.35,rough:0.35});
-    box(g,ow,0.12,0.14,STYLE.alu,0,oh+0.06,0,{metal:0.35,rough:0.35});
+  }else if(item.kind==='wall'||item.kind==='doorwall'
+      ||item.kind==='glasswall'||item.kind==='wall_cream_panel'
+      ||item.kind==='wall_glass_mint'||item.kind==='wall_wood_slat'){
+    /* unified wall panel + texture style (see buildUnifiedWall) */
+    buildUnifiedWall(g,item);
   }else if(item.kind==='floor'||item.kind==='floor_oak'
-      ||item.kind==='floor_dark'){
-    /* Light wood plank floor (office style): one merged
-       vertex-colour geometry — staggered planks, seam gaps and
-       grain strips — instanced by floorBatches, no texture. */
-    g.add(floorMeshFor(THREE,item));
-  }else if(item.kind==='floor_white'){
-    /* white ceramic tiles with grout lines */
-    box(g,w,0.045,d,0xd3dadb,0,0.025,0,{cast:false,rough:0.5});
-    var wnx=Math.max(1,Math.round(w/0.5)),wnz=Math.max(1,Math.round(d/0.5));
-    for(var wx=0;wx<wnx;wx++)for(var wz=0;wz<wnz;wz++){
-      box(g,w/wnx-0.03,0.052,d/wnz-0.03,0xf7f9f9,
-        -w/2+w*(wx+0.5)/wnx,0.028,-d/2+d*(wz+0.5)/wnz,{cast:false,rough:0.45});
-    }
-  }else if(item.kind==='floor_marble'){
-    /* large marble slabs, checker + glossy */
-    box(g,w,0.045,d,0xe9edf0,0,0.025,0,{cast:false,rough:0.3});
-    var mnx=Math.max(1,Math.round(w/1.0)),mnz=Math.max(1,Math.round(d/1.0));
-    for(var mx=0;mx<mnx;mx++)for(var mz=0;mz<mnz;mz++){
-      box(g,w/mnx-0.015,0.052,d/mnz-0.015,((mx+mz)%2)?0xf7fafb:0xe2e8ec,
-        -w/2+w*(mx+0.5)/mnx,0.028,-d/2+d*(mz+0.5)/mnz,{cast:false,rough:0.28});
-    }
-  }else if(item.kind==='floor_tatami'){
-    /* tatami mats: straw mats 1x0.5 with green edge trim */
-    box(g,w,0.045,d,0x8a9a62,0,0.025,0,{cast:false,rough:0.9});
-    var tnx=Math.max(1,Math.round(w/1.0)),tnz=Math.max(1,Math.round(d/0.5));
-    for(var tx=0;tx<tnx;tx++)for(var tz=0;tz<tnz;tz++){
-      box(g,w/tnx-0.05,0.052,d/tnz-0.05,((tx+tz)%2)?0xd6ce93:0xcbc282,
-        -w/2+w*(tx+0.5)/tnx,0.028,-d/2+d*(tz+0.5)/tnz,{cast:false,rough:0.95});
-    }
-  }else if(item.kind==='floor_stone'){
-    /* grey stone paving slabs */
-    box(g,w,0.045,d,0x83898d,0,0.025,0,{cast:false,rough:0.9});
-    var snx=Math.max(1,Math.round(w/0.5)),snz=Math.max(1,Math.round(d/0.5));
-    for(var sx2=0;sx2<snx;sx2++)for(var sz2=0;sz2<snz;sz2++){
-      if((sx2+sz2)%2)continue;
-      box(g,w/snx-0.03,0.052,d/snz-0.03,0xa7aeb2,
-        -w/2+w*(sx2+0.5)/snx,0.028,-d/2+d*(sz2+0.5)/snz,{cast:false,rough:0.9});
-    }
+      ||item.kind==='floor_dark'||item.kind==='floor_white'
+      ||item.kind==='floor_marble'||item.kind==='floor_tatami'
+      ||item.kind==='floor_stone'||item.kind==='floor_grass'
+      ||item.kind==='floor_sand'||item.kind==='floor_concrete'
+      ||item.kind==='floor_carpet'){
+    /* unified 2x2 tile model + texture style (buildUnifiedFloor) */
+    buildUnifiedFloor(g,item);
   }else if(item.kind==='lamp'){
     cyl(g,0.26,0.3,0.06,0x9a7b5f,0,0.03,0,{});
     cyl(g,0.03,0.03,1.6,0x9a7b5f,0,0.85,0,{});
@@ -4306,7 +4468,7 @@ function bmBuildAdded(item,opts){
       side:THREE.DoubleSide});
     var lampBulb=sph(g,0.09,0xfff3d6,0,1.72,0,{cast:false,
       material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
-    if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',
+    if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',itemId:item.id,
       bulbMat:lampBulb.material,shadeMat:shade.material,
       shadeEmissive:0.95,intensity:20,distance:10,glowScale:1.7});
   }else if(item.kind==='tv'){
@@ -4339,28 +4501,6 @@ function bmBuildAdded(item,opts){
     box(g,w*0.8,0.6,0.03,0x4e9678,0,0.5,d/2+0.01,{cast:false,rough:0.7});
     mug(g,-w/4,1.04,0,C.red);mug(g,w/4,1.04,0.08,C.blue);
     cyl(g,0.14,0.16,0.36,0xb08968,w/2-0.28,1.22,-d/4,{rough:0.4});
-  }else if(item.kind==='glasswall'){
-    /* Same module as the solid wall, office partition style:
-       warm-white lower panel to the 1.02m rail, clear glass above,
-       aluminium frame/mullions, grey skirting, cap to the shared
-       2.74 top; end posts fill the footprint depth and sit INSIDE
-       the footprint. */
-    box(g,w,1.02,0.09,STYLE.warmWhite,0,0.51,0,{rough:0.9});
-    box(g,w,0.16,0.115,STYLE.skirting,0,0.08,0,{rough:0.7,metal:0.3});
-    var gp=new THREE.Mesh(new THREE.PlaneGeometry(w,1.58),roomGlassMat);
-    gp.position.y=1.81;gp.renderOrder=5;g.add(gp);
-    box(g,w,0.16,0.12,0,{material:frameMat},0,2.66,0);
-    box(g,w,0.09,0.11,0,{material:frameMat},0,1.02,0);
-    box(g,0.09,2.6,0.09,0,{material:frameMat},0,1.3,0);
-    [-0.5,0.5].forEach(function(px){
-      [1,-1].forEach(function(face){
-        box(g,0.025,0.86,0.012,STYLE.panelLine,px*w/2,0.55,
-          face*0.051,{cast:false,rough:0.9});
-      });
-    });
-    [-1,1].forEach(function(sx){
-      box(g,0.12,2.74,d,0,{material:frameMat},sx*(w/2-0.06),1.37,0);
-    });
   }else if(item.kind==='door'){
     /* Double glass meeting door (Leo picked style 2, 2026-12-31):
        aluminium frame posts + lintel stay fixed; two frosted-glass
@@ -4709,7 +4849,7 @@ function bmBuildAdded(item,opts){
       roughness:0.45,metalness:0.25,side:THREE.DoubleSide});
     var pbulb=sph(g,0.1,0xffe2ae,0,2.52,0,{cast:false});
     pbulb.material=new THREE.MeshBasicMaterial({color:0xffe2ae});
-    if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',
+    if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',itemId:item.id,
       bulbMat:pbulb.material,shadeMat:pshade.material,shadeEmissive:0.3,
       intensity:26,distance:11,glowScale:1.8});
   }else if(item.kind==='sign'){
@@ -4740,32 +4880,6 @@ function bmBuildAdded(item,opts){
     var wback=box(g,0.54,0.68,0.09,C.teal,0.1,0.94,d*0.34+0.26,{round:0.04,rough:0.85});
     wback.rotation.x=0.1;
     cyl(g,0.04,0.04,0.46,0x9a7b5f,0.1,0.25,d*0.34,{metal:0.7,rough:0.35});
-  }else if(item.kind==='floor_grass'){
-    /* outdoor grass tile: checker greens, NOT an indoor floor */
-    box(g,w,0.045,d,0x6fbf73,0,0.025,0,{cast:false,rough:0.95});
-    var gnx=Math.max(1,Math.round(w/0.5)),gnz=Math.max(1,Math.round(d/0.5));
-    for(var gx2=0;gx2<gnx;gx2++)for(var gz2=0;gz2<gnz;gz2++){
-      if((gx2+gz2)%2)continue;
-      box(g,w/gnx-0.02,0.052,d/gnz-0.02,0x8fd07a,
-        -w/2+w*(gx2+0.5)/gnx,0.028,-d/2+d*(gz2+0.5)/gnz,{cast:false,rough:0.95});}
-  }else if(item.kind==='floor_sand'){
-    box(g,w,0.045,d,0xeed9a8,0,0.025,0,{cast:false,rough:0.95});
-    var snx2=Math.max(1,Math.round(w/0.5)),snz2=Math.max(1,Math.round(d/0.5));
-    for(var sx3=0;sx3<snx2;sx3++)for(var sz3=0;sz3<snz2;sz3++){
-      if((sx3+sz3)%2)continue;
-      box(g,w/snx2-0.02,0.052,d/snz2-0.02,0xf6e3b8,
-        -w/2+w*(sx3+0.5)/snx2,0.028,-d/2+d*(sz3+0.5)/snz2,{cast:false,rough:0.95});}
-  }else if(item.kind==='floor_concrete'){
-    box(g,w,0.045,d,0xb9bcbe,0,0.025,0,{cast:false,rough:0.9});
-    var cnx=Math.max(1,Math.round(w/1.0)),cnz=Math.max(1,Math.round(d/1.0));
-    for(var cx2=0;cx2<cnx;cx2++)for(var cz2=0;cz2<cnz;cz2++)
-      box(g,w/cnx-0.035,0.052,d/cnz-0.035,((cx2+cz2)%2)?0xc6c9cb:0xadb1b4,
-        -w/2+w*(cx2+0.5)/cnx,0.028,-d/2+d*(cz2+0.5)/cnz,{cast:false,rough:0.9});
-  }else if(item.kind==='floor_carpet'){
-    /* Grey carpet tiles (office style): merged vertex-colour
-       geometry, fine seams, subtle tone alternation and a rare
-       teal accent tile — instanced by floorBatches. */
-    g.add(floorMeshFor(THREE,item));
   }else if(item.kind==='rug'){
     box(g,w,0.035,d,0xf2c4a0,0,0.02,0,{cast:false,rough:0.95});
     box(g,Math.max(0.2,w-0.5),0.04,Math.max(0.2,d-0.5),0xfbe3cb,0,0.025,0,
@@ -4801,6 +4915,23 @@ function bmBuildAdded(item,opts){
     var pencil=cyl(g,0.007,0.007,0.17,0xf6c453,0.02,0.04,0.02,
       {rz:Math.PI/2,rough:0.6});
     pencil.rotation.y=0.5;
+  }else if(item.kind==='toilet_men_sign'||item.kind==='toilet_women_sign'){
+    /* Toilet sign GLB procedural approximation (thumbnail / ghost /
+       load failure only): 0.5x0.5 wall plate mounted at 1.6m,
+       blue 男 / pink 女. The GLB (standard/lite, always) is the
+       real piece; assetLibrary mounts it at the same height. */
+    var women=item.kind==='toilet_women_sign';
+    box(g,0.5,0.5,0.05,women?0xf2a7b8:0x5da8d8,0,1.6,0,{round:0.03,rough:0.55});
+    var signTex2=canvasTex(256,256,function(ctx,cw,h){
+      ctx.fillStyle=women?'#f2a7b8':'#5da8d8';ctx.fillRect(0,0,cw,h);
+      ctx.fillStyle='#ffffff';ctx.textAlign='center';
+      ctx.font='900 150px '+FONT;ctx.fillText(women?'女':'男',cw/2,175);
+    });
+    [0.028,-0.028].forEach(function(off,i){
+      var pl=new THREE.Mesh(new THREE.PlaneGeometry(0.46,0.46),
+        new THREE.MeshBasicMaterial({map:signTex2.tex,transparent:true}));
+      pl.position.set(0,1.6,off);if(i)pl.rotation.y=Math.PI;g.add(pl);
+    });
   }
   return g;
 }
@@ -4828,6 +4959,19 @@ var DOOR_FULL=1.75; /* ~100 degrees */
 var doorGroups={},doorGroupList=[];
 actors.ceo.who='ceo';actors.coo.who='coo';
 if(actors.vivy)actors.vivy.who='vivy';
+/* Gender routing (Leo 2026-12-31, characterGender.js updated
+   9e5152fc version): Vivy female, everyone else male. Actors
+   carry the gender field; toilet destinations are chosen only
+   from the matching toilet_men_sign / toilet_women_sign pieces. */
+allActors().forEach(function(a){a.gender=getCharacterGender({id:a.who});});
+function toiletDestinationFor(who){
+  var signs=bmItems.filter(function(i){return !i.hidden&&
+    (i.kind==='toilet_men_sign'||i.kind==='toilet_women_sign');})
+    .map(function(i){return{id:i.id,kind:i.kind,x:i.x,z:i.z,
+      gender:i.kind==='toilet_women_sign'?'female':'male'};});
+  return chooseToiletDestination({id:who},signs);
+}
+window.__officeToiletDestination=toiletDestinationFor;
 function allActors(){
   return [actors.ceo,actors.coo,actors.vivy].filter(Boolean);}
 allActors().forEach(function(a){
@@ -5018,6 +5162,7 @@ function doorSyncFromLayout(){
         if(!grp.swingSide)grp.swingSide=1;}
       else{grp.state='closed';grp.angle=0;grp.swingSide=0;}
       grp.stateSince=performance.now();grp.holdSince=0;
+      grp.manualUntil=0;
     }
     groups[key]=grp;list.push(grp);
     doorApplyAngle(grp);
@@ -5310,7 +5455,8 @@ function updateDoors(dt){
           grp.angle=DOOR_FULL;grp.state='open';grp.stateSince=now;
         }
       }
-      if(!holderCount&&now-grp.stateSince>2500){
+      if(!holderCount&&now-grp.stateSince>2500
+        &&!(grp.manualUntil>now)){
         grp.state='closing';grp.stateSince=now; /* timeout reset */
       }
     }else if(grp.state==='open'){
@@ -5325,7 +5471,7 @@ function updateDoors(dt){
       if(holderCount)grp.holdSince=0;
       else{
         if(!grp.holdSince)grp.holdSince=now;
-        if(!zone&&!doorWaiterNear(grp)
+        if(!zone&&!doorWaiterNear(grp)&&!(grp.manualUntil>now)
           &&(now-grp.holdSince>450||now-grp.stateSince>12000)){
           grp.state='closing';grp.stateSince=now;
         }
@@ -5489,6 +5635,7 @@ window.__officeReachTest=function(who,v){
    smear. Hidden pieces get no blob. */
 var CONTACT_SHADOW_CAP=220,CONTACT_SHADOW_OPACITY=0.2;
 var CONTACT_SHADOW_SKIP={room:1,wall:1,doorwall:1,glasswall:1,door:1,
+  wall_cream_panel:1,wall_glass_mint:1,wall_wood_slat:1,
   pillar:1,stairs:1,railing:1,curtain:1,rug:1,pendant_light:1,
   painting:1,mirror:1,clock:1,sign:1,decor:1,
   nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
@@ -5612,7 +5759,8 @@ function bmApplyToScene(){
       ecsSyncBuildItem(item,reg.group,reg);
     }else{
       seen[item.id]=true;
-      var sig=item.kind+'|'+item.w+'|'+item.d+'|'+item.label+'|'+library.key(item);
+      var sig=item.kind+'|'+item.w+'|'+item.d+'|'+item.label+'|'+library.key(item)
+        +'|'+JSON.stringify(item.attachments||null)+'|'+(item.style||'');
       var cur=bmAddedGroups[item.id];
       if(!cur||cur.sig!==sig){
         if(cur)office.remove(cur.group);
@@ -5626,7 +5774,9 @@ function bmApplyToScene(){
        as static units; registering the whole room group would fade
        its rug/sign/door too. Added rooms register per wall segment. */
     if(item.kind==='wall'||item.kind==='doorwall'
-      ||item.kind==='glasswall'||item.kind==='pillar'
+      ||item.kind==='glasswall'||item.kind==='wall_cream_panel'
+      ||item.kind==='wall_glass_mint'||item.kind==='wall_wood_slat'
+      ||item.kind==='pillar'
       ||item.kind==='door'
       ||(item.kind==='room'&&!item.exist)){
       var wg=item.exist?(bmRegistry[item.exist]
@@ -5899,7 +6049,7 @@ container.addEventListener('pointermove',function(e){
     return;
   }
   if(bmHoverQueued)return;
-  bmHoverQueued={x:e.clientX,y:e.clientY};
+  bmHoverQueued={x:e.clientX,y:e.clientY,alt:e.altKey};
   requestAnimationFrame(function(){
     var q=bmHoverQueued;bmHoverQueued=null;
     if(!q||!bmOpen||bmGhost||bmDrag||bmGhostDrag)return;
@@ -5907,11 +6057,11 @@ container.addEventListener('pointermove',function(e){
     var planes=Object.keys(bmHitPlanes).map(function(id){
       return bmHitPlanes[id];});
     var hits=bmRay.intersectObjects(planes,false);
-    var item=null;
-    if(hits.length){
-      var id=hits[0].object.userData.bmItemId;
-      item=bmItems.find(function(i){return i.id===id&&!i.hidden;})||null;
-    }
+    /* same floor-select block as a click, so hover never outlines
+       a floor tile that a click would resolve to the piece on top */
+    var cands=bmPickCandidates(hits);
+    var resolved=bmResolveCandidates(cands,!!q.alt);
+    var item=resolved?resolved.item:null;
     if(!item||item.id===bmSelectedId){bmHoverClear();return;}
     bmHoverShow(item);
   });
@@ -6333,6 +6483,26 @@ function bmClearSearch(focusSearch){
     bmCards.push({el:b,kind:kind,cat:spec.cat,favEl:favEl,
       search:(spec.label+' '+kind+' '+spec.cat).toLowerCase()});
   });
+  /* 窗貼牆入口 (Leo 2026-12-31): window is an attachment, not a
+     catalogue kind — a pseudo-card in 結構 that starts the same
+     aim-at-wall ghost as 門; confirming attaches a window (hole +
+     glass pane + sill) to that wall. No new kind, no layout item
+     of its own, catalogue size-lock untouched. */
+  var wb=document.createElement('button');
+  wb.type='button';wb.className='bmCatCard';
+  wb.dataset.kind='window';wb.dataset.cat='結構';
+  wb.title='窗 · 貼附牆';
+  wb.setAttribute('aria-label','預覽窗（結構，貼附牆），撳幅牆再撳確認放置');
+  wb.innerHTML='<span class="bmThumb" aria-hidden="true" '
+    +'style="display:flex;align-items:center;justify-content:center;'
+    +'font-size:28px">窗</span>'
+    +'<span class="bmBadge">貼牆</span>'
+    +'<span class="bmCname">窗</span>';
+  wb.addEventListener('click',function(){
+    bmKbDeactivate();bmGhostStart('window');});
+  bmCatalogEl.appendChild(wb);
+  bmCards.push({el:wb,kind:'window',cat:'結構',favEl:null,
+    search:'窗 window 貼窗 結構'});
   bmRefreshCatalog();
 })();
 /* Catalogue keyboard browsing (desktop): arrow keys move a dashed
@@ -6599,8 +6769,8 @@ function bmOverlapOther(item,ignoreIds){
     }
     if(BM_NONSOLID[item.kind]||BM_NONSOLID[o.kind])return;
     if((item.kind==='room')!==(o.kind==='room'))return;
-    if((item.kind==='door'&&o.kind==='doorwall')
-      ||(item.kind==='doorwall'&&o.kind==='door'))return;
+    if((item.kind==='door'&&(o.kind==='doorwall'||item.wallId===o.id))
+      ||(o.kind==='door'&&(item.kind==='doorwall'||o.wallId===item.id)))return;
     if(!bmRectOverlap(item,o))return;
     if(BM_FINE[item.kind]&&BM_FINE[o.kind]
       &&bmOverlapArea(item,o)<=0.12)return;
@@ -6670,6 +6840,38 @@ function bmNudgeHtml(attr,nd,prefix){
     +'<button type="button" class="bmDirDown" '+attr+'="'+nd.down+'" aria-label="'+prefix+'向下移'+step+'" title="'+prefix+'向下移'+step+'">↓</button>'
     +'</span>';
 }
+/* Style picker for unified wall/floor: swapping style changes only
+   texture/material (item.style), never kind/footprint/position.
+   Legacy kinds show their mapped style as current. */
+var WALL_STYLE_LABELS={wood_slat:'木條',cream_panel:'奶白',mint_glass:'薄荷玻璃'};
+var FLOOR_STYLE_LABELS={oak:'橡木',dark:'深色木',white:'白瓷磚',marble:'大理石',
+  tatami:'榻榻米',stone:'石磚',grass:'草地',sand:'沙地',concrete:'水泥',
+  carpet:'地毯',plain:'素面'};
+function bmStyleRowHtml(item){
+  var isWall=isWallKind(item.kind),isFloor=bmIsFloorKind(item.kind);
+  if(!isWall&&!isFloor)return '';
+  var cur=isWall?wallStyleOf(item):floorStyleOf(item);
+  var labels=isWall?WALL_STYLE_LABELS:FLOOR_STYLE_LABELS;
+  var btns=Object.keys(labels).map(function(st){
+    return '<button type="button" data-style="'+st+'" '
+      +'aria-pressed="'+(st===cur?'true':'false')+'" '
+      +'aria-label="款式：'+labels[st]+'">'+labels[st]+'</button>';
+  }).join('');
+  return '<div class="bmStyleRow" role="group" aria-label="'
+    +(isWall?'牆款式':'地板款式')+'"><span>'
+    +(isWall?'牆款式':'地板款式')+'</span>'+btns+'</div>';
+}
+function bmWireStyleRow(root,item){
+  root.querySelectorAll('button[data-style]').forEach(function(b){
+    b.addEventListener('click',function(){
+      if(item.style===b.dataset.style)return;
+      bmPushHistory();
+      item.style=b.dataset.style;
+      bmMarkDirty();bmApplyToScene();bmRenderSel();
+      bmToast('已換款式');
+    });
+  });
+}
 function bmRenderSel(){
   document.body.classList.toggle('bm-sel-active',
     !!(bmGhost||bmSelected()));
@@ -6677,7 +6879,7 @@ function bmRenderSel(){
   if(bmGhost){
     var g=bmGhost;
     bmSelEl.innerHTML=bmSelToggleHtml()
-      +'<span class="bmClusterLabel bmSelHint bmGhostHint">'+BM_KINDS[g.kind].label+'</span>'
+      +'<span class="bmClusterLabel bmSelHint bmGhostHint">'+bmKindSpec(g.kind).label+'</span>'
       +'<div class="bmCluster">'
       +bmNudgeHtml('data-gnudge',nd,'預覽')
       +'<div class="bmClusterActions">'
@@ -6723,6 +6925,8 @@ function bmRenderSel(){
       :'<button type="button" data-act="dup" aria-label="複製呢件物件" title="複製"><span aria-hidden="true">⧉</span><span class="bmBtnText"> 複製</span></button>')
     +'<button type="button" data-act="del" class="bmDel" aria-label="刪除呢件物件" title="刪除"><span aria-hidden="true">🗑</span><span class="bmBtnText"> 刪除</span></button>'
     +'</div></div>'
+    +fiOwnerRowHtml(item)
+    +bmStyleRowHtml(item)
     +'</div>'
     +'<span class="bmReason" id="bmSelReason" role="status"></span>';
   var nameInput=bmSelEl.querySelector('#bmName');
@@ -6737,6 +6941,7 @@ function bmRenderSel(){
   bmSelEl.querySelectorAll('button[data-act]').forEach(function(b){
     b.addEventListener('click',function(){bmSelAction(b.dataset.act);});
   });
+  fiWireOwnerRow(bmSelEl,item);bmWireStyleRow(bmSelEl,item);
   bmSelEl.querySelectorAll('button[data-nudge]').forEach(function(b){
     b.addEventListener('click',function(){
       var p=b.dataset.nudge.split(',');
@@ -6905,7 +7110,7 @@ function bmOverlapCount(item,ignoreIds){
     if(ignoreIds&&ignoreIds[o.id])return;
     if((item.kind==='room')!==(o.kind==='room'))return;
     /* a door lives inside a doorwall opening — they are meant to overlap */
-    if((item.kind==='door'&&o.kind==='doorwall')||(item.kind==='doorwall'&&o.kind==='door'))return;
+    if((item.kind==='door'&&(o.kind==='doorwall'||item.wallId===o.id))||(o.kind==='door'&&(item.kind==='doorwall'||o.wallId===item.id)))return;
     if(!bmRectOverlap(item,o))return;
     /* 90° corner joints: two walls meeting at an edge corner overlap by a
        0.25x0.25 square — allow that, block anything bigger */
@@ -7030,18 +7235,11 @@ function bmColliders(){
   bmItems.forEach(function(item){
     if(item.hidden||BM_NONSOLID[item.kind])return;
     if(item.kind==='door')return; /* an open door never blocks the doorway */
-    if(item.kind==='doorwall'){
-      /* wall with a 1m doorway in the middle: two solid segments,
-         characters pathfind through the gap */
-      var segW=Math.max(0,(item.w-1.05)/2);
-      if(segW>0.05){
-        var th2=(item.rot||0)*Math.PI/180;
-        [-1,1].forEach(function(s){
-          var lx=s*(0.525+segW/2);
-          add(item.id+':'+s,item.x+Math.cos(th2)*lx,
-            item.z-Math.sin(th2)*lx,segW,item.d,item.rot);
-        });
-      }
+    if(isWallKind(item.kind)&&attachmentsOf(item).length){
+      /* attached door digs its A* gap; window sill keeps blocking.
+         Segments derive from the same panels that render. */
+      worldColliders(item).forEach(function(c){
+        add(c.id,c.x,c.z,c.w,c.d,c.rot);});
       return;
     }
     if(item.kind!=='room'){add(item.id,item.x,item.z,item.w,item.d,item.rot);return;}
@@ -7160,7 +7358,7 @@ function charBlockedGrid(colliders,bounds){
   });
   return blocked;
 }
-function charLegPath(from,to,blockedBase,bounds){
+function charLegPath(from,to,blockedBase,bounds,routeSeed){
   var cols=bounds.cols,rows=bounds.rows;
   function cellOf(pt){
     return{x:Math.max(0,Math.min(cols-1,Math.floor((pt[0]-bounds.minX)/BM_CELL))),
@@ -7223,7 +7421,8 @@ function charLegPath(from,to,blockedBase,bounds){
       if(blocked[ni])return;
       if(dir[0]&&dir[1]&&(blocked[cz2*cols+nx]||blocked[nz*cols+cx2]))
         return; /* no cutting corners through walls */
-      var ng=(gs[cur]||0)+dir[2];
+      var ng=(gs[cur]||0)+dir[2]
+        +(routeSeed?routeJitter(routeSeed,ni):0);
       if(gs[ni]!==undefined&&gs[ni]<=ng)return;
       gs[ni]=ng;came[ni]=cur;
       fs[ni]=ng+Math.hypot(goal.x-nx,goal.z-nz);
@@ -7261,7 +7460,8 @@ function setQueue(a,pts){
   var path=[],cur=from,ok=true;
   pts.forEach(function(pt){
     if(!ok)return;
-    var leg=charLegPath(cur,pt,blockedBase,bounds);
+    a.routeSeed=(a.routeSeed||0)+1;
+    var leg=charLegPath(cur,pt,blockedBase,bounds,a.routeSeed);
     if(!leg){ok=false;return;}
     path=path.concat(leg);
     cur=pt;
@@ -7296,6 +7496,7 @@ function bmSelAction(act){
     var copy=bmClone([item])[0];
     copy.id='add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999);
     copy.exist=null;copy.hidden=false; /* duplicate is a fresh added piece */
+    delete copy.seatOwner; /* one main chair per person: copy is public */
     var placed=false;
     [[0.5,0.5],[-0.5,0.5],[0.5,-0.5],[-0.5,-0.5],[1,0],[-1,0],[0,1],[0,-1],
      [1.5,0],[-1.5,0],[0,1.5],[0,-1.5],[2,0],[-2,0],[0,2],[0,-2]]
@@ -7319,8 +7520,16 @@ function bmSelAction(act){
     return;
   }else if(act==='del'){
     bmPushHistory(before);
+    if(item.kind==='door'&&item.wallId){
+      /* deleting the leaf detaches it: wall hole closes （補牆） */
+      bmItems.forEach(function(i){
+        if(i.id===item.wallId)i.attachments=
+          detachOpening(i,item.attachId).attachments;});
+    }
     if(item.exist)item.hidden=true;
     else bmItems=bmItems.filter(function(i){return i.id!==item.id;});
+    /* wall gone/hidden: attached leaves go too, never floating */
+    bmItems=syncDoorItems(bmItems);
     bmSelectedId=null;
     bmMarkDirty();bmApplyToScene();bmRenderSel();
     bmToast('已刪除');
@@ -7380,7 +7589,7 @@ function bmGhostRefresh(){
   var g=bmGhost;if(!g)return;
   var t={kind:g.kind,w:g.w,d:g.d,rot:g.rot,x:g.x,z:g.z};
   bmClampCentre(t);g.x=t.x;g.z=t.z;
-  if(g.kind==='door'){
+  if(g.kind==='door'||g.kind==='window'){
     g.reason=g.doorWall?'':'撳幅牆';
     g.ok=!g.reason;
     if(g.doorWall){g.x=g.doorWall.x;g.z=g.doorWall.z;g.rot=g.doorWall.rot||0;}
@@ -7389,7 +7598,12 @@ function bmGhostRefresh(){
     g.ok=!g.reason;
   }
   g.group.position.set(g.x,bmItemY(t),g.z);
-  g.group.rotation.y=g.rot*Math.PI/180;
+  /* ghost shows the facing the placed piece will render with:
+     a seat ghost beside a desk/table previews turned to face it,
+     exactly as seatYawOf will draw it once placed */
+  g.group.rotation.y=g.rot*Math.PI/180
+    +seatYawOf({id:'ghost',kind:g.kind,label:'',x:g.x,z:g.z,
+      w:g.w,d:g.d,rot:g.rot,exist:null,hidden:false});
   g.mats.forEach(function(m){if(m.color)m.color.setHex(g.ok?m.userData.orig:0xff8080);});
   if(g.outlineMat){g.outlineMat.color.setHex(g.ok?0x2e7d4f:0xc0392b);
     g.outlineMat.dashSize=g.ok?100:0.18;g.outlineMat.gapSize=g.ok?0:0.12;
@@ -7405,7 +7619,7 @@ function bmGhostMoveAt(fx,fz){
   var g=bmGhost;if(!g)return;
   var t={kind:g.kind,w:g.w,d:g.d,rot:g.rot};
   var x=bmSnapFor(t,fx),z=bmSnapFor(t,fz);
-  if(BM_FINE[g.kind]&&g.kind!=='door'){
+  if(BM_FINE[g.kind]&&g.kind!=='door'&&g.kind!=='window'){
     var an=bmStructAnchor(t,fx,fz);
     if(an){x=an.x;z=an.z;if(!g.manualRot)g.rot=an.rot;}
   }
@@ -7424,11 +7638,22 @@ function bmGhostEnd(){
   bmCatalogPick=null;bmRefreshCatalog();
   if(bmOpen)bmRenderSel();
 }
+function bmKindSpec(kind){
+  return BM_KINDS[kind]||{label:'窗',w:1,d:0.5,cat:'結構'};}
 function bmGhostStart(kind){
   if(bmGhost&&bmGhost.kind===kind){bmGhostEnd();return;}
   if(bmGhost)bmGhostEnd();
-  var spec=BM_KINDS[kind];
-  var group=bmBuildAdded({id:'ghost',kind:kind,label:spec.label,x:0,z:0,
+  var spec=bmKindSpec(kind);
+  var group;
+  if(kind==='window'){
+    group=new THREE.Group();
+    box(group,1,1.2,0.08,0xbfe6d8,0,1.5,0,{rough:0.25});
+    [-1,1].forEach(function(sx){
+      box(group,0.08,1.28,0.12,STYLE.alu,sx*0.46,1.5,0,
+        {metal:0.35,rough:0.35});});
+    box(group,1,0.08,0.12,STYLE.alu,0,2.12,0,{metal:0.35,rough:0.35});
+    box(group,1,0.08,0.14,STYLE.alu,0,0.88,0,{metal:0.35,rough:0.35});
+  }else group=bmBuildAdded({id:'ghost',kind:kind,label:spec.label,x:0,z:0,
     w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},{preview:true});
   var mats=[];
   group.traverse(function(o){
@@ -7464,19 +7689,27 @@ function bmGhostStart(kind){
 }
 function bmGhostConfirm(){
   var g=bmGhost;if(!g)return;
-  if(g.kind==='door'){
+  if(g.kind==='door'||g.kind==='window'){
     var wall=g.doorWall;
     if(!wall){bmToast('撳幅牆');return;}
-    var has=bmItems.some(function(o){return !o.hidden&&o.kind==='door'
-      &&Math.abs(o.x-wall.x)<0.05&&Math.abs(o.z-wall.z)<0.05;});
-    if(has){bmToast('已經有門');return;}
+    var isWin=g.kind==='window';
+    var attId='att-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999);
+    var att=isWin?{id:attId,type:'window',style:'fixed_glass',along:0}
+      :{id:attId,type:'door',style:'double_glass',along:0};
+    var attached;
+    try{attached=attachOpening(wall,att);}
+    catch(e){bmToast(isWin?'呢度裝唔到窗':'呢度裝唔到門');return;}
     bmPushHistory();
-    if(wall.kind==='wall'){wall.kind='doorwall';wall.label='門框牆';}
-    var door={id:'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999),
-      kind:'door',label:BM_KINDS.door.label,x:wall.x,z:wall.z,w:1,d:0.5,
-      rot:wall.rot||0,exist:null,hidden:false};
-    bmItems.push(door);
-    bmNoteRecent('door');bmRefreshCatalog();
+    /* wall keeps its kind/style; hole is derived from attachments */
+    wall.attachments=attached.attachments;
+    if(!isWin){
+      var door=doorItemFor(wall,attachmentsOf(wall)
+        .find(function(a){return a.id===attId;}),
+        'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999));
+      bmItems.push(door);
+      bmNoteRecent('door');
+    }
+    bmRefreshCatalog();
     bmMarkDirty();bmApplyToScene();bmSpawnFlash(wall);
     bmGhostEnd();bmSelectedId=wall.id;bmSyncSelection();bmRenderSel();
     bmToast('已放置');
@@ -7493,12 +7726,16 @@ function bmGhostConfirm(){
   bmPushHistory();
   bmItems.push(item);
   if(g.kind==='doorwall'){
-    /* direct doorwall card installs its door in the same step:
-       same centre, same direction (server checks exactly this) */
-    bmItems.push({id:'add-'+Date.now().toString(36)+'-d'
-      +Math.floor(Math.random()*9999),
-      kind:'door',label:BM_KINDS.door.label,x:g.x,z:g.z,w:1,d:0.5,
-      rot:g.rot,exist:null,hidden:false});
+    /* legacy card: becomes a plain wall with a door attached at its
+       centre in the same step (no combined doorwall model) */
+    var attId2='att-'+Date.now().toString(36)+'-d'
+      +Math.floor(Math.random()*9999);
+    item.kind='wall';item.label=BM_KINDS.wall.label;
+    item.attachments=attachOpening(item,
+      {id:attId2,type:'door',style:'double_glass',along:0}).attachments;
+    bmItems.push(doorItemFor(item,attachmentsOf(item)[0],
+      'add-'+Date.now().toString(36)+'-d'
+      +Math.floor(Math.random()*9999)));
   }
   bmNoteRecent(g.kind);bmRefreshCatalog();
   bmMarkDirty();bmApplyToScene();bmSpawnFlash(item);
@@ -7586,6 +7823,41 @@ function bmItemGroup(item){
   if(item.exist)return bmRegistry[item.exist]?bmRegistry[item.exist].group:null;
   return bmAddedGroups[item.id]?bmAddedGroups[item.id].group:null;
 }
+/* Pick candidates in ray order, one per item. Hidden items and
+   faded near-walls are excluded: a faded wall is see-through
+   indoors and must not swallow the press meant for the floor
+   behind it (nor block that floor under the rule below). */
+function bmPickCandidates(hits){
+  var cands=[],seen={};
+  for(var i=0;i<hits.length;i++){
+    var node=hits[i].object;
+    while(node&&!node.userData.bmItemId)node=node.parent;
+    if(!node||seen[node.userData.bmItemId])continue;
+    var item=bmItems.find(function(it){return it.id===node.userData.bmItemId;});
+    if(!item||item.hidden)continue;
+    seen[item.id]=true;
+    if((item.kind==='wall'||item.kind==='doorwall'
+        ||item.kind==='glasswall'||item.kind==='wall_cream_panel'
+        ||item.kind==='wall_glass_mint'||item.kind==='wall_wood_slat')
+      &&nearWallUnits.some(function(u){
+        return u.id===item.id&&u.cur<0.5;}))continue;
+    cands.push({item:item,point:hits[i].point});
+  }
+  return cands;
+}
+/* Floor-select block (Leo 2026-12-31): every hit plane sits at
+   floor height, so the floor tile under a piece can win the ray
+   tie and get mis-selected. If the first hit is floor/ground and
+   a non-floor piece covers that point, pick the piece instead;
+   uncovered floor and Alt (deliberate ground pick, Alt+drag)
+   keep the original pick. Decision in camera.js resolveFloorPick. */
+function bmResolveCandidates(cands,alt){
+  if(!cands.length)return null;
+  var p=cands[0].point;
+  return resolveFloorPick(cands.map(function(c){
+    return{item:c.item,covers:bmPointInRect(p.x,p.z,c.item,0)};
+  }),alt);
+}
 function bmPick(e){
   bmSetRay(e);
   if(bmHandleHits.length){
@@ -7599,21 +7871,9 @@ function bmPick(e){
     var g=bmItemGroup(item);if(g)targets.push(g);
   });
   var hits=bmRay.intersectObjects(targets,true);
-  for(var i=0;i<hits.length;i++){
-    var node=hits[i].object;
-    while(node&&!node.userData.bmItemId)node=node.parent;
-    if(!node)continue;
-    var item=bmItems.find(function(it){return it.id===node.userData.bmItemId;});
-    if(!item||item.hidden)continue;
-    /* a faded near-wall is see-through indoors: it must not
-       swallow the press meant for the floor behind it */
-    if((item.kind==='wall'||item.kind==='doorwall'
-        ||item.kind==='glasswall')
-      &&nearWallUnits.some(function(u){
-        return u.id===item.id&&u.cur<0.5;}))continue;
-    return{item:item};
-  }
-  return null;
+  var cands=bmPickCandidates(hits);
+  var resolved=bmResolveCandidates(cands,!!(e&&e.altKey));
+  return resolved?{item:resolved.item}:null;
 }
 /* Is the pointer on the placement ghost itself (vs empty background)?
    Mesh hit, or floor point inside the footprint padded by a finger's
@@ -7704,7 +7964,7 @@ container.addEventListener('pointerdown',function(e){
       camAnim=null;
       camStartRotate(e,true,function(up){
         if(!bmGhost)return;
-        if(bmGhost.kind==='door'){
+        if((bmGhost.kind==='door'||bmGhost.kind==='window')){
           var pk0=bmPick(up);
           var wall0=pk0&&pk0.item
             &&(pk0.item.kind==='wall'||pk0.item.kind==='doorwall')
@@ -7734,10 +7994,10 @@ container.addEventListener('pointerdown',function(e){
        and keeps the current aim. Tap on empty ground does nothing —
        the ghost only moves by dragging it or the D-pad. */
     var doorPick=null,onGhost=false;
-    if(bmGhost.kind==='door'){
+    if((bmGhost.kind==='door'||bmGhost.kind==='window')){
       var pk=bmPick(e);
       doorPick=pk&&pk.item
-        &&(pk.item.kind==='wall'||pk.item.kind==='doorwall')?pk.item:null;
+        &&isWallKind(pk.item.kind)?pk.item:null;
       onGhost=!!doorPick||bmGhostHit(e);
     }else onGhost=bmGhostHit(e);
     if(!onGhost){
@@ -7751,7 +8011,7 @@ container.addEventListener('pointerdown',function(e){
     var gf=bmFloorPoint(e);
     bmGhostDrag={pointerId:e.pointerId,px:e.clientX,py:e.clientY,moved:false,
       offX:gf?bmGhost.x-gf.x:0,offZ:gf?bmGhost.z-gf.z:0};
-    if(bmGhost.kind==='door'&&doorPick){
+    if((bmGhost.kind==='door'||bmGhost.kind==='window')&&doorPick){
       bmGhost.doorWall=doorPick;
       bmGhostRefresh();
     }
@@ -7813,11 +8073,11 @@ window.addEventListener('pointermove',function(e){
       var gdx=e.clientX-bmGhostDrag.px,gdy=e.clientY-bmGhostDrag.py;
       if(gdx*gdx+gdy*gdy>36){bmGhostDrag.moved=true;
         document.body.classList.add('bm-dragging');}
-      if(bmGhostDrag.moved&&bmGhost.kind==='door'){
+      if(bmGhostDrag.moved&&(bmGhost.kind==='door'||bmGhost.kind==='window')){
         /* dragging along walls re-aims the door ghost */
         var pk3=bmPick(e);
         var wall3=pk3&&pk3.item
-          &&(pk3.item.kind==='wall'||pk3.item.kind==='doorwall')
+          &&isWallKind(pk3.item.kind)
           ?pk3.item:null;
         if(wall3&&bmGhost.doorWall!==wall3){
           bmGhost.doorWall=wall3;bmGhostRefresh();
@@ -7832,10 +8092,10 @@ window.addEventListener('pointermove',function(e){
        drag orbits the camera and must not drag the ghost with it */
     if(!bmGhostDrag&&e.pointerType==='mouse'&&!e.buttons
       &&e.target===renderer.domElement){
-      if(bmGhost.kind==='door'&&bmIsDesktop()){
+      if((bmGhost.kind==='door'||bmGhost.kind==='window')&&bmIsDesktop()){
         var pk2=bmPick(e);
         bmGhost.doorWall=pk2&&pk2.item
-          &&(pk2.item.kind==='wall'||pk2.item.kind==='doorwall')
+          &&isWallKind(pk2.item.kind)
           ?pk2.item:null;
         bmGhostRefresh();
       }else{
@@ -8242,8 +8502,9 @@ bmHud.querySelector('#bmDeleteAll').addEventListener('click',function(){
    building's long axis runs vertically on screen (west up, sea to
    the right) so it fills both width and height; pinch zoom and
    two-finger pan stay live either way. Toggling off returns to the
-   exact build camera from before; exiting build mode returns to
-   the user's reference panorama angle (flyTo('all')). --- */
+   exact build camera from before; exiting build mode preserves
+   the current camera (Leo 2026-12-31: mode switches must not
+   reset the view). --- */
 var bmTopDown=false,bmPrePlanCam=null;
 function bmPlanBounds(){
   var minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity,n=0;
@@ -8334,6 +8595,7 @@ function bmSetTopDown(on){
   }
 }
 function bmSetOpen(open){
+  if(open)fiCloseCard();
   bmOpen=open;
   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!open);
   bmKeysDown={};bmRightDown=null;bmActivePointers={};touch.reset();
@@ -8360,19 +8622,21 @@ function bmSetOpen(open){
     controls.maxDistance=190; /* zoom right out over the 140m map */
     controls.touches={ONE:null,TWO:null};
     bmEnsureThumbs();
-    var portrait=innerHeight>innerWidth;
-    var landscapePhone=!portrait&&innerHeight<=520;
-    camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
-      toP:new THREE.Vector3(0,portrait?42:(landscapePhone?35:34),
-        portrait?28:(landscapePhone?22:26)),
-      toT:new THREE.Vector3(0,0,0.3)};
+    /* Preserve the exact camera position/target on entering build
+       mode (Leo 2026-12-31). Explicit moves only: reset button,
+       room buttons, top-down toggle, F focus. */
     bmRenderSel();bmUpdateSaveLine();bmSyncHistoryBtns();
   }else{
-    bmGhostEnd();bmEndDrag();bmSelectedId=null;controls.maxDistance=80;
+    bmGhostEnd();bmEndDrag();bmSelectedId=null;
+    /* Do not clamp a zoomed-out build camera on exit: keep the
+       cap at least at the current distance. */
+    controls.maxDistance=Math.max(80,
+      camera.position.distanceTo(controls.target));
     controls.touches={ONE:null,TWO:null};
+    /* Preserve the exact camera on exit too; if plan view is on,
+       bmSetTopDown(false) restores the pre-plan build camera. */
     if(bmTopDown)bmSetTopDown(false);
     bmPrePlanCam=null;
-    flyTo('all'); /* back to the exact reference panorama angle */
   }
   bmSyncSelection();
 }
@@ -9012,24 +9276,33 @@ function vivyJointPositions(b){
   var H=b.maxY-b.minY,W=b.maxX-b.minX,cx=(b.minX+b.maxX)/2,
       cz=(b.minZ+b.maxZ)/2;
   function p(x,y,z){return{x:cx+x*W,y:b.minY+y*H,z:cz+z*W};}
+  /* Correct skeleton (Leo 套用 2026-12-31, 對比圖
+     vivy-skeleton-correct-vs-wrong.png): head at the skull base /
+     behind the chin, not head centre; neck/chest/spine/hips down
+     the torso centre to the pelvis inside the skirt. Fractions of
+     bounds H (measured on vivy.glb H=1.1418, W=0.9190): hips .44,
+     spine .50, chest .565, neck .605, head .645 (was
+     .470/.560/.660/.760/.840 — chest/neck/head sat inside the
+     face). Arms follow the real near-horizontal T-pose axis:
+     vertex medians at |x| .26-.47 are y~0.57 model (0.50H),
+     z~+0.05, so shoulder ±.07W/.525H, upperArm ±.16W/.515H,
+     foreArm ±.34W/.503H, hand ±.47W/.500H — not the eye-line
+     diagonal. Legs: thigh ±.085W/.435H (pelvis in skirt), shin
+     ±.09W/.185H (below skirt hem), foot ±.095W/.075H (shoe
+     opening). Torso z is the body centre (z~-0.01W rel. bounds
+     centre), not pushed to the back. */
   return{
-    hips:p(0,0.470,0),spine:p(0,0.560,0),chest:p(0,0.660,0),
-    neck:p(0,0.760,0.005),head:p(0,0.840,0.005),
-    /* Arm joints measured from the real vertex cloud (2026-12-30
-       T-pose fix): her bind pose arms reach OUT — elbows at
-       |x|~0.28,y~0.585 and hands at |x|~0.46,y~0.575,z~+0.058
-       (model units), forearms near-horizontal. The old joints put
-       hands at |x|~0.28 beside the skirt, so the real arm vertices
-       bound mostly to hips/chest (plus the hair gate below) and
-       rotating the arm bones barely moved the visible arms. */
-    shoulder_L:p(-0.180,0.700,0.010),upperArm_L:p(-0.220,0.666,0.020),
-    foreArm_L:p(-0.303,0.512,0.051),hand_L:p(-0.468,0.504,0.051),
-    shoulder_R:p(0.180,0.700,0.010),upperArm_R:p(0.220,0.666,0.020),
-    foreArm_R:p(0.303,0.512,0.051),hand_R:p(0.468,0.504,0.051),
-    thigh_L:p(-0.088,0.455,0),shin_L:p(-0.092,0.215,0.005),
-    foot_L:p(-0.095,0.062,0.010),
-    thigh_R:p(0.088,0.455,0),shin_R:p(0.092,0.215,0.005),
-    foot_R:p(0.095,0.062,0.010)};
+    hips:p(0,0.440,-0.010),spine:p(0,0.500,-0.010),
+    chest:p(0,0.565,-0.005),neck:p(0,0.605,0.010),
+    head:p(0,0.645,0.020),
+    shoulder_L:p(-0.070,0.525,0.030),upperArm_L:p(-0.160,0.515,0.040),
+    foreArm_L:p(-0.340,0.503,0.045),hand_L:p(-0.470,0.500,0.045),
+    shoulder_R:p(0.070,0.525,0.030),upperArm_R:p(0.160,0.515,0.040),
+    foreArm_R:p(0.340,0.503,0.045),hand_R:p(0.470,0.500,0.045),
+    thigh_L:p(-0.085,0.435,-0.010),shin_L:p(-0.090,0.185,0),
+    foot_L:p(-0.095,0.075,0.010),
+    thigh_R:p(0.085,0.435,-0.010),shin_R:p(0.090,0.185,0),
+    foot_R:p(0.095,0.075,0.010)};
 }
 function vivySmooth01(v){v=Math.max(0,Math.min(1,v));return v*v*(3-2*v);}
 function vivySegDistSq(x,y,z,a,b){
@@ -9057,16 +9330,19 @@ function vivySkinWeights(x,y,z,joints,b){
      (bind pose reaches out to |x|~0.46), not torso: fade the
      torso bands there so arm bones own them (2026-12-30). */
   var armZone=vivySmooth01((ax-0.30)/0.06)
-    *(1-vivySmooth01((hy-0.72)/0.08))
+    *(1-vivySmooth01((hy-0.58)/0.06))
     *vivySmooth01(((z-cz)/W+0.03)/0.025);
   var torsoFade=1-0.92*armZone;
   /* torso chain: skirt/hips wide, chest narrower, head large */
-  add('hips',1.15*band(0.45,0.16)*torsoFade);
-  add('spine',1.00*band(0.58,0.11)*torsoFade);
-  add('chest',1.05*band(0.68,0.11)*torsoFade);
-  add('neck',0.85*band(0.77,0.055));
-  add('head',1.35*band(0.90,0.13)
-    *vivySmooth01((hy-0.70)/0.08));
+  /* Bands follow the corrected joints down (2026-12-31): hips
+     .44 / spine .50 / chest .565 / neck .605; head band covers
+     from the skull base (.60H gate) up over the whole head. */
+  add('hips',1.15*band(0.42,0.15)*torsoFade);
+  add('spine',1.00*band(0.50,0.09)*torsoFade);
+  add('chest',1.05*band(0.565,0.09)*torsoFade);
+  add('neck',0.85*band(0.61,0.045));
+  add('head',1.35*band(0.80,0.16)
+    *vivySmooth01((hy-0.60)/0.06));
   /* Long hair sides below shoulders ride the torso, not the arms.
      Front vertices are exempt: her real hands sit far out at
      z~+0.058 in front, and the old x/y-only gate stripped ~92% of
@@ -9078,10 +9354,10 @@ function vivySkinWeights(x,y,z,joints,b){
      followed the arm — the hand sheared/twisted in every pose
      (owner report 2026-12-30, standing and sitting). */
   var hair=vivySmooth01((ax-0.34)/0.08)
-    *(1-vivySmooth01((hy-0.72)/0.08))
+    *(1-vivySmooth01((hy-0.58)/0.06))
     *(1-vivySmooth01(((z-cz)/W+0.035)/0.018));
-  if(hair>0){add('chest',0.9*hair*band(0.62,0.20));
-    add('hips',0.7*hair*band(0.42,0.16));}
+  if(hair>0){add('chest',0.9*hair*band(0.54,0.18));
+    add('hips',0.7*hair*band(0.40,0.15));}
   function limb(name,a,bb,radius,side){
     var gate=vivySmooth01((side*(x-cx)/W+0.015)/0.05);
     var d2=vivySegDistSq(x,y,z,a,bb);
@@ -9167,19 +9443,19 @@ function vivySkinWeightsFast(ctx,x,y,z){
   function band(centre,width){
     var d=(hy-centre)/width;return Math.exp(-d*d);}
   var armZone=vivySmooth01((ax-0.30)/0.06)
-    *(1-vivySmooth01((hy-0.72)/0.08))
+    *(1-vivySmooth01((hy-0.58)/0.06))
     *vivySmooth01(((z-cz)/W+0.03)/0.025);
   var torsoFade=1-0.92*armZone;
-  add(0,1.15*band(0.45,0.16)*torsoFade);
-  add(1,1.00*band(0.58,0.11)*torsoFade);
-  add(2,1.05*band(0.68,0.11)*torsoFade);
-  add(3,0.85*band(0.77,0.055));
-  add(4,1.35*band(0.90,0.13)*vivySmooth01((hy-0.70)/0.08));
+  add(0,1.15*band(0.42,0.15)*torsoFade);
+  add(1,1.00*band(0.50,0.09)*torsoFade);
+  add(2,1.05*band(0.565,0.09)*torsoFade);
+  add(3,0.85*band(0.61,0.045));
+  add(4,1.35*band(0.80,0.16)*vivySmooth01((hy-0.60)/0.06));
   var hair=vivySmooth01((ax-0.34)/0.08)
-    *(1-vivySmooth01((hy-0.72)/0.08))
+    *(1-vivySmooth01((hy-0.58)/0.06))
     *(1-vivySmooth01(((z-cz)/W+0.035)/0.018));
-  if(hair>0){add(2,0.9*hair*band(0.62,0.20));
-    add(0,0.7*hair*band(0.42,0.16));}
+  if(hair>0){add(2,0.9*hair*band(0.54,0.18));
+    add(0,0.7*hair*band(0.40,0.15));}
   for(var li=0;li<ctx.limbs.length;li++){
     var limb=ctx.limbs[li];
     var gate=vivySmooth01((limb.side*(x-cx)/W+0.015)/0.05);
@@ -9260,9 +9536,13 @@ function vivyPoseAngles(input){
     a['hand_'+s]=[ha[0],sign*ha[1],sign*ha[2]];
   }
   function hang(sign,swingX){
-    /* COO idle/walk hang (see mapping above): shoulder neutral,
-       upper x 0.16 cancels bind forward tilt, swing adds on top */
-    arm(sign,[0,0,0],[0.16+swingX,0,0.13],[-0.16,0,1.08],[0,0,0.24]);
+    /* Corrected bind (2026-12-31): upper segment near-horizontal
+       (5deg below), forearm horizontal, so the hang is mostly a
+       z rotation in: upperArm z 1.21 + foreArm z 0.63 lands upper
+       15.9deg out / fore 17.1deg out (COO idle band), hand
+       |x| 0.16, y 0.31 beside the skirt — FK-verified in
+       check-vivy-skeleton. Swing adds on upperArm x. */
+    arm(sign,[0,0,0],[swingX,0,1.21],[0,0,0.63],[0,0,0.24]);
   }
   if(input.moving){
     var s=Math.sin(input.phase||0);
@@ -9287,29 +9567,40 @@ function vivyPoseAngles(input){
     a.spine[0]=(poseKind==='desk'?0.10:(poseKind==='meeting'?0.04:-0.05))*sb;
     a.chest[0]=(poseKind==='desk'?0.08:(poseKind==='meeting'?0.03:-0.03))*sb;
     if(poseKind==='desk'){
-      /* typing: elbows at her sides, forearms forward onto the
-         desk, hands near centre — not spread sideways */
-      arm(1,[0,0,0.10],[-0.42,0,0.38],
-        [-0.30+Math.sin(t*8.4)*0.06*amp,2.40,0.70],[-0.10,0.10,0.10]);
-      arm(-1,[0,0,0.10],[-0.42,0,0.38],
-        [-0.30+Math.sin(t*8.4+1.4)*0.06*amp,2.40,0.70],[-0.10,0.10,0.10]);
+      /* typing layers (consensus): burst / mouse / think / stretch,
+         driven by actor.deskActivity; elbows at her sides,
+         forearms forward onto the desk, hands near centre */
+      var act=input.deskActivity||'burst';
+      var typeAmp=act==='burst'?1:(act==='mouse'?0.25:0);
+      var typeRate=act==='burst'?8.4:3.2;
+      arm(1,[0,0,0.07],[-0.70,0,1.35],
+        [-0.22+Math.sin(t*typeRate)*0.06*amp*typeAmp,1.80,1.08],
+        [-0.10,0.10,0.10]);
+      arm(-1,[0,0,0.07],[-0.70,0,1.35],
+        [-0.22+Math.sin(t*typeRate+1.4)*0.06*amp*typeAmp,1.80,1.08],
+        [-0.10,0.10,0.10]);
       a.head[0]=0.14;
+      if(act==='think'){a.head[0]=0.05;a.head[1]=0.16;
+        a.chest[0]-=0.05*sb;}
+      if(act==='stretch'){a.spine[0]-=0.16*sb;a.chest[0]-=0.10*sb;
+        a.head[0]=-0.08;
+        a.upperArm_L[0]-=0.55*sb;a.upperArm_R[0]-=0.55*sb;}
     }else if(poseKind==='meeting'){
       /* upright, hands folded in her lap, head up toward the table */
-      arm(1,[0,0,0.10],[-0.34,0,0.36],[-0.38,2.75,0.88],[-0.08,0.10,0.10]);
-      arm(-1,[0,0,0.10],[-0.34,0,0.36],[-0.38,2.75,0.88],[-0.08,0.10,0.10]);
+      arm(1,[0,0,0.16],[-0.58,0,1.27],[0,1.80,1.20],[-0.08,0.10,0.10]);
+      arm(-1,[0,0,0.16],[-0.58,0,1.27],[0,1.80,1.20],[-0.08,0.10,0.10]);
       a.head[0]=0.04*sb;
     }else{
       /* leisure: leaned back, forearms resting wider on armrests */
-      arm(1,[0,0,0.16],[-0.23,0,0.52],[-0.34,2.65,0.95],[-0.06,0.10,0.10]);
-      arm(-1,[0,0,0.16],[-0.23,0,0.52],[-0.34,2.65,0.95],[-0.06,0.10,0.10]);
+      arm(1,[0,0,0.16],[-0.10,0,1.07],[-0.35,1.94,1.18],[-0.06,0.10,0.10]);
+      arm(-1,[0,0,0.16],[-0.10,0,1.07],[-0.35,1.94,1.18],[-0.06,0.10,0.10]);
       a.head[0]=-0.03*sb;
     }
     rootY=(-0.40+(input.seatLift||0))*sb;
   }else if(input.waving){
     hang(1,0);
     a.shoulder_R=[0,0,-0.04];
-    a.upperArm_R=[-0.12,0,2.45];
+    a.upperArm_R=[-0.12,0,2.20];
     /* forearm folds back up-out from the raised upper arm instead
        of continuing across the head; left arm keeps the hang */
     a.foreArm_R=[-0.35,0,-0.50+Math.sin(t*11)*0.38*amp];
@@ -9328,8 +9619,8 @@ function vivyPoseAngles(input){
   if(reach>0.001){
     /* right arm reaches forward to handle height from the hang,
        elbow follows, shoulder and chest assist — doorReach 0→1 */
-    var target={shoulder_R:[-0.15,0,-0.04],upperArm_R:[-0.66,0,-0.23],
-      foreArm_R:[-0.48,-2.51,-1.20],hand_R:[-0.15,-0.10,-0.08]};
+    var target={shoulder_R:[-0.30,0,-0.04],upperArm_R:[-0.79,0,-1.15],
+      foreArm_R:[-0.36,-1.80,-1.20],hand_R:[-0.15,-0.10,-0.08]};
     Object.keys(target).forEach(function(name){
       for(var i=0;i<3;i++)
         a[name][i]=a[name][i]*(1-reach)+target[name][i]*reach;
@@ -10029,10 +10320,16 @@ function applyDoorReach(state,a){
     state.foreArmR.quaternion.premultiply(doorReachQuat);
   }
 }
+function deskClipScale(a){
+  if(!a.sitting||!a.atDesk||a.moving)return 1;
+  var act=a.deskActivity||'burst';
+  return act==='burst'?1.15:(act==='mouse'?0.55:
+    (act==='think'?0.18:0.35));
+}
 function updateCeoGlb(dt,t){
   if(ceoGlb.bones)return updateVivyGlb(dt,t,ceoGlb,ceoGlbHolder,actors.ceo,waveUntil);
   if(!ceoGlb.model)return;
-  if(ceoGlb.mixer)ceoGlb.mixer.update(dt);
+  if(ceoGlb.mixer)ceoGlb.mixer.update(dt*deskClipScale(actors.ceo));
   applyDoorReach(ceoGlb,actors.ceo);
   var a=actors.ceo,want;
   if(ceoGlb.actions.wave&&performance.now()<waveUntil)want='wave';
@@ -10041,7 +10338,8 @@ function updateCeoGlb(dt,t){
   else want='idle';
   ceoGlbPlay(want);
   /* hips rest on the seat: lift only for seats above chair height */
-  var lift=(!a.moving&&a.seatLift)?a.seatLift*(a.sitBlend||0):0;
+  var lift=(!a.moving&&a.seatLift!==null&&a.seatLift!==undefined)
+    ?a.seatLift*(a.sitBlend||0):0;
   ceoGlbHolder.position.y+=(lift-ceoGlbHolder.position.y)*Math.min(1,dt*6);
 }
 function updateGlb(dt,t){
@@ -10050,7 +10348,7 @@ function updateGlb(dt,t){
     return updateVivyGlb(dt,t,glbState,glbHolder,actors.coo,cooWaveUntil);
   }
   if(!glbState.model)return;
-  if(glbState.mixer)glbState.mixer.update(dt);
+  if(glbState.mixer)glbState.mixer.update(dt*deskClipScale(actors.coo));
   applyDoorReach(glbState,actors.coo);
   var a=actors.coo;
   var want;
@@ -10088,7 +10386,8 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
   if(!state.model)return;
   if(!state.bones){
     if(!state.mixer)return;
-    state.mixer.update(dt);applyDoorReach(state,actor);
+    state.mixer.update(dt*deskClipScale(actor));
+    applyDoorReach(state,actor);
     const a=state.actions;
     const next=(performance.now()<until&&a.wave)||(actor.moving&&a.walk)||
       ((actor.sitBlend||0)>.4&&a.desk)||a.idle;
@@ -10107,6 +10406,7 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
     seatLift:a.seatLift||0,phase:a.phase||0,t:t,reduced:reduced,
+    deskActivity:a.deskActivity||'burst',
     waving:performance.now()<until,
     doorReach:a.doorReach||0});
   var k=Math.min(1,dt*(a.moving?14:8));
@@ -10149,16 +10449,15 @@ function visibleItem(id){
     if(bmItems[i].id===id&&!bmItems[i].hidden)return bmItems[i];
   return null;
 }
-/* ---------- seat system (2026-12-30, Leo + CEO/Vivy consensus) --
-   One chair, one character. Every sittable kind is calibrated in
-   seats.ts (anchor / seat-top / slots); sofa and bench expose one
-   lockable slot per ~0.95m. A seat is reserved BEFORE walking to
-   it (first come, first served) and released on arrival failure,
-   a new command, a layout/scene change or standing up. Main
-   workstations have hard-coded owners (seats.ts): nobody else
-   ever sits there, even empty, even with no public chair free —
-   they stand instead. Public seats prefer near + same zone and
-   never route anyone into another person's private zone. */
+/* ---------- seat system (all seats public, Leo 2026-12-31) --
+   One chair, one character: every sittable kind is calibrated in
+   seats.ts; sofa/bench expose one lockable slot per ~0.95m. A
+   seat is reserved BEFORE walking to it (first come, first
+   served) and released on arrival failure, a new command, a
+   layout/scene change or standing up. There is NO exclusivity:
+   former CEO/COO/Vivy main workstations, rest zones and
+   future-team seats are public like every other seat. Owner
+   identity in seats.ts is only a destination preference. */
 var seatLocks={}; /* seat key -> who (this page's simulation) */
 /* Owner/neighbour resolution scans the layout; cache it briefly so
    planning three characters never rescans 787 pieces per pool. */
@@ -10223,48 +10522,62 @@ function spotForItem(item,who,slot){
   }
   var spec=SEAT_KIND_SPECS[item.kind];
   var pt,sitting=false,atDesk=false,faceYaw=th+Math.PI;
-  var approach=null,seatTop=null,flipped=false,pose=null;
+  var approach=null,seatTop=null,seatAnchor=null,flipped=false,pose=null;
   var owner=ownerOfCached(item);
   var isMain=!!who&&owner===who;
   if(spec&&item.kind!=='desk'&&item.kind!=='workstation'){
-    /* seat anchor over the cushion centre of this slot; approach /
-       exit point in front of the seat (local -z, the open side) so
-       the character walks in, turns, and sits — never through the
-       backrest, and stands up facing out the same way */
-    var lx=seatSlotX(item,slot);
-    var anchorZ=item.kind==='bed'||item.kind==='smallbed'
-      ?item.d/2-0.4:spec.anchorZ;
-    pt=local(lx,anchorZ);sitting=true;seatTop=spec.seatTop;
-    approach=local(lx,-(item.d/2+spec.approachGap));
+    /* Chair facing (Leo 2026-12-31): flipped = the saved rot puts
+       the backrest toward the desk/table this seat serves. The
+       chair already renders turned 180° empty (seatYawOf), so the
+       sitter simply faces the furniture (faceYaw=th) and the
+       occupied visual adds NO second turn. Anchor/approach mirror
+       with the visual turn so hips land on the same cushion slot
+       (sofa/bench slots swap sides under a 180° turn; single
+       chairs only move by 2*anchorZ, a few cm). Approach/exit stay
+       behind the chair as rendered — away from the served
+       desk/table, never inside its footprint. The chair itself
+       never moves (Leo 2026-12-31: no chair-pull animation). */
+    flipped=seatFacesAway(item,bmItems);
+    if(flipped)faceYaw=th;
+    var lx=seatSlotX(item,slot)*(flipped?-1:1);
+    var anchorZ=(item.kind==='bed'||item.kind==='smallbed'
+      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind))*(flipped?-1:1);
+    pt=local(lx,anchorZ);sitting=true;seatTop=spec.seatTop;seatAnchor=spec.seatAnchor;
+    /* approach/exit behind the chair as rendered, opposite the
+       served desk/table: local -z when flipped (desk on +z),
+       local +z when already facing it (desk on -z — the old fixed
+       -z approach landed inside the workstation footprint for
+       COO隊 AI2), local -z open side when serving nothing */
+    var serveT=seatServeTarget(item,bmItems);
+    var approachSign=serveT&&Math.abs(serveT.dot)>0.45
+      ?(serveT.dot>0?-1:1):-1;
+    approach=local(lx,approachSign*(item.d/2+spec.approachGap));
     var nearDesk=seatNeighbour(item,['desk','workstation']);
     var nearTable=seatNeighbour(item,['table']);
-    var serve=nearDesk||nearTable;
-    if(spec.turnable&&serve&&serve.dot>0.45){
-      /* desk/table is behind the backrest (v9 placed chairs facing
-         it by label): the sitter faces the furniture and the chair
-         visually turns 180° while occupied, restoring after */
-      flipped=true;faceYaw=th;
-    }
     pose=seatPoseFor(item,{isMain:isMain,nearDesk:!!nearDesk,
       nearTable:!!nearTable});
     atDesk=pose==='desk';
   }else if(item.kind==='desk'||item.kind==='workstation'){
     /* sitter's place behind the desk, facing it (local -z) */
     pt=local(0,item.d/2+0.55);sitting=true;atDesk=true;pose='desk';
-    seatTop=spec?spec.seatTop:0.57;
+    seatTop=spec?spec.seatTop:0.57;seatAnchor=spec?spec.seatAnchor:0.66;
     approach=local(0,item.d/2+1.15);
   }else if(item.exist==='coffeeCounter'){
     pt=local(-item.w/2-0.6,0);faceYaw=Math.atan2(ux,uz);
   }else{
     pt=local(0,item.d/2+0.6);
   }
-  /* lift so GLB hips (tuned to a 0.57m chair) rest on this seat:
-     sofa +0.16, armchair -0.03, bench -0.16 capped so feet stay
-     planted on the floor, never floating or sunk */
+  /* Lift so this character's measured butt contact point rests
+     on this seat (seats.ts CHAR_SEAT_CALIBRATION). The old
+     seatAnchor-0.66 formula pushed everyone down into the
+     cushion; feet dangle by design (chibi legs, 0.54m seat).
+     Root scale is 1.22 on phones, 1 otherwise — read it off
+     the root so the holder-local lift lands the butt on the
+     world seatTop. seatAnchor stays as spec data. */
   var seatLift=seatTop===null?null
-    :Math.max(-0.1,Math.min(0.25,seatTop-0.66));
+    :seatLiftFor(who,seatTop,ceoRoot.scale.x||1);
   return{x:pt[0],z:pt[1],sitting:sitting,atDesk:atDesk,faceYaw:faceYaw,
-    approach:approach,seatLift:seatLift,seatPose:pose,flipped:flipped,
+    approach:approach,seatLift:seatLift,seatAnchor:seatAnchor,seatPose:pose,flipped:flipped,
     owner:owner,isMain:isMain,slot:slot,
     use:item.kind,itemId:item.id,label:item.label,
     key:seatKeyOf(item,slot)};
@@ -10274,14 +10587,8 @@ function usableSpots(who,filter){
   bmItems.forEach(function(item){
     if(item.hidden||!USABLE_KINDS[item.kind])return;
     if(filter&&!filter(item))return;
-    /* owner-only pieces (main workstations, future team seats,
-       private rest zones) are invisible to everyone else */
-    if(isSeatKind(item.kind)){
-      var ow=ownerOfCached(item);
-      if(ow&&ow!==who)return;
-      var zo=seatZoneOwner(item);
-      if(zo&&zo!==who)return;
-    }
+    /* all seats public: no owner/zone/setting filter here.
+       Occupancy is the seat lock below (one character per slot). */
     var slots=[];
     for(var s=0;s<seatSlotCount(item);s++)slots.push(s);
     slots.forEach(function(slot){
@@ -10306,31 +10613,71 @@ function currentZoneOf(who){
   });
   return bd<6?best:'';
 }
-function pickSpot(who,filter){
+function pickSpots(who,filter){
   var spots=usableSpots(who,filter);
-  if(!spots.length)return null;
   var zone=currentZoneOf(who);
   spots.forEach(function(s){
     s.score=seatScore({dist:s.dist,zone:s.zone||'',
       jitter:Math.random()*1.6},zone);
   });
   spots.sort(function(p,q){return p.score-q.score;});
-  return spots[0];
+  return spots;
 }
-/* Own main workstation only: the owner's chair beside their desk
-   when there is one (sit ON the chair), else the desk seat itself.
-   Never falls back to anyone else's desk or chair — with no own
-   seat in this scene the character does something else / stands. */
+function pickSpot(who,filter){
+  var spots=pickSpots(who,filter);
+  return spots.length?spots[0]:null;
+}
+/* Preferred workstation first (identity in seats.ts), but every
+   seat is public: if the preferred chair is taken by someone
+   else, work at the nearest free chair/desk instead of standing
+   or overlapping the sitter. A desk spot whose neighbouring
+   chair is locked by another character is skipped for the same
+   reason — the desk seat and that chair are the same place. */
 function deskSpot(who){
+  var workKind=function(i){
+    return i.kind==='chair'||i.kind==='cat_chair'||i.kind==='armchair'
+      ||i.kind==='desk'||i.kind==='workstation';};
   var own=usableSpots(who,function(i){
-    return ownerOfCached(i)===who;});
-  if(!own.length)return null;
-  own.sort(function(p,q){
+    return ownerOfCached(i)===who&&workKind(i);});
+  var ownChair=own.filter(function(s){
+    return s.use!=='desk'&&s.use!=='workstation';});
+  if(ownChair.length){
+    ownChair.sort(function(p,q){return p.dist-q.dist;});
+    return ownChair[0];
+  }
+  var ownChairExists=bmItems.some(function(i){
+    return !i.hidden&&ownerOfCached(i)===who
+      &&(i.kind==='chair'||i.kind==='cat_chair'||i.kind==='armchair');});
+  if(!ownChairExists&&own.length){
+    own.sort(function(p,q){return p.dist-q.dist;});
+    return own[0];
+  }
+  /* preferred seat taken (or none): nearest free public work seat,
+     chairs before desk spots, skipping desk spots shadowed by a
+     chair locked by someone else */
+  var pool=usableSpots(who,workKind).filter(function(s){
+    if(s.use!=='desk'&&s.use!=='workstation')return true;
+    var desk=visibleItem(s.itemId);
+    if(!desk)return false;
+    return !bmItems.some(function(o){
+      if(o.hidden||o===desk)return false;
+      if(['chair','cat_chair','armchair','bench'].indexOf(o.kind)<0)
+        return false;
+      if(Math.hypot(o.x-desk.x,o.z-desk.z)>1.9)return false;
+      for(var sl=0;sl<seatSlotCount(o);sl++){
+        var held=seatLocks[seatKeyOf(o,sl)];
+        if(held&&held!==who)return true;
+      }
+      return false;
+    });
+  });
+  if(!pool.length)return null;
+  pool.sort(function(p,q){
     var pc=(p.use==='desk'||p.use==='workstation')?1:0;
     var qc=(q.use==='desk'||q.use==='workstation')?1:0;
     return pc-qc||p.dist-q.dist;
   });
-  return own[0];
+  return pool[0];
 }
 function isCoffeeItem(item){
   return item.exist==='coffeeCounter'||item.kind==='fridge'
@@ -10347,44 +10694,50 @@ function coffeeSpot(who){
    else the nearest public chair; with no free chair the character
    stands by the meeting table instead of sitting on air or taking
    someone's main seat. */
-function meetingSpot(who){
-  var seat=pickSpot(who,function(i){
-      return isSeatKind(i.kind)&&/會議/.test(i.label||'');})
-    ||pickSpot(who,function(i){
+function meetingSpots(who){
+  /* Every candidate, best first: one blocked chair/approach must
+     not cancel the whole meeting command (Leo 2026-12-31: called
+     COO to the meeting room and he never moved). */
+  var seats=pickSpots(who,function(i){
+      return isSeatKind(i.kind)&&/會議/.test(i.label||'');});
+  if(!seats.length)seats=pickSpots(who,function(i){
       return i.kind==='chair'||i.kind==='cat_chair'
         ||i.kind==='armchair';});
-  if(seat){seat.seatPose='meeting';seat.atDesk=false;return seat;}
-  var table=pickSpot(who,function(i){return i.kind==='table';});
-  if(table){table.sitting=false;table.atDesk=false;table.seatPose=null;}
-  return table;
+  seats.forEach(function(seat){
+    seat.seatPose='meeting';seat.atDesk=false;});
+  if(seats.length)return seats;
+  var tables=pickSpots(who,function(i){return i.kind==='table';});
+  tables.forEach(function(table){
+    table.sitting=false;table.atDesk=false;table.seatPose=null;});
+  return tables;
+}
+function meetingSpot(who){
+  var spots=meetingSpots(who);
+  return spots.length?spots[0]:null;
 }
 
-/* ---- sit / stand animation + chair visual micro-move ----
+/* ---- sit / stand animation ----
    Walk to the approach point, turn to face the seat direction,
-   pull the chair out a touch (visual only — the saved layout
-   coordinates never change), bend knees and settle (sitBlend
-   0->1 drives the GLB sit clip / Vivy pose / body sink), chair
-   slides back under. Standing reverses it. A chair placed with
-   its backrest toward its desk (v9) turns 180° while occupied
-   and restores on standing. Any new task interrupts instantly:
-   the animation cancels, the chair restores, the lock releases. */
+   bend knees and settle (sitBlend 0->1 drives the GLB sit clip /
+   Vivy pose / body sink). Standing reverses it. The chair never
+   moves — no chair-pull animation (Leo 2026-12-31); its facing
+   yaw is permanent (seatYawOf, empty and occupied alike) and the
+   animation adds no rotation and no offset. Any new task
+   interrupts instantly: the animation cancels, the lock
+   releases. */
 function seatVisualOf(a){
   return a.seatVisual||null;
 }
-function setSeatVisual(a,spot,pull,rot){
+function setSeatVisual(a,spot){
   if(!spot||!spot.sitting){a.seatVisual=null;return;}
-  var dx=0,dz=0;
-  if(spot.approach){
-    dx=spot.approach[0]-spot.x;dz=spot.approach[1]-spot.z;
-    var len=Math.hypot(dx,dz)||1;dx/=len;dz/=len;
-  }
-  a.seatVisual={itemId:spot.itemId,dx:dx*pull,dz:dz*pull,rot:rot||0};
+  /* zero offset always: the chair stays exactly where it is */
+  a.seatVisual={itemId:spot.itemId,dx:0,dz:0,rot:0};
 }
 function restoreSeatVisual(a){a.seatVisual=null;}
-/* Re-apply visual offsets every frame (after the ECS transform
+/* Re-apply the seat visual every frame (after the ECS transform
    system, which only writes on layout apply): group position =
-   saved item position + pull offset, rotation = saved rot +
-   turn. The layout data itself is never touched. */
+   saved item position (offset always zero), rotation = saved
+   rot + permanent facing yaw. Layout data is never touched. */
 function applySeatVisuals(){
   ['ceo','coo','vivy'].forEach(function(who){
     var a=actorOf(who),v=seatVisualOf(a);
@@ -10397,7 +10750,9 @@ function applySeatVisuals(){
     grp.position.z=item.z+v.dz;
     var base=item.exist&&bmRegistry[item.exist]
       ?bmRegistry[item.exist].baseRot:0;
-    grp.rotation.y=base+(item.rot||0)*Math.PI/180+v.rot;
+    /* same seatYawOf the empty chair renders with — occupied adds
+       nothing, never a second 180° (no double-flip) */
+    grp.rotation.y=base+(item.rot||0)*Math.PI/180+seatYawOf(item);
   });
 }
 function easeSeat(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
@@ -10432,8 +10787,7 @@ function updateSeatAnim(who,dt){
     var target=a.sitting?1:0;
     a.sitBlend+=(target-a.sitBlend)*Math.min(1,dt*6);
     if(a.sitting&&a.currentSeat)
-      setSeatVisual(a,a.currentSeat,0,
-        a.currentSeat.flipped?Math.PI:0);
+      setSeatVisual(a,a.currentSeat);
     return;
   }
   anim.t+=dt/anim.dur;
@@ -10441,8 +10795,8 @@ function updateSeatAnim(who,dt){
   var spot=anim.spot;
   if(anim.phase==='sit'){
     /* first turn in place at the approach point, then step back
-       onto the anchor while the knees bend (sitBlend) and the
-       chair pulls out and slides back under */
+       onto the anchor while the knees bend (sitBlend); the chair
+       does not move */
     var moveT=easeSeat(Math.max(0,Math.min(1,(t-0.28)/0.72)));
     a.g.position.x=anim.fromX+(spot.x-anim.fromX)*moveT;
     a.g.position.z=anim.fromZ+(spot.z-anim.fromZ)*moveT;
@@ -10451,27 +10805,22 @@ function updateSeatAnim(who,dt){
     while(dy<-Math.PI)dy+=Math.PI*2;
     a.g.rotation.y=anim.fromYaw+dy*easeSeat(Math.min(1,t/0.45));
     a.sitBlend=easeSeat(Math.max(0,Math.min(1,(t-0.35)/0.65)));
-    var pull=Math.sin(Math.min(1,t*1.12)*Math.PI)*0.17;
-    setSeatVisual(a,spot,pull,spot.flipped?Math.PI*e:0);
+    setSeatVisual(a,spot);
     if(t>=1){
       a.seatAnim=null;a.sitting=true;a.atDesk=spot.atDesk;
       a.seatPose=spot.seatPose;a.seatLift=spot.seatLift;
       a.currentSeat=spot;a.seatExit=spot.approach||null;
       a.faceYaw=spot.faceYaw;a.sitBlend=1;
-      setSeatVisual(a,spot,0,spot.flipped?Math.PI:0);
+      setSeatVisual(a,spot);
     }
   }else{
     /* rise (sitBlend 1->0) while stepping forward to the exit
-       point; the chair pulls out then restores exactly */
+       point; the chair does not move */
     a.sitBlend=1-easeSeat(Math.min(1,t/0.7));
     var stepT=easeSeat(Math.max(0,Math.min(1,(t-0.3)/0.7)));
     a.g.position.x=anim.fromX+(anim.exitX-anim.fromX)*stepT;
     a.g.position.z=anim.fromZ+(anim.exitZ-anim.fromZ)*stepT;
-    if(spot){
-      var pull2=Math.sin(t*Math.PI)*0.17;
-      setSeatVisual(a,spot,pull2,
-        spot.flipped?Math.PI*(1-e):0);
-    }
+    if(spot)setSeatVisual(a,spot);
     if(t>=1){
       a.seatAnim=null;a.sitting=false;a.atDesk=false;
       a.seatPose=null;a.currentSeat=null;a.seatExit=null;
@@ -10545,13 +10894,36 @@ function seatQueue(a,spot){
 function exitQueue(a,pts){
   return a.seatExit?[a.seatExit].concat(pts):pts;
 }
+function seatApproachVariants(spot){
+  /* Approach points to try, best first: the calibrated point,
+     sideways shifts along the chair front (a neighbour chair /
+     table leg can block the centre), further out, then the
+     anchor itself. One blocked point used to fail the whole
+     command silently. */
+  if(!spot.sitting||!spot.approach)return[[spot.x,spot.z]];
+  var dx=spot.approach[0]-spot.x,dz=spot.approach[1]-spot.z;
+  var len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len;
+  var px=-uz,pz=ux,out=[];
+  [[0,0],[0.55,0],[-0.55,0],[1.1,0],[-1.1,0],[0,0.5],
+   [0.55,0.5],[-0.55,0.5]].forEach(function(o){
+    out.push([spot.approach[0]+px*o[0]+ux*o[1],
+      spot.approach[1]+pz*o[0]+uz*o[1]]);
+  });
+  out.push([spot.x,spot.z]);
+  return out;
+}
 function setSeatQueue(a,spot){
-  if(setQueue(a,seatQueue(a,spot)))return true;
-  /* approach point blocked (furniture in front): walk to the
-     anchor itself; the sit animation still turns + settles */
-  var pts=(a.sitting&&a.seatExit?[a.seatExit]:[])
-    .concat([[spot.x,spot.z]]);
-  return setQueue(a,pts);
+  var exit=(a.sitting&&a.seatExit?[a.seatExit]:[]);
+  var variants=seatApproachVariants(spot);
+  for(var i=0;i<variants.length;i++){
+    if(setQueue(a,exit.concat([variants[i]]))){
+      /* sit animation starts from wherever we actually arrive */
+      if(spot.sitting)spot.approach=variants[i];
+      return true;
+    }
+  }
+  a.queue=[];
+  return false;
 }
 function goToSpot(who,spot,dur,fx){
   var a=actorOf(who);
@@ -10598,48 +10970,85 @@ function goWander(who){
     dur:2.5+Math.random()*3,until:0};
   return true;
 }
+var lastDepartureAt=0;
+function extendDeskStay(who,spot){
+  /* stay seated at the main workstation: no stand/sit cycle,
+     just a longer work block with a fresh micro-activity */
+  var a=actorOf(who);
+  a.deskActivity=pickDeskActivity(Math.random());
+  a.plan={state:'use',spot:spot||a.currentSeat||null,
+    until:performance.now()
+      +behaviourDuration('extend',Math.random())*1000};
+}
 function planNext(who){
   if(modeOf(who))return;
   var a=actorOf(who);
   var hasUsable=usableSpots(who).length>0;
   if(!hasUsable){
-    /* empty scene (or nothing usable): free walk, idle, wave */
-    if(Math.random()<0.72)goWander(who);
-    else planIdle(who,2.5+Math.random()*3,Math.random()<0.5);
+    /* empty scene: idle mostly, rare short walk — no patrol */
+    if(Math.random()<0.25)goWander(who);
+    else planIdle(who,6+Math.random()*8,Math.random()<0.3);
     return;
   }
-  var roll=Math.random(),tried=[];
-  function attempt(name,spot,dur,fx){
-    tried.push(name);
-    return spot&&goToSpot(who,spot,dur,fx);
+  /* first plan of the page: everyone starts at their main
+     workstation for a long, staggered block */
+  if(!a.behaviourStarted){
+    a.behaviourStarted=true;
+    var first=deskSpot(who);
+    if(first&&goToSpot(who,first,
+      BEHAVIOUR.initialDeskSec[who]||120,null))return;
   }
-  var pools=[
-    ['desk',function(){return deskSpot(who);},10+Math.random()*7,null],
-    ['coffee',function(){return coffeeSpot(who);},5+Math.random()*4,'rest'],
-    ['meeting',function(){return meetingSpot(who);},7+Math.random()*5,null],
-    ['stand',function(){return pickSpot(who,function(i){
+  var pick=pickBehaviour(Math.random());
+  var atMain=a.sitting&&a.currentSeat&&a.currentSeat.isMain;
+  if(pick==='desk'||pick==='think'){
+    var own=deskSpot(who);
+    if(own){
+      a.deskActivity=pick==='think'?'think'
+        :pickDeskActivity(Math.random());
+      if(goToSpot(who,own,
+        behaviourDuration(pick,Math.random()),null))return;
+    }
+    if(atMain){extendDeskStay(who);return;}
+  }
+  /* leaving is purposeful and staggered: one autonomous
+     departure per window across all three characters */
+  if(!departureAllowed(performance.now(),lastDepartureAt)){
+    if(atMain){extendDeskStay(who);return;}
+    var back=deskSpot(who);
+    if(back&&goToSpot(who,back,
+      behaviourDuration('desk',Math.random()),null))return;
+  }
+  var pools={
+    pantry:[function(){return coffeeSpot(who);},'rest'],
+    rest:[function(){return pickSpot(who,function(i){
+        return i.kind==='sofa'||i.kind==='armchair'||i.kind==='bench'
+          ||i.kind==='bed'||i.kind==='smallbed';});},'rest'],
+    stand:[function(){return pickSpot(who,function(i){
         return i.kind==='tv'||i.kind==='whiteboard'
           ||i.kind==='bookshelf'||i.kind==='aquarium'
           ||i.kind==='fireplace'||i.kind==='piano'
           ||i.kind==='pooltable'||i.kind==='printer'
-          ||i.kind==='table';});},5+Math.random()*4,null],
-    ['sofa',function(){return pickSpot(who,function(i){
-        return i.kind==='sofa'||i.kind==='armchair'||i.kind==='bench'
-          ||i.kind==='bed'||i.kind==='smallbed';});},7+Math.random()*5,'rest']
-  ];
-  var order=roll<0.36?[0,2,1,3,4]
-    :roll<0.56?[1,4,0,2,3]
-    :roll<0.72?[2,0,3,1,4]
-    :roll<0.86?[3,4,1,0,2]:[4,1,2,0,3];
-  /* after a temporary public seat, usually head back to the own
-     main workstation instead of drifting chair to chair */
-  if(!a.lastWasMain&&Math.random()<0.55)order=[0,2,4,1,3];
-  if(Math.random()<0.13){goWander(who);return;}
+          ||i.kind==='table';});},null]
+  };
+  var order=[pick,'pantry','rest','stand']
+    .filter(function(n,i,arr){return pools[n]&&arr.indexOf(n)===i;});
   for(var i=0;i<order.length;i++){
-    var p=pools[order[i]];
-    if(attempt(p[0],p[1](),p[2],p[3]))return;
+    var entry=pools[order[i]];
+    var spot=entry[0]();
+    if(spot&&goToSpot(who,spot,
+      behaviourDuration(order[i],Math.random()),entry[1])){
+      lastDepartureAt=performance.now();
+      return;
+    }
   }
-  goWander(who);
+  /* nowhere purposeful to go: back to / stay at the main desk.
+     Autonomous meeting trips are gone — meeting seats only on
+     an explicit command (a real meeting). */
+  var home=deskSpot(who);
+  if(home&&goToSpot(who,home,
+    behaviourDuration('desk',Math.random()),null))return;
+  if(atMain){extendDeskStay(who);return;}
+  planIdle(who,6+Math.random()*8,false);
 }
 function updatePlan(who){
   if(modeOf(who))return;
@@ -10667,6 +11076,12 @@ function updatePlan(who){
     a.plan={state:'use',spot:a.plan.spot,
       until:now+(a.plan.dur||5)*1000};
     return;
+  }
+  if(a.sitting&&a.atDesk&&now>=(a.deskActivityUntil||0)){
+    a.deskActivity=pickDeskActivity(Math.random());
+    var sec=BEHAVIOUR.deskActivitySec;
+    a.deskActivityUntil=now+(sec[0]
+      +Math.random()*(sec[1]-sec[0]))*1000;
   }
   if(now>=a.plan.until&&!a.seatAnim){
     a.plan.until=now+1500; /* never tight-loop planning */
@@ -10756,6 +11171,7 @@ window.__officeBehaviour=function(){
       seatPose:a.seatPose||null,
       sitBlend:Math.round((a.sitBlend||0)*100)/100,
       seatAnim:a.seatAnim?a.seatAnim.phase:null,
+      deskActivity:a.deskActivity||null,
       currentSeat:a.currentSeat?a.currentSeat.key:null};
   }
   return{ceo:info('ceo'),coo:info('coo'),vivy:info('vivy'),
@@ -10777,7 +11193,9 @@ window.__officeSeats=function(){
       slots.push({slot:sl,key:key,lockedBy:seatLocks[key]||null});
     }
     out.push({id:item.id,kind:item.kind,label:item.label,
-      x:item.x,z:item.z,owner:seatOwnerOf(item,bmItems),
+      x:item.x,z:item.z,rot:item.rot,
+      visualYawDeg:Math.round(seatYawOf(item)*180/Math.PI),
+      owner:seatOwnerOf(item,bmItems),
       zoneOwner:seatZoneOwner(item),slots:slots});
   });
   return{seats:out,locks:Object.assign({},seatLocks)};
@@ -10811,7 +11229,14 @@ function commandSpot(who,cmd){
   if(cmd==='use')return pickSpot(who);
   return null;
 }
-function executeCharCommand(who,cmd,cx,cz){
+function commandSpots(who,cmd,targetItemId){
+  if(cmd==='use-item'&&targetItemId)
+    return itemSpotsFor(who,visibleItem(targetItemId));
+  if(cmd==='meeting')return meetingSpots(who);
+  var spot=commandSpot(who,cmd);
+  return spot?[spot]:[];
+}
+function executeCharCommand(who,cmd,cx,cz,targetItemId){
   var a=actorOf(who);
   var setMode=function(m){charModes[who]=m;};
   var setArrive=function(v){charArrives[who]=v;};
@@ -10873,46 +11298,54 @@ function executeCharCommand(who,cmd,cx,cz){
     return;
   }
   if(cmd==='coffee')showEmoji(who,'rest');
-  var spot=commandSpot(who,cmd);
-  if(!spot){
-    /* destination does not exist in this scene: skip, wave, carry on */
+  /* furniture card (Leo 2026-12-31): call this character to one
+     specific piece; same reserve/walk/arrive path as every other
+     command, only the spot resolution differs. Candidates are
+     tried best-first until one reserves AND routes: a locked or
+     unreachable first chair no longer cancels the whole call
+     while the card still toasts success. */
+  var spots=commandSpots(who,cmd,targetItemId);
+  if(!spots.length){
     setMode(null);setArrive(null);a.plan=null;
     setWave(who,1800);
     planNext(who);
-    return;
+    return false;
   }
-  /* already seated on this exact seat: hold, no stand/sit cycle */
-  if(spot.sitting&&a.sitting&&a.reservedKey===spot.key){
-    setMode(cmd);setArrive(null);a.plan=null;
-    return;
+  for(var si=0;si<spots.length;si++){
+    var spot=spots[si];
+    if(spot.sitting&&a.sitting&&a.reservedKey===spot.key){
+      setMode(cmd);setArrive(null);a.plan=null;
+      return true;
+    }
+    if(!reserveSeat(who,spot))continue; /* locked: next candidate */
+    cancelSeatAnim(who);
+    if(!setSeatQueue(a,spot)){
+      if(a.reservedKey!==spot.key)releaseSeatKey(who,spot.key);
+      continue; /* unreachable: release and try the next seat */
+    }
+    setMode(cmd);
+    if(a.reservedKey&&a.reservedKey!==spot.key)
+      releaseSeatKey(who,a.reservedKey);
+    a.reservedKey=spot.sitting?spot.key:null;
+    a.pendingSeat=spot.sitting?spot:null;
+    a.plan=null;
+    if(!a.sitting){a.atDesk=false;a.seatPose=null;}
+    a.faceYaw=null;a.using=null;
+    setArrive({sitting:spot.sitting,atDesk:spot.atDesk,spot:spot,
+      faceYaw:spot.faceYaw,approach:spot.approach||null,
+      seatLift:spot.seatLift===undefined?null:spot.seatLift,
+      wave:['tv','whiteboard','bookshelf','aquarium','fireplace',
+        'piano','task_board'].indexOf(spot.use)>=0,
+      use:spot.use,useLabel:spot.label,itemId:spot.itemId,
+      release:false});
+    return true;
   }
-  cancelSeatAnim(who);
-  if(!reserveSeat(who,spot)){
-    setMode(null);setArrive(null);a.plan=null;
-    setWave(who,1800);
-    planNext(who);
-    return;
-  }
-  setMode(cmd);
-  if(!setSeatQueue(a,spot)){
-    if(a.reservedKey!==spot.key)releaseSeatKey(who,spot.key);
-    setMode(null);setArrive(null);a.plan=null;
-    planNext(who);
-    return;
-  }
-  if(a.reservedKey&&a.reservedKey!==spot.key)
-    releaseSeatKey(who,a.reservedKey);
-  a.reservedKey=spot.sitting?spot.key:null;
-  a.pendingSeat=spot.sitting?spot:null;
-  a.plan=null;
-  if(!a.sitting){a.atDesk=false;a.seatPose=null;}
-  a.faceYaw=null;a.using=null;
-  setArrive({sitting:spot.sitting,atDesk:spot.atDesk,spot:spot,
-    faceYaw:spot.faceYaw,approach:spot.approach||null,
-    seatLift:spot.seatLift===undefined?null:spot.seatLift,
-    wave:spot.use==='tv'||spot.use==='whiteboard',
-    use:spot.use,useLabel:spot.label,itemId:spot.itemId,
-    release:false});
+  /* every candidate locked/unreachable: say so via the caller,
+     resume routine instead of standing frozen on a dead hold */
+  setMode(null);setArrive(null);a.plan=null;
+  setWave(who,1800);
+  planNext(who);
+  return false;
 }
 function handleCharCommand(who,c){
   if(!c||typeof c.id!=='number'||!c.command)return;
@@ -10926,6 +11359,329 @@ function handleCharCommand(who,c){
   if(at&&Date.now()-at>(first?30000:120000))return;
   executeCharCommand(who,c.command,c.x,c.z);
 }
+
+/* ---------- furniture interaction card (Leo 2026-12-31) ----------
+   Non-build short-click on furniture (same 11px/600ms drag gate as
+   character clicks, so camera drags never trigger it): footprint
+   highlight + bottom card with the piece name, owner badge, three
+   call buttons (CEO/COO/Vivy, nearest first, greyed with the
+   reason when occupied/gendered-toilet) and lamp/door toggles.
+   All seats are public: badge always 公共, no ownership row. Calling someone
+   reuses executeCharCommand with a targetItemId — the same
+   reserve/walk/sit/arrive path as server commands, on this page
+   (seat locks are per-page simulation already). Ownership changes
+   outside build mode save immediately so a refresh keeps them;
+   inside build mode they mark dirty like every other edit. */
+var fiSelectedId=null,fiCardEl=null;
+var fiHighlightGroup=new THREE.Group();
+fiHighlightGroup.visible=false;scene.add(fiHighlightGroup);
+function fiEnsureStyles(){
+  if(document.getElementById('fiStyle'))return;
+  var st=document.createElement('style');st.id='fiStyle';
+  st.textContent=
+    '#fiCard{position:fixed;left:50%;transform:translateX(-50%);'
+    +'bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:60;'
+    +'width:min(430px,calc(100vw - 20px));box-sizing:border-box;'
+    +'background:rgba(255,251,243,.97);color:#2e2117;border-radius:16px;'
+    +'box-shadow:0 10px 34px rgba(46,33,23,.35);padding:12px 14px;'
+    +'font-family:'+FONT+'}'
+    +'#fiCard .fiHead{display:flex;align-items:center;gap:8px}'
+    +'#fiCard .fiName{font-size:17px;font-weight:800;flex:1;'
+    +'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    +'#fiCard .fiBadge{font-size:12px;font-weight:700;padding:2px 9px;'
+    +'border-radius:999px;background:#f6c453;color:#5b4300;'
+    +'white-space:nowrap}'
+    +'#fiCard .fiBadge.fiPublic{background:#d9ecdd;color:#27613a}'
+    +'#fiCard .fiClose{min-width:44px;min-height:44px;border:0;'
+    +'background:transparent;font-size:18px;cursor:pointer;color:#2e2117}'
+    +'#fiCard .fiSub{font-size:12.5px;opacity:.75;margin:2px 0 8px}'
+    +'#fiCard .fiRow{display:flex;gap:8px;flex-wrap:wrap}'
+    +'#fiCard .fiRow button,.fiOwnerRow button{flex:1;min-height:44px;'
+    +'border:2px solid #e3d5bd;border-radius:12px;background:#fff;'
+    +'font-size:14.5px;font-weight:700;cursor:pointer;color:#2e2117;'
+    +'padding:6px 8px}'
+    +'#fiCard .fiRow button:disabled{opacity:.45;cursor:default}'
+    +'#fiCard .fiRow button .fiWhy{display:block;font-size:11.5px;'
+    +'font-weight:600;opacity:.85}'
+    +'.fiOwnerRow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;'
+    +'margin-top:10px}'
+    +'.fiOwnerRow .fiOwnerLabel{font-size:12.5px;font-weight:800;'
+    +'opacity:.8;white-space:nowrap}'
+    +'.fiOwnerRow button{min-height:44px}'
+    +'.fiOwnerRow button[aria-pressed="true"]{background:#f6c453;'
+    +'border-color:#d9a521;color:#5b4300}'
+    +'#fiCard .fiNote{font-size:12.5px;margin-top:8px;opacity:.85}';
+  document.head.appendChild(st);
+}
+function fiItem(){
+  return fiSelectedId?visibleItem(fiSelectedId):null;
+}
+function fiShowHighlight(item){
+  if(typeof fiHighlightGroup==='undefined'||!fiHighlightGroup)return;
+  while(fiHighlightGroup.children.length)
+    fiHighlightGroup.remove(fiHighlightGroup.children[0]);
+  fiHighlightGroup.visible=!!item;
+  if(!item)return;
+  fiHighlightGroup.position.set(item.x,bmItemY(item),item.z);
+  fiHighlightGroup.rotation.y=(item.rot||0)*Math.PI/180;
+  var hw=item.w/2+0.06,hd=item.d/2+0.06;
+  [[item.w+0.12,0.09,0,-hd],[item.w+0.12,0.09,0,hd],
+   [0.09,item.d+0.12,-hw,0],[0.09,item.d+0.12,hw,0]]
+  .forEach(function(e){
+    var m=new THREE.Mesh(bmUnitBox,bmEdgeMat);
+    m.scale.set(e[0],0.09,e[1]);m.position.set(e[2],0.1,e[3]);
+    m.renderOrder=6;fiHighlightGroup.add(m);
+  });
+}
+function fiCloseCard(){
+  fiSelectedId=null;
+  if(fiCardEl)fiCardEl.style.display='none';
+  fiShowHighlight(null);
+}
+/* Current ownership value for the row highlight: player setting,
+   else effective owner, else public. A future-team owner highlights
+   nothing (the note says whose it is). */
+function fiOwnerValue(item){
+  var setting=playerSeatOwner(item);
+  if(setting)return setting;
+  var owner=seatOwnerOf(item,bmItems)||seatZoneOwner(item);
+  if(owner==='ceo'||owner==='coo'||owner==='vivy')return owner;
+  return owner?null:'public';
+}
+function fiOwnerRowHtml(item){
+  if(!item||!isOwnershipKind(item.kind))return '';
+  fiEnsureStyles();
+  var value=fiOwnerValue(item);
+  var btns=[['ceo','CEO'],['coo','COO'],['vivy','Vivy'],
+    ['public','公共']].map(function(o){
+    return '<button type="button" data-fi-owner="'+o[0]+'"'
+      +' aria-pressed="'+(value===o[0])+'"'
+      +' aria-label="工位歸屬：'+o[1]+'">'+o[1]+'</button>';
+  }).join('');
+  return '<div class="fiOwnerRow" role="group" aria-label="工位歸屬">'
+    +'<span class="fiOwnerLabel">工位歸屬</span>'+btns+'</div>';
+}
+function fiWireOwnerRow(root,item){
+  if(!root||!item)return;
+  root.querySelectorAll('button[data-fi-owner]').forEach(function(b){
+    b.addEventListener('click',function(){
+      fiSetOwner(item.id,b.dataset.fiOwner);
+    });
+  });
+}
+function fiSetOwner(itemId,setting){
+  var item=visibleItem(itemId);
+  if(!item||playerSeatOwner(item)===setting){fiRenderCard();return;}
+  var wasDirty=bmDirty;
+  bmPushHistory();
+  var res=assignSeatOwner(bmItems,itemId,setting);
+  if(!res)return;
+  seatMetaCache={at:0,owners:{},neighbours:{}};
+  bmMarkDirty();
+  var label=setting==='public'?'公共':seatOwnerLabel(setting);
+  var msg='工位歸屬已改做'+label;
+  if(res.demotedIds.length)
+    msg+='；'+label+' 舊主櫈已變公共';
+  /* someone sitting/reserved there keeps their seat; the new rule
+     bites at their next planning round */
+  var holder=null;
+  Object.keys(seatLocks).forEach(function(k){
+    if(k.indexOf(itemId+':')===0)holder=seatLocks[k];});
+  if(holder&&setting!=='public'&&setting!==holder)
+    msg+='；'+seatOwnerLabel(holder)+' 坐緊，起身後生效';
+  if(bmOpen){
+    bmRenderSel();
+    bmToast(msg+'（套用場景先儲存）');
+  }else if(wasDirty){
+    bmToast(msg+'；有未儲存變更，入建造模式套用場景先會存');
+  }else{
+    /* non-build: save now so refresh keeps the assignment */
+    bmToast(msg+'，儲存緊…');
+    bmSave(false);
+  }
+  fiRenderCard();
+}
+/* Spot for one specific piece: seat kinds take a free slot;
+   desk/table/workstation sit the neighbouring chair when there is
+   one (typing/meeting pose), else stand at the piece; everything
+   else stands in front of it. Null = no free seat slot. */
+function itemSpotsFor(who,item){
+  if(!item)return[];
+  if(isSeatKind(item.kind)&&item.kind!=='desk'
+      &&item.kind!=='workstation'){
+    var out=[];
+    for(var s=0;s<seatSlotCount(item);s++){
+      var held=seatLocks[seatKeyOf(item,s)];
+      if(!held||held===who)out.push(spotForItem(item,who,s));
+    }
+    return out;
+  }
+  if(item.kind==='desk'||item.kind==='workstation'
+      ||item.kind==='pc_desk'||item.kind==='table'){
+    /* every neighbouring chair, nearest first — not just the
+       nearest, which may be locked or unreachable */
+    var cands=[];
+    bmItems.forEach(function(o){
+      if(o.hidden||o===item)return;
+      if(['chair','cat_chair','armchair','bench'].indexOf(o.kind)<0)return;
+      var dist=Math.hypot(o.x-item.x,o.z-item.z);
+      if(dist>1.9||!canSitOn(who,o,bmItems))return;
+      for(var s2=0;s2<seatSlotCount(o);s2++){
+        var held2=seatLocks[seatKeyOf(o,s2)];
+        if(!held2||held2===who)
+          cands.push({item:o,slot:s2,dist:dist});
+      }
+    });
+    cands.sort(function(p,q){return p.dist-q.dist;});
+    var spots=cands.map(function(c){
+      var chairSpot=spotForItem(c.item,who,c.slot);
+      chairSpot.use=item.kind;chairSpot.label=item.label;
+      return chairSpot;
+    });
+    var stand=spotForItem(item,who,0);
+    stand.sitting=false;stand.atDesk=false;stand.seatPose=null;
+    stand.key=item.id+':stand';
+    spots.push(stand); /* last resort: stand by the piece */
+    return spots;
+  }
+  return[spotForItem(item,who,0)];
+}
+function itemSpotFor(who,item){
+  var spots=itemSpotsFor(who,item);
+  return spots.length?spots[0]:null;
+}
+function fiCallToItem(who,item){
+  var elig=interactionEligibility(who,item,bmItems,seatLocks);
+  if(!elig.ok){bmToast(elig.reason);fiRenderCard();return;}
+  var ok=executeCharCommand(who,'use-item',null,null,item.id);
+  bmToast(ok?'叫咗 '+charName(who)+' 去「'+item.label+'」'
+    :charName(who)+' 去唔到「'+item.label+'」（位俾人坐緊或者條路唔通）');
+  fiRenderCard(); /* locks changed: refresh grey-outs */
+}
+function fiLampOn(item){
+  var ov=lampOverrides[item.id];
+  return lampEffectiveLevel(lampLevel,ov)>0.5;
+}
+function fiToggleLamp(item){
+  var next=nextLampOverride(fiLampOn(item),lampLevel);
+  if(next)lampOverrides[item.id]=next;
+  else delete lampOverrides[item.id];
+  refreshLampFixtures();
+  bmToast(item.label+(fiLampOn(item)?' 開咗':' 關咗')
+    +(next?'（手動，日夜切換後跟返自動）':'（跟返日夜自動）'));
+  fiRenderCard();
+}
+function fiDoorGroup(item){
+  for(var i=0;i<doorGroupList.length;i++){
+    var g=doorGroupList[i];
+    if(g.id===item.id||g.id.split('+').indexOf(item.id)>=0)return g;
+  }
+  return null;
+}
+function fiToggleDoor(item){
+  var grp=fiDoorGroup(item);
+  if(!grp){bmToast('呢道門未連到門系統');return;}
+  var now=performance.now();
+  var t=doorManualToggle(grp.state,now);
+  grp.manualUntil=t.manualUntil;
+  if(t.action==='open'){
+    /* swing away from furniture when that arc is free */
+    var colliders=bmColliders();
+    grp.swingSide=!doorArcBlocked(grp,1,colliders)?1
+      :(!doorArcBlocked(grp,-1,colliders)?-1:(grp.swingSide||1));
+    grp.state='opening';grp.stateSince=now;
+    bmToast(item.label+' 開緊，5 秒後自動閂');
+  }else{
+    grp.state='closing';grp.stateSince=now;
+    bmToast(item.label+' 閂緊');
+  }
+  fiRenderCard();
+}
+function fiRenderCard(){
+  var item=fiItem();
+  if(!item||bmOpen){fiCloseCard();return;}
+  var act=classifyInteraction(item);
+  if(!act){fiCloseCard();return;}
+  fiEnsureStyles();
+  if(!fiCardEl){
+    fiCardEl=document.createElement('div');
+    fiCardEl.id='fiCard';
+    fiCardEl.setAttribute('role','dialog');
+    fiCardEl.setAttribute('aria-label','家具互動');
+    document.body.appendChild(fiCardEl);
+  }
+  fiShowHighlight(item);
+  var kindLabel=(BM_KINDS[item.kind]||{}).label||item.kind;
+  var badge=isSeatKind(item.kind)
+    ?'<span class="fiBadge fiPublic">公共</span>':'';
+  var sub=(item.label&&item.label!==kindLabel?kindLabel:'');
+  var body='';
+  if(act.group==='lamp'){
+    var on=fiLampOn(item);
+    body='<div class="fiRow"><button type="button" data-fi-lamp="1">'
+      +(on?'關燈':'開燈')+'</button></div>'
+      +'<div class="fiNote">'+(lampOverrides[item.id]
+        ?'手動狀態，日夜切換後跟返自動'
+        :'跟日夜自動（夜晚開、日抖關）')+'</div>';
+  }else if(act.group==='door'){
+    var grp=fiDoorGroup(item);
+    var open=grp&&(grp.state==='open'||grp.state==='opening');
+    body='<div class="fiRow"><button type="button" data-fi-door="1">'
+      +(open?'關門':'開門（5 秒自動閂）')+'</button></div>';
+  }else{
+    /* all three call buttons, nearest character first */
+    var people=FI_PEOPLE.slice().sort(function(a,b){
+      var pa=actorOf(a.who).g.position,pb=actorOf(b.who).g.position;
+      return Math.hypot(pa.x-item.x,pa.z-item.z)
+        -Math.hypot(pb.x-item.x,pb.z-item.z);
+    });
+    body='<div class="fiRow">'+people.map(function(p){
+      var elig=interactionEligibility(p.who,item,bmItems,seatLocks);
+      return '<button type="button" data-fi-call="'+p.who+'"'
+        +(elig.ok?'':' disabled')
+        +' aria-label="叫 '+p.label+' '+act.verb
+        +(elig.ok?'':'（'+elig.reason+'）')+'">叫 '+p.label+' '
+        +act.verb+(elig.ok?''
+          :'<span class="fiWhy">'+elig.reason+'</span>')
+        +'</button>';
+    }).join('')+'</div>';
+  }
+  fiCardEl.innerHTML=
+    '<div class="fiHead"><span class="fiName"></span>'+badge
+    +'<button type="button" class="fiClose" data-fi-close="1"'
+    +' aria-label="關閉家具卡">✕</button></div>'
+    +'<div class="fiSub"></div>'+body+fiOwnerRowHtml(item);
+  fiCardEl.querySelector('.fiName').textContent=item.label||kindLabel;
+  fiCardEl.querySelector('.fiSub').textContent=sub;
+  fiCardEl.style.display='block';
+  fiCardEl.querySelector('[data-fi-close]')
+    .addEventListener('click',fiCloseCard);
+  fiCardEl.querySelectorAll('button[data-fi-call]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var it=fiItem();if(it)fiCallToItem(b.dataset.fiCall,it);
+    });
+  });
+  var lampBtn=fiCardEl.querySelector('[data-fi-lamp]');
+  if(lampBtn)lampBtn.addEventListener('click',function(){
+    var it=fiItem();if(it)fiToggleLamp(it);});
+  var doorBtn=fiCardEl.querySelector('[data-fi-door]');
+  if(doorBtn)doorBtn.addEventListener('click',function(){
+    var it=fiItem();if(it)fiToggleDoor(it);});
+  fiWireOwnerRow(fiCardEl,item);
+}
+function fiOpenCard(item){
+  if(fiSelectedId===item.id){fiCloseCard();return;} /* tap again closes */
+  fiSelectedId=item.id;
+  fiRenderCard();
+}
+window.__officeFurnitureCard=function(){
+  var item=fiItem();
+  return{open:!!item,id:fiSelectedId,
+    kind:item?item.kind:null,
+    seatOwner:item?(item.seatOwner||null):null,
+    lampOverrides:Object.keys(lampOverrides)};
+};
+
 function charState(who){
   var a=actorOf(who);
   return{mode:charModes[who],
@@ -11097,7 +11853,8 @@ function commandArrive(who){
   if(arrive.wave)setWave(who,2000);
   if(arrive.use)burst(a.g.position.x,1.8,a.g.position.z,8);
   if(['sofa','armchair','cat_chair','chair','bench','bed','smallbed',
-      'coffee_machine'].indexOf(arrive.use)>=0)
+      'coffee_machine','fridge','vending','water_dispenser']
+      .indexOf(arrive.use)>=0)
     showEmoji(who,'rest');
   if(arrive.release)charModes[who]=null;
   charArrives[who]=null;
@@ -11159,7 +11916,6 @@ const placeGuest=dashboard(api,controls,()=>{
     if(val!=null)el(key+'QuotaVal').style.color=selectedColor(val);
   }
 },bmFloorPoint,{
-  enableAssets:on=>library.setEnabled(on,bmItems),
   setVariant:v=>library.setVariant(v,bmItems),
   variant:()=>library.variant,
   setBatching:on=>{
@@ -11183,7 +11939,9 @@ renderer.domElement.addEventListener('pointerup',function(e){
   if(bmOpen||!downPos)return;
   var dx=e.clientX-downPos[0],dy=e.clientY-downPos[1];
   downPos=null;
-  if(dx*dx+dy*dy>121||performance.now()-downTime>600)return; /* was a camera drag */
+  if(dx*dx+dy*dy>121||performance.now()-downTime>600){
+    fiCloseCard();return; /* was a camera drag: never a furniture tap */
+  }
   var quotaWho=null,quotaDist=Infinity;
   ['ceo','coo','vivy'].forEach(function(who){
     var q=hudDebugState[who];
@@ -11195,12 +11953,23 @@ renderer.domElement.addEventListener('pointerup',function(e){
       if(d<quotaDist){quotaDist=d;quotaWho=who;}
     }
   });
-  if(quotaWho){focusChar(quotaWho);return;}
+  if(quotaWho){fiCloseCard();focusChar(quotaWho);return;}
   var rect=renderer.domElement.getBoundingClientRect();
   pointer.set(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);
   ray.setFromCamera(pointer,camera);
   var hits=ray.intersectObjects(clickables,false);
-  if(!hits.length){placeGuest(e);return;}
+  if(!hits.length){
+    /* furniture interaction (Leo 2026-12-31): same short-click gate
+       as above, build-mode pick raycast; non-interactive pieces
+       (floor/wall/decor) and blank ground close the card and keep
+       the existing guest behaviour */
+    var pk=bmPick(e);
+    if(pk&&pk.item&&classifyInteraction(pk.item)){
+      fiOpenCard(pk.item);return;
+    }
+    fiCloseCard();placeGuest(e);return;
+  }
+  fiCloseCard();
   var action=hits[0].object.userData.action;
   if(action==='ceo'){
     waveUntil=performance.now()+1600;
