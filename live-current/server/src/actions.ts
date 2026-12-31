@@ -1,3 +1,4 @@
+import {extensions} from "./extensions";
 // Server state for the 3D Office: quota bars, working/idle status, the
 // shared task board and presence. Mutations push to every open page over
 // the host's realtime (WebSocket) channel via targeted query invalidation
@@ -113,6 +114,7 @@ const layoutItemSchema = z.object({
     "bookshelf", "rug", "lamp", "tv", "whiteboard", "fridge", "counter",
     "tree", "glasswall", "door", "pillar", "stairs", "railing", "curtain", "bed", "wardrobe", "armchair", "piano", "sink", "toilet", "bathtub", "aquarium", "fireplace", "vending", "screen", "painting", "mirror", "clock",
     "pooltable", "smallbed", "printer", "cat_chair",
+    "nook_lamp", "nook_coffee", "nook_planter", "nook_journal",
     // auto-registered built-in props (plants, signs, the floor slab…)
     "decor",
   ]),
@@ -126,7 +128,10 @@ const layoutItemSchema = z.object({
   exist: z.string().max(32).nullable(),
   hidden: z.boolean(),
 });
-const layoutItemsSchema = z.array(layoutItemSchema).max(800);
+// Cap raised 800 -> 1000 (2026-12-31): the sealed v9 scene sits at
+// exactly 800 items, so no new piece (incl. desk-nook props) could
+// be placed or saved at all under the old cap.
+const layoutItemsSchema = z.array(layoutItemSchema).max(1000);
 type LayoutItems = z.infer<typeof layoutItemsSchema>;
 
 const sceneSummarySchema = z.object({
@@ -177,7 +182,14 @@ type LayoutItem = LayoutItems[number];
    their authored sizes, so only their rotation step is checked. --- */
 const BM_FINE = new Set(["wall", "doorwall", "glasswall", "door", "pillar", "railing", "curtain"]);
 const BM_FLOOR_KINDS = new Set(["floor", "floor_oak", "floor_dark", "floor_white", "floor_marble", "floor_tatami", "floor_stone", "floor_grass", "floor_sand", "floor_concrete", "floor_carpet"]);
-const BM_NONSOLID = new Set([...BM_FLOOR_KINDS, "rug", "curtain", "painting", "mirror", "clock", "pendant_light", "sign", "decor"]);
+const BM_NONSOLID = new Set([...BM_FLOOR_KINDS, "rug", "curtain", "painting", "mirror", "clock", "pendant_light", "sign", "decor",
+  // Desk-nook props sit ON a desk/counter surface, so they must be
+  // allowed to overlap their host piece (height is derived client-side
+  // from the host under them; nothing extra is stored).
+  "nook_lamp", "nook_coffee", "nook_planter", "nook_journal"]);
+// Desk-nook props snap on the fine 0.25m lattice so several can share
+// one desktop (mirrors BM_DESK_PROP in client catalog.ts).
+const BM_DESK_PROP = new Set(["nook_lamp", "nook_coffee", "nook_planter", "nook_journal"]);
 const BM_FLOOR_REQ = new Set([
   "wall", "doorwall", "glasswall", "door", "pillar", "railing", "stairs",
   "desk", "chair", "sofa", "table", "bookshelf", "counter", "fridge", "tv",
@@ -188,7 +200,7 @@ const BM_FLOOR_REQ = new Set([
   "pendant_light", "workstation", "cat_chair",
 ]);
 // Catalogue kinds the build UI can place — exactly the client's
-// BM_KINDS (64 kinds). No prebuilt "room" piece (Vivy 2026-12-29:
+// BM_KINDS (68 kinds). No prebuilt "room" piece (Vivy 2026-12-29:
 // players assemble piece by piece); "room" stays in the kind enum
 // only so room items already in saved scenes keep loading, moving
 // and saving (grandfathered below) — new rooms cannot be created.
@@ -206,10 +218,11 @@ const BM_CATALOG = new Set([
   "fountain", "bench", "cherry_tree", "flowerbed", "tree", "plant",
   "rug", "lamp", "pendant_light", "sign", "screen", "painting", "mirror",
   "clock", "telescope",
+  "nook_lamp", "nook_coffee", "nook_planter", "nook_journal",
 ]);
 // Catalogue original sizes (Leo, 2026-12-30: 「鎖死返所有物品大小，
 // 就算經 API 都唔可以修改原本大小」). Exactly the client's BM_KINDS
-// w/d for all 64 kinds; scripts/check-catalog-consistency.mjs fails
+// w/d for all 68 kinds; scripts/check-catalog-consistency.mjs fails
 // if the two tables drift. Enforced in buildRuleViolations below:
 // a NEW catalogue item must carry exactly this w/d, and an EXISTING
 // item (catalogue, built-in `exist`, or legacy room) may never change
@@ -232,6 +245,8 @@ const BM_CATALOG_SIZE: Record<string, { w: number; d: number }> = {
   flowerbed: { w: 2, d: 1 }, tree: { w: 2.5, d: 2.5 }, plant: { w: 1, d: 1 }, rug: { w: 2.5, d: 2 },
   lamp: { w: 1, d: 1 }, pendant_light: { w: 1, d: 1 }, sign: { w: 1.5, d: 0.5 }, screen: { w: 2, d: 0.5 },
   painting: { w: 1.5, d: 0.5 }, mirror: { w: 1, d: 0.5 }, clock: { w: 1, d: 0.5 }, telescope: { w: 1, d: 1 },
+  nook_lamp: { w: 0.5, d: 0.5 }, nook_coffee: { w: 0.5, d: 0.5 },
+  nook_planter: { w: 0.5, d: 0.5 }, nook_journal: { w: 0.5, d: 0.5 },
 };
 
 function bmAxes(it: LayoutItem) {
@@ -427,7 +442,7 @@ function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[
       out.push(`${item.id} kind=${item.kind} 唔係建造目錄入面嘅件`);
       continue;
     }
-    const snap = BM_FINE.has(item.kind) ? 0.25 : 0.5;
+    const snap = BM_FINE.has(item.kind) || BM_DESK_PROP.has(item.kind) ? 0.25 : 0.5;
     if (!isMultiple(item.x, snap) || !isMultiple(item.z, snap)) {
       out.push(`${item.id}（${item.label}）位置 (${item.x},${item.z}) 冇跟 ${snap}m 格線`);
     }
@@ -450,6 +465,24 @@ function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[
     }
   }
   return out;
+}
+// The client merges built-in defaults into a from-scratch layout as
+// hidden `exist` placeholders (so the old office stays hidden under
+// the new scene) and historically sent them back on save, where the
+// size-lock check above rejected the whole save as "new built-ins"
+// (Leo 2026-12-31 套用場景儲存失敗 on v9). Hidden exist pieces that
+// are not in the stored baseline are those placeholders: drop them
+// before validation and never write them into the scene. A VISIBLE
+// new exist piece, a resized existing piece, or any other rule
+// breach still rejects the whole save exactly as before.
+function stripMergedHiddenDefaults(
+  items: LayoutItems,
+  baseline: LayoutItems,
+): LayoutItems {
+  const baseIds = new Set(baseline.map((i) => i.id));
+  return items.filter(
+    (i) => !(i.exist && i.hidden && !baseIds.has(i.id)),
+  );
 }
 function assertBuildRules(items: LayoutItems, baseline: LayoutItems) {
   const violations = buildRuleViolations(items, baseline);
@@ -796,6 +829,7 @@ async function upsertPerson(
 }
 
 export const Actions = {
+  ...extensions,
   getVivyGlbChunk: defineAction({
     description:
       "Returns one 6MB slice of Vivy's embedded GLB (gzip+base64, 1,822,340 bytes with 1024 JPEG textures; one slice total) for the page to reassemble; used instead of an ./assets fetch, which fails in the sandboxed blob iframe.",
@@ -1323,9 +1357,11 @@ export const Actions = {
     response: layoutResponseSchema,
     async handler(ctx, args): Promise<LayoutResponse> {
       await ensureScenes(ctx);
-      assertBuildRules(args.items, await storedActiveItems(ctx));
+      const baseline = await storedActiveItems(ctx);
+      const items = stripMergedHiddenDefaults(args.items, baseline);
+      assertBuildRules(items, baseline);
       const db = ctx.db<typeof schema>();
-      const data = JSON.stringify(args.items);
+      const data = JSON.stringify(items);
       const [row] = await db.select().from(schema.layout).where(eq(schema.layout.id, 1));
       let activeSceneId = row?.activeSceneId ?? null;
       if (activeSceneId !== null) {
@@ -1358,12 +1394,14 @@ export const Actions = {
     response: layoutResponseSchema,
     async handler(ctx, args): Promise<LayoutResponse> {
       await ensureScenes(ctx);
-      assertBuildRules(args.items, await storedActiveItems(ctx));
+      const baseline = await storedActiveItems(ctx);
+      const items = stripMergedHiddenDefaults(args.items, baseline);
+      assertBuildRules(items, baseline);
       const db = ctx.db<typeof schema>();
       const all = await db.select().from(schema.scenes);
       if (all.length >= 30) throw new Error("場景太多，刪走幾個先再存。");
       const now = new Date();
-      const data = JSON.stringify(args.items);
+      const data = JSON.stringify(items);
       const sort = all.reduce((m, s) => Math.max(m, s.sort), 0) + 1;
       const [inserted] = await db
         .insert(schema.scenes)

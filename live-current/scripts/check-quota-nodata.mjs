@@ -4,6 +4,7 @@
 // Asserts the null branch says 未有數據 with no % anywhere, the
 // value branch shows the real figure, and no hard-coded quota
 // poses as current data before the server snapshot arrives.
+import {quotaColor,defaults} from "../client/src/office/dashboard.js";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../client/src/office/scene.ts", import.meta.url), "utf8");
@@ -29,7 +30,7 @@ check("null branch bar is empty grey track (no hatch fill)",
   nullBranch.includes("fillStyle='#e3e8ec'") && !nullBranch.includes("for(var sx"));
 check("value branch shows real pct with %", valueBranch.includes("fillText(pct+'%'"));
 check("value branch colour rules kept (green/yellow/red)",
-  valueBranch.includes("pct<20?'#e04b3a':(pct<50?'#f2b53a':'#57b84e')"));
+  valueBranch.includes('selectedColor(pct)') && [0,19,20,49,50,100].map(quotaColor).join() === [defaults.low,defaults.low,defaults.mid,defaults.mid,defaults.high,defaults.high].join());
 
 // No invented starting figures: all three bars + liveState start
 // null and only the server snapshot writes real values.

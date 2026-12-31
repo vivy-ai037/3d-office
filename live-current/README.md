@@ -1,3 +1,7 @@
+> **R3 資源庫及渲染版** 見 [R3-HANDOVER.md](R3-HANDOVER.md)。以 R2 4915c50 為基準。
+
+> **Leo 擴充版** 請先看 [HANDOVER.md](HANDOVER.md) 和 [CHANGES.md](CHANGES.md)。下文為上游歷史快照，原有清單及報告已加 UPSTREAM- 前綴。此版另加 0011，勿向 Live 匯入 seed。
+
 # 3D Office Live — current source (live-current)
 
 Snapshot of the Leo-hosted Live Space **3D Office Live Leo**

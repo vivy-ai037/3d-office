@@ -48,7 +48,7 @@ export interface SeatKindSpec {
    chair) by seatTop-0.66 so hips rest on the cushion and feet
    stay on the floor. */
 export const SEAT_KIND_SPECS: Record<string, SeatKindSpec> = {
-  chair:     { style: "work",    seatTop: 0.57, anchorZ: -0.05, approachGap: 0.38, slotWidth: 0, endWidth: 0,    turnable: true },
+  chair:     { style: "work",    seatTop: 0.54, anchorZ: -0.02, approachGap: 0.38, slotWidth: 0, endWidth: 0,    turnable: true },
   cat_chair: { style: "leisure", seatTop: 0.57, anchorZ: -0.02, approachGap: 0.38, slotWidth: 0, endWidth: 0,    turnable: true },
   armchair:  { style: "leisure", seatTop: 0.63, anchorZ: -0.04, approachGap: 0.40, slotWidth: 0, endWidth: 0,    turnable: true },
   sofa:      { style: "leisure", seatTop: 0.82, anchorZ: -0.08, approachGap: 0.42, slotWidth: 0.95, endWidth: 0.64, turnable: false },
@@ -59,7 +59,7 @@ export const SEAT_KIND_SPECS: Record<string, SeatKindSpec> = {
      real chair stands beside the desk the engine prefers that
      chair's spot (same owner) so the character sits ON the chair. */
   desk:        { style: "work", seatTop: 0.57, anchorZ: 0, approachGap: 0.55, slotWidth: 0, endWidth: 0, turnable: false },
-  workstation: { style: "work", seatTop: 0.57, anchorZ: 0, approachGap: 0.55, slotWidth: 0, endWidth: 0, turnable: false },
+  workstation: { style: "work", seatTop: 0.54, anchorZ: 0, approachGap: 0.55, slotWidth: 0, endWidth: 0, turnable: false },
 };
 
 export function isSeatKind(kind: string): boolean {

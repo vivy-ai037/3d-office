@@ -152,3 +152,20 @@ export const speechBubbles = sqliteTable("speech_bubbles", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+export const theme = sqliteTable("office_theme", {
+  id: integer("id").primaryKey(),
+  low: text("low").notNull(),
+  mid: text("mid").notNull(),
+  high: text("high").notNull(),
+  accent: text("accent").notNull(),
+});
+
+export const visitors = sqliteTable("office_visitors", {
+  id: text("id").primaryKey(),
+  owner: text("owner").notNull(),
+  name: text("name").notNull(),
+  color: text("color").notNull(),
+  x: real("x").notNull(),
+  z: real("z").notNull(),
+  seen: integer("seen").notNull(),
+});

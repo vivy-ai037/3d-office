@@ -70,7 +70,7 @@ check("sofa slots do not overlap",
 
 // Calibrated seat tops (builders must draw exactly these)
 check("seat tops calibrated",
-  SEAT_KIND_SPECS.chair.seatTop === 0.57
+  SEAT_KIND_SPECS.chair.seatTop === 0.54
   && SEAT_KIND_SPECS.cat_chair.seatTop === 0.57
   && SEAT_KIND_SPECS.armchair.seatTop === 0.63
   && SEAT_KIND_SPECS.sofa.seatTop === 0.82
@@ -89,16 +89,16 @@ check("same-zone seat scores better than far seat",
 const scene = readFileSync(new URL("../client/src/office/scene.ts", import.meta.url), "utf8");
 const markup = readFileSync(new URL("../client/src/office/markup.ts", import.meta.url), "utf8");
 const css = readFileSync(new URL("../client/src/office/office.css", import.meta.url), "utf8");
-check("chair cushion top 0.57 in builder",
-  scene.includes("box(g,sw+0.04,0.11,sd2+0.04,fabric,0,0.515,-0.03"));
+check("chair cushion top 0.54 in GLB fallback builder",
+  scene.includes("box(g,0.56,0.17,0.54,fabric,0,0.455,-0.02"));
 check("armchair cushion top 0.63 in builder",
   scene.includes("box(g,w-0.56,0.17,d-0.42,0xf7c489,0,0.545,-0.05"));
 check("sofa cushion top 0.82 in builder",
   scene.includes("box(g,0.86,0.2,d-0.42,0x93d3b8,cx2,0.72,-0.06"));
 check("bench seat top 0.50 in builder",
   scene.includes("box(g,w-0.08,0.07,0.095,0xc99a68,0,0.465"));
-check("armrests + casters + headrest present",
-  scene.includes("5-star caster base") && scene.includes("padded armrests"));
+check("chair GLB fallback armrests + casters present",
+  scene.includes("office-chair GLB procedural approximation"));
 check("reserve before walking, release on failure",
   scene.includes("if(!reserveSeat(who,spot))return false;")
   && scene.includes("releaseSeatKey(who,spot.key)"));

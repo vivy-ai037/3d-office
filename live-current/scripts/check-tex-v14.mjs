@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = readFileSync(join(root, "client/src/office/scene.ts"), "utf8");
 const start = src.indexOf("var TEX_SLOTS=");
-const end = src.indexOf("function installCharacterGlb(who,gltf){");
+const end = src.indexOf("function installCharacterGlb(who,gltf,look=who){");
 if (start < 0 || end < 0 || end <= start)
   throw new Error("tex-v14 helpers not found in scene.ts");
 const body = src.slice(start, end);
