@@ -106,3 +106,25 @@ export function pointerRoute(o) {
   return editDrag(pick,selected,isGroundKind,alt)?'piece'
     :(pointerType==='touch'?'rotate':'rotate-pending')
 }
+
+// Floor-select block (Leo 2026-12-31): build-mode hit planes all sit
+// at floor height, so a click on a floor cell covered by furniture
+// could resolve to the floor tile instead of the piece on top.
+// Candidates arrive in ray order as {item, covers}, where covers
+// says the item footprint covers the first hit point (scene.ts
+// computes it). If the first hit is a floor/ground layer (floor
+// tiles, room plate, rug, or the built-in base plate prop1) and a
+// later non-floor candidate covers that point, the covering piece
+// is the pick. Uncovered floor, a non-floor first hit, and Alt
+// (the deliberate ground-layer pick behind Alt+drag) are unchanged.
+export function isFloorPickItem(item) {
+  return !!item&&(isGroundKind(item.kind)||item.exist==='prop1')
+}
+export function resolveFloorPick(candidates,alt) {
+  if(!candidates||!candidates.length)return null
+  const first=candidates[0]
+  if(alt||!isFloorPickItem(first.item))return first
+  for(const c of candidates.slice(1))
+    if(c.covers&&!isFloorPickItem(c.item))return c
+  return first
+}

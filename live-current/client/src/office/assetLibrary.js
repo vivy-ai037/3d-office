@@ -1,13 +1,12 @@
 // The server catalogue is authoritative; no fixed asset URLs are required.
-// Desk-nook props (instanced:true, variant standard/lite) always load
-// when placed — they are catalogue pieces in their own right, not an
-// optional reskin — and render through one InstancedMesh per kind
+// All furniture GLBs are always:true (Leo 2026-12-31: 所有 GLB 推上
+// Live replace 原有物品，舊物品刪除): every placed piece whose kind
+// has a GLB renders that GLB — there is no optional reskin toggle
+// and no old procedural look to restore. Instanced kinds (desk-nook
+// props, pc_desk, plant) render through one InstancedMesh per kind
 // (scene.ts owns the batching; meshFor() hands it the shared
-// geometry/material). Chair/workstation GLBs (always:true, Leo
-// 2026-12-31) replaced the old procedural looks outright: they load
-// without the toggle and render as per-item clones so the seat
-// pull/flip animation still moves the chair group. Sofa/table
-// reskins stay behind the 模型及效能 toggle. Every model is fetched once through Muse
+// geometry/material); the rest render as per-item clones so the
+// seat pull/flip animation still moves the chair group. Every model is fetched once through Muse
 // Actions, SHA-256 verified, parsed once and cached by asset id, so
 // repeats and variant switches never refetch a model already held.
 export function assetFits(asset,item,variant){
@@ -21,7 +20,7 @@ export function assetFits(asset,item,variant){
     (!asset.variant || !variant || asset.variant===variant)
 }
 export function assetLibrary(T,api,decode,onChange){
-  let enabled=false, generation=0, catalogue=[], revision=0
+  let generation=0, catalogue=[], revision=0
   let variant='standard'
   try{variant=localStorage.getItem('office.assetVariant')==='lite'?'lite':'standard'}catch{}
   const cache=new Map(),pending=new Map(),failed=new Set()
@@ -41,9 +40,17 @@ export function assetLibrary(T,api,decode,onChange){
       if(g.animations.length)throw Error('家具須為靜態模型')
       const bounds=new T.Box3().setFromObject(g.scene)
       const size=bounds.getSize(new T.Vector3())
+      /* Wall signs (toilet_men/women_sign) are authored with the
+         pivot at the plate's bottom edge (y 0..0.5, x/z centred);
+         mount the bottom at 1.35m so the plate centre stays at
+         1.6m on the wall, instead of the floor pivot every other
+         piece uses. */
+      const wallSign=asset.kind==='toilet_men_sign'||asset.kind==='toilet_women_sign'
       if(bounds.isEmpty()||!Number.isFinite(size.y)||size.y<=0||
-        size.x>asset.w+.02||size.z>asset.d+.02||Math.abs(bounds.min.y)>.03)
+        size.x>asset.w+.02||size.z>asset.d+.02||
+        Math.abs(bounds.min.y)>.03)
         throw Error('模型尺寸超出家具範圍')
+      if(wallSign)g.scene.position.y=1.35
       // Materials stay exactly as authored: desk-nook GLBs carry
       // COLOR_0 vertex colours and no baseColorFactor, so replacing
       // the material (e.g. plain white) would erase their colours.
@@ -54,33 +61,23 @@ export function assetLibrary(T,api,decode,onChange){
     pending.set(asset.id,task);return task
   }
   function match(item){return catalogue.find(a=>assetFits(a,item,variant))}
-  // A piece uses its GLB when the reskin toggle is on, or always for
-  // instanced desk-nook props and always:true chair/workstation GLBs.
+  // A piece always uses its GLB when one fits (kind + locked
+  // footprint + colourway + variant); the procedural builder in
+  // scene.ts is only the thumbnail/ghost/load-failure approximation.
   function active(item){
     const a=match(item)
-    return a&&(enabled||a.instanced||a.always)?a:null
+    return a&&a.always?a:null
   }
   async function ensureCatalogue(){
     if(!catalogue.length)catalogue=(await api.listOfficeAssets({})).assets
   }
   async function loadNeeded(items,token){
-    const needed=catalogue.filter(a=>(enabled||a.instanced||a.always)&&
+    const needed=catalogue.filter(a=>a.always&&
       items.some(i=>!i.hidden&&assetFits(a,i,variant)))
     const results=await Promise.allSettled(needed.map(a=>load(a).catch(e=>{failed.add(a.id);throw e})))
     if(token!==generation)return {cancelled:true}
     revision++;onChange()
     return {loaded:results.filter(r=>r.status==='fulfilled').length,failed:results.filter(r=>r.status==='rejected').length}
-  }
-  async function setEnabled(value,items){
-    const token=++generation
-    failed.clear()
-    enabled=!!value
-    if(!enabled){revision++;onChange();return {loaded:0,failed:0}}
-    try{
-      await ensureCatalogue()
-      if(token!==generation)return {cancelled:true}
-      return await loadNeeded(items,token)
-    }catch(e){if(token===generation){enabled=false;revision++;onChange()}throw e}
   }
   // Standard/lite switch for desk-nook props: loads the other
   // variant's models (cached ones are reused), then re-applies the
@@ -97,8 +94,7 @@ export function assetLibrary(T,api,decode,onChange){
       return await loadNeeded(items||[],token)
     }catch(e){if(token===generation){revision++;onChange()}throw e}
   }
-  return {setEnabled,setVariant,
-    get enabled(){return enabled},
+  return {setVariant,
     get variant(){return variant},
     key(item){
       const a=active(item)
@@ -128,15 +124,15 @@ export function assetLibrary(T,api,decode,onChange){
       const start=async()=>{
         try{await ensureCatalogue()}catch{return}
         for(const a of catalogue){
-          if(!(enabled||a.instanced||a.always))continue
+          if(!a.always)continue
           if(cache.has(a.id)||pending.has(a.id)||!items.some(i=>!i.hidden&&assetFits(a,i,variant)))continue
-          // Retry only on another explicit enable/variant switch after a failure.
+          // Retry only on another explicit variant switch after a failure.
           if(failed.has(a.id))continue
           load(a).then(()=>{revision++;onChange()}).catch(()=>failed.add(a.id))
         }
       }
       start()
     },
-    stats(){return {enabled,variant,revision,catalogue:catalogue.length,cached:cache.size,pending:pending.size}}
+    stats(){return {variant,revision,catalogue:catalogue.length,cached:cache.size,pending:pending.size}}
   }
 }

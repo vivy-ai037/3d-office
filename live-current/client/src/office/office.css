@@ -1479,3 +1479,83 @@ body.bm-dirty #bmSave::after{content:"";position:absolute;
   .pAvatar{flex-basis:40px;width:40px;height:40px}
   .personRow input[type="range"]{height:36px}
 }
+
+/* ===== Mobile catalogue + save-toast round (2026-12-31, CEO relay
+   of the owner's phone catalogue complaint + Leo 套用場景儲存失敗):
+   PHONE ONLY (portrait <=640px, landscape coarse <=520px tall);
+   desktop/tablet catalogue is untouched.
+   1) Preview fills the card: thumbnail 40px -> 54px portrait
+      (32px -> 44px landscape), image stretched to the full
+      thumbnail box (contain, never cropped), card name one line
+      with ellipsis instead of two, so the taller preview still
+      fits the half-open drawer: card = border 6 + padding 7 +
+      thumb 54 + name margin 3 + name 14.4 = 84.4px inside the
+      88px half-drawer content box; landscape card 74.4px inside
+      >=82px. Expanded grid keeps the same card height.
+   2) Footprint badge shrinks (10.5px/1x8px -> 9px/0x4px,
+      translucent) and sits in the thumbnail's bottom-right
+      corner, clear of the piece and the name.
+   3) Save-failure toast wraps inside the phone width so the
+      server's rejection reason is fully readable, never clipped
+      off-screen (scene.ts already puts the reason in the toast). */
+@media (max-width:640px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:landscape)
+       and (max-height:520px){
+  .bmThumb{width:100%}
+  .bmThumb img{width:100%;height:100%;object-fit:contain}
+  .bmCname{display:block;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;-webkit-line-clamp:1;
+    min-height:1.25em;max-height:1.25em;font-size:11.5px}
+  .bmBadge{font-size:9px;line-height:1.3;padding:0 4px;right:5px;
+    top:calc(3px + var(--bmThumbH) - 15px);
+    background:rgba(74,58,42,.78)}
+  #bmToast{max-width:min(92vw,560px);white-space:normal;
+    text-align:center;line-height:1.4;border-radius:20px}
+}
+@media (max-width:640px) and (orientation:portrait){
+  .bmCatCard{--bmThumbH:54px;width:84px}
+  body.bm-sheet-expanded .bmCatCard{width:calc(25% - 5px)}
+  body.bm-sheet-expanded .bmThumb{height:var(--bmThumbH)}
+}
+@media (pointer:coarse) and (orientation:landscape)
+       and (max-height:520px){
+  .bmCatCard{--bmThumbH:44px}
+  body.bm-sheet-expanded .bmThumb{height:var(--bmThumbH)}
+}
+
+/* ===== Catalogue dock-clearance round (2026-12-31, Leo phone
+   screenshots: first 目錄跌咗落去，卡下半截俾底部黑 dock 切走；
+   then, after a 96px hard floor lifted the sheet 102px, 個目錄
+   放得太高 — floating well above the bottom with scene showing
+   underneath): PHONE ONLY (portrait <=640px, landscape coarse
+   <=520px tall); desktop/tablet catalogue is untouched.
+   The shell already reports the exact dock clearance as
+   --bottom-padding on .hatch-space-root (the same variable the
+   SDK's OneScreen height subtracts), and scene.ts copies it onto
+   the body-appended build HUD, refreshing on resize/rotate and
+   whenever the root's style/class changes (dock show/hide).
+   So no hard floor: sheet bottom = 6px + max(safe-area inset,
+   --bottom-padding) — just above the dock when the dock is
+   there, and貼近底部 (6px + home-indicator inset) when it is
+   not. The earlier 96px floor double-counted the dock and
+   floated the sheet 102px up even with no dock under it.
+   The build toast uses the same clearance so it stays the same
+   distance above the sheet. Card/sheet heights are unchanged.
+   Verified by scripts/check-catalog-dock-clearance.mjs. */
+@media (max-width:640px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:landscape)
+       and (max-height:520px){
+  .bmBottom{bottom:calc(6px + max(env(safe-area-inset-bottom,0px),
+    var(--bottom-padding,0px)))}
+  #bmToast{bottom:calc(196px + max(env(safe-area-inset-bottom,0px),
+    var(--bottom-padding,0px)))}
+}
+
+/* Unified wall/floor style picker (build mode selection bar) */
+.bmStyleRow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.bmStyleRow>span{font-size:12px;opacity:.75}
+.bmStyleRow button{min-height:32px;padding:4px 10px;border-radius:999px;
+  border:1px solid rgba(0,0,0,.18);background:rgba(255,255,255,.85);
+  font-size:13px;cursor:pointer}
+.bmStyleRow button[aria-pressed="true"]{background:#2e7d4f;color:#fff;
+  border-color:#2e7d4f}

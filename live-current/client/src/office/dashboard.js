@@ -21,14 +21,13 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <h2>鏡頭</h2><label>旋轉速度 <input id="orbitSpeed" type="range" min="25" max="105" value="62"></label>
     <p>單指或滑鼠左鍵拖曳旋轉，雙指平移、捏合縮放。建造時拖地板或未選物件轉視角，點選家具後再拖可搬動，地板可用方向鍵或 Alt 拖動，俯視圖拖動平移。</p>
     <h2>模型及效能</h2>
-    <label><input id="assetLooks" type="checkbox"> 使用額外 GLB 家具（本機）</label>
-    <label>桌面擺設模型 <select id="assetVariant" aria-label="桌面擺設模型版本">
+    <label>家具模型版本 <select id="assetVariant" aria-label="家具模型版本">
       <option value="standard">標準版</option>
       <option value="lite">輕量版</option></select></label>
-    <p>蘑菇枱燈、咖啡杯、盆栽、記事簿喺建造目錄「佈置」入面揀，可放枱面、櫃面或地面；切換版本唔會改已放置位置。</p>
+    <p>所有 GLB 家具已取代原有物品；蘑菇枱燈、咖啡杯、盆栽、記事簿喺建造目錄「佈置」入面揀，可放枱面、櫃面或地面。切換版本唔會改已放置位置。</p>
     <label><input id="floorBatch" type="checkbox" checked> 合併地板渲染（遊覽模式）</label>
     <button id="assetStats" type="button">查看渲染統計</button>
-    <p id="assetNote" role="status">原有場景及互動資料保持不變。</p>
+    <p id="assetNote" role="status">GLB 家具常駐載入，唔使開關。</p>
     <h2>辦公室配色</h2>
     <div id="swatches"></div>
     <button id="publishColors">套用至全辦公室</button> <button id="resetColors">預覽預設</button>
@@ -53,17 +52,9 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     if(e.key==='Escape'&&panel.classList.contains('open')){panel.classList.remove('open');toggle.focus()}
   })
   if(performanceOptions){
-    const assets=get('assetLooks'),batch=get('floorBatch'),note=get('assetNote')
+    const batch=get('floorBatch'),note=get('assetNote')
     batch.checked=performanceOptions.stats().batchingEnabled
     batch.onchange=()=>performanceOptions.setBatching(batch.checked)
-    assets.onchange=async()=>{
-      assets.disabled=true;note.textContent='載入模型中…'
-      try{
-        const r=await performanceOptions.enableAssets(assets.checked)
-        note.textContent=assets.checked?'已載入 '+r.loaded+' 款 / 失敗 '+r.failed+' 款，失敗保留原樣':'已恢復原有家具'
-      }catch{assets.checked=false;note.textContent='模型庫暫時無法連線，保留原有家具'}
-      finally{assets.disabled=false}
-    }
     const variantSel=get('assetVariant')
     if(variantSel&&performanceOptions.setVariant){
       variantSel.value=performanceOptions.variant?performanceOptions.variant():'standard'
@@ -71,8 +62,8 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
         variantSel.disabled=true;note.textContent='載入模型中…'
         try{
           const r=await performanceOptions.setVariant(variantSel.value)
-          note.textContent='桌面擺設已切換'+(variantSel.value==='lite'?'輕量版':'標準版')+'（載入 '+r.loaded+' 款 / 失敗 '+r.failed+' 款，失敗保留後備造型）'
-        }catch{note.textContent='模型庫暫時無法連線，保留現有擺設'}
+          note.textContent='家具模型已切換'+(variantSel.value==='lite'?'輕量版':'標準版')+'（載入 '+r.loaded+' 款 / 失敗 '+r.failed+' 款，失敗保留後備造型）'
+        }catch{note.textContent='模型庫暫時無法連線，保留現有家具'}
         finally{variantSel.disabled=false}
       }
     }
