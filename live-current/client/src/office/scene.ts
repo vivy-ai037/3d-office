@@ -3815,7 +3815,7 @@ function bmIsGroundKind(k){return isGroundKind(k);}
    may not stand on it (they still need a real floor / room / plate). */
 function bmIsSupportFloor(o){
   return o.kind==='room'||o.exist==='prop1'
-    ||(bmIsFloorKind(o.kind)&&o.kind!=='floor_grass');
+    ||(bmIsFloorKind(o.kind)&&floorStyleOf(o)!=='grass');
 }
 function bmWrap(parts,cx,cz){
   var g=new THREE.Group();g.position.set(cx,0,cz);office.add(g);
@@ -3995,22 +3995,19 @@ function bmItemY(item){
 /* ---------- unified wall + floor renderer (Leo 2026-12-31) ----------
    Wall: ONE panel geometry (wood-slat wall model, 2.0x2.5x0.1m at
    catalogue size; legacy widths keep their footprint width, height
-   2.5, thickness 0.1) for every wall kind — wood_slat / cream_panel
-   / mint_glass are texture styles only (WALL_STYLES registry, one
-   line per new style), textures extracted from the three wall GLBs.
-   Door/window attachments dig holes via wallPanels (continuous UV:
-   each panel samples its sub-rect of the style texture). Legacy
-   wall/glasswall/doorwall kinds load unchanged and render through
-   this same path (doorwall = implicit centre door attachment);
-   no layout item is moved or批量 converted. Near-wall fade,
-   0/90 rule, size-lock and collision (worldColliders) unchanged.
-   Floor: ONE 2x2m tile model for all 11 floor_* kinds — style is
-   texture/material only (FLOOR_STYLES registry), legacy kind maps
-   via LEGACY_FLOOR_KIND_STYLE, item.style overrides when the
-   player picks a style on the unified floor kind. World-space UV
-   (tatami per-tile), grouped InstancedMesh via floorBatches
-   (bins keyed by style + UV offset), size-lock 2x2, nonsolid,
-   walkable, never fades. */
+   2.5, thickness 0.1), kind 'wall' only — wood_slat / cream_panel /
+   mint_glass are texture styles (WALL_STYLES registry, one line per
+   new style, one catalogue card per style), textures extracted from
+   the three wall GLBs. Door/window attachments dig holes via
+   wallPanels (continuous UV). Old wall kinds are deleted from the
+   catalogue and migrate to wall+style on load; doorwall migrates to
+   wall + door attachment. Near-wall fade, 0/90 rule, size-lock and
+   collision (worldColliders) unchanged.
+   Floor: ONE 2x2m tile model, kind 'floor' only — style is
+   texture/material only (FLOOR_STYLES registry, one catalogue card
+   per style), old floor_* kinds migrate via LEGACY_FLOOR_KIND_STYLE.
+   World-space UV (tatami per-tile), grouped InstancedMesh via
+   floorBatches, size-lock 2x2, nonsolid, walkable, never fades. */
 var WALL_KIND_STYLE={wall_wood_slat:'wood_slat',wall_cream_panel:'cream_panel',
   wall_glass_mint:'mint_glass',glasswall:'mint_glass',wall:'cream_panel',
   doorwall:'cream_panel'};
@@ -4020,6 +4017,62 @@ function wallStyleOf(item){
 function floorStyleOf(item){
   return (item.style&&FLOOR_STYLES[item.style])?item.style
     :(LEGACY_FLOOR_KIND_STYLE[item.kind]||'plain');}
+/* Leo 2026-12-31: every wall/floor style is its own catalogue card
+   (逐卡揀款放置), NOT a style picker on the selection panel, and the
+   old per-style kinds are deleted — one unified wall kind + one
+   unified floor kind, style = texture only. Cards are derived from
+   the style registries, so registering a new style adds its card
+   with no catalogue code change. Legacy scenes migrate on load
+   (bmMigrateLegacyItems) and on the server read path. */
+var WALL_STYLE_LABELS={wood_slat:'木條牆',cream_panel:'奶白牆',
+  mint_glass:'薄荷玻璃牆'};
+var FLOOR_STYLE_LABELS={oak:'橡木地板',dark:'深色木地板',white:'白瓷磚',
+  marble:'大理石地板',tatami:'榻榻米',stone:'石磚地板',grass:'草地磚',
+  sand:'沙地磚',concrete:'水泥地',carpet:'地毯磚',plain:'素面地板'};
+function bmCatalogEntries(){
+  var out=[];
+  Object.keys(BM_KINDS).forEach(function(kind){
+    if(kind==='wall'){
+      Object.keys(WALL_STYLES).forEach(function(st){
+        out.push({key:'wall:'+st,kind:'wall',style:st,
+          label:WALL_STYLE_LABELS[st]||st,cat:'結構'});});
+    }else if(kind==='floor'){
+      Object.keys(FLOOR_STYLES).forEach(function(st){
+        out.push({key:'floor:'+st,kind:'floor',style:st,
+          label:FLOOR_STYLE_LABELS[st]||st,cat:'地板'});});
+    }else{
+      out.push({key:kind,kind:kind,style:null,
+        label:BM_KINDS[kind].label,cat:BM_KINDS[kind].cat});
+    }
+  });
+  return out;
+}
+/* Old floor/wall kinds -> unified kind + style, doorwall -> wall +
+   door attachment (migrateLegacy). Ids/positions/sizes preserved,
+   so a saved scene loads identical and the next save writes only
+   new kinds. */
+function bmMigrateLegacyItems(items){
+  var migrated=migrateLegacy(items||[]);
+  return migrated.map(function(item){
+    if(LEGACY_FLOOR_KIND_STYLE[item.kind]&&item.kind!=='floor'){
+      return Object.assign({},item,{kind:'floor',
+        style:item.style||LEGACY_FLOOR_KIND_STYLE[item.kind],
+        label:FLOOR_STYLE_LABELS[item.style
+          ||LEGACY_FLOOR_KIND_STYLE[item.kind]]||item.label});
+    }
+    if(item.kind==='floor'&&!item.style)
+      return Object.assign({},item,{style:'plain'});
+    if(WALL_KIND_STYLE[item.kind]&&item.kind!=='wall'){
+      return Object.assign({},item,{kind:'wall',
+        style:item.style||WALL_KIND_STYLE[item.kind],
+        label:WALL_STYLE_LABELS[item.style
+          ||WALL_KIND_STYLE[item.kind]]||item.label});
+    }
+    if(item.kind==='wall'&&!item.style)
+      return Object.assign({},item,{style:'cream_panel'});
+    return item;
+  });
+}
 var wallTexCache={},wallMatCache={};
 function wallTexture(style){
   if(!wallTexCache[style]){
@@ -4446,17 +4499,10 @@ function bmBuildAdded(item,opts){
         bx+=bw+0.015;bi++;
       }
     }
-  }else if(item.kind==='wall'||item.kind==='doorwall'
-      ||item.kind==='glasswall'||item.kind==='wall_cream_panel'
-      ||item.kind==='wall_glass_mint'||item.kind==='wall_wood_slat'){
+  }else if(item.kind==='wall'){
     /* unified wall panel + texture style (see buildUnifiedWall) */
     buildUnifiedWall(g,item);
-  }else if(item.kind==='floor'||item.kind==='floor_oak'
-      ||item.kind==='floor_dark'||item.kind==='floor_white'
-      ||item.kind==='floor_marble'||item.kind==='floor_tatami'
-      ||item.kind==='floor_stone'||item.kind==='floor_grass'
-      ||item.kind==='floor_sand'||item.kind==='floor_concrete'
-      ||item.kind==='floor_carpet'){
+  }else if(item.kind==='floor'){
     /* unified 2x2 tile model + texture style (buildUnifiedFloor) */
     buildUnifiedFloor(g,item);
   }else if(item.kind==='lamp'){
@@ -5634,8 +5680,7 @@ window.__officeReachTest=function(who,v){
    they already cast/receive real shadows and a blob would only
    smear. Hidden pieces get no blob. */
 var CONTACT_SHADOW_CAP=220,CONTACT_SHADOW_OPACITY=0.2;
-var CONTACT_SHADOW_SKIP={room:1,wall:1,doorwall:1,glasswall:1,door:1,
-  wall_cream_panel:1,wall_glass_mint:1,wall_wood_slat:1,
+var CONTACT_SHADOW_SKIP={room:1,wall:1,door:1,
   pillar:1,stairs:1,railing:1,curtain:1,rug:1,pendant_light:1,
   painting:1,mirror:1,clock:1,sign:1,decor:1,
   nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
@@ -5773,9 +5818,7 @@ function bmApplyToScene(){
     /* exist rooms: their glass partitions are already registered
        as static units; registering the whole room group would fade
        its rug/sign/door too. Added rooms register per wall segment. */
-    if(item.kind==='wall'||item.kind==='doorwall'
-      ||item.kind==='glasswall'||item.kind==='wall_cream_panel'
-      ||item.kind==='wall_glass_mint'||item.kind==='wall_wood_slat'
+    if(item.kind==='wall'
       ||item.kind==='pillar'
       ||item.kind==='door'
       ||(item.kind==='room'&&!item.exist)){
@@ -6306,7 +6349,7 @@ var bmTabBtns={},bmCards=[];
 function bmLoadKindList(key){
   try{
     var v=JSON.parse(localStorage.getItem(key)||'[]');
-    return Array.isArray(v)?v.filter(function(k){return !!BM_KINDS[k];}):[];
+    return Array.isArray(v)?v.filter(function(k){return typeof k==='string';}):[];
   }catch(e){return [];}
 }
 var bmRecent=bmLoadKindList('bm-recent-kinds'),
@@ -6329,11 +6372,13 @@ function bmToggleFav(kind){
   bmSaveKindLists();bmRefreshCatalog();
 }
 function bmTabCount(tab){
-  if(tab==='全部')return Object.keys(BM_KINDS).length;
-  if(tab==='最近')return bmRecent.length;
-  if(tab==='常用')return bmFavs.length;
-  return Object.keys(BM_KINDS).filter(function(k){
-    return BM_KINDS[k].cat===tab;}).length;
+  var entries=bmCatalogEntries();
+  if(tab==='全部')return entries.length;
+  if(tab==='最近')return bmRecent.filter(function(k){
+    return entries.some(function(e){return e.key===k;});}).length;
+  if(tab==='常用')return bmFavs.filter(function(k){
+    return entries.some(function(e){return e.key===k;});}).length;
+  return entries.filter(function(e){return e.cat===tab;}).length;
 }
 function bmIsPhone(){
   return !!(window.matchMedia&&window.matchMedia(
@@ -6365,23 +6410,23 @@ function bmRefreshCatalog(){
   bmCards.forEach(function(c){
     var ok=bmSearch?c.search.indexOf(bmSearch)>=0
       :bmTab==='全部'?true
-      :bmTab==='最近'?bmRecent.indexOf(c.kind)>=0
-      :bmTab==='常用'?bmFavs.indexOf(c.kind)>=0
+      :bmTab==='最近'?bmRecent.indexOf(c.key)>=0
+      :bmTab==='常用'?bmFavs.indexOf(c.key)>=0
       :c.cat===bmTab;
     c.el.style.display=ok?'':'none';
     /* 最近/常用 keep their own order (newest first) */
-    c.el.style.order=bmTab==='最近'?String(bmRecent.indexOf(c.kind))
-      :bmTab==='常用'?String(bmFavs.indexOf(c.kind)):'';
+    c.el.style.order=bmTab==='最近'?String(bmRecent.indexOf(c.key))
+      :bmTab==='常用'?String(bmFavs.indexOf(c.key)):'';
     if(ok)shown++;
-    c.el.classList.toggle('on',c.kind===bmCatalogPick);
+    c.el.classList.toggle('on',c.key===bmCatalogPick);
     c.el.setAttribute('aria-pressed',
-      c.kind===bmCatalogPick?'true':'false');
+      c.key===bmCatalogPick?'true':'false');
     if(c.favEl){
-      var fav=bmFavs.indexOf(c.kind)>=0;
+      var fav=bmFavs.indexOf(c.key)>=0;
       c.favEl.textContent=fav?'★':'☆';
       c.favEl.classList.toggle('on',fav);
       c.favEl.setAttribute('aria-label',
-        (fav?'移出常用：':'加入常用：')+BM_KINDS[c.kind].label);
+        (fav?'移出常用：':'加入常用：')+c.label);
       c.favEl.setAttribute('aria-pressed',fav?'true':'false');
     }
   });
@@ -6459,29 +6504,31 @@ function bmClearSearch(focusSearch){
     bmTab='全部';bmClearSearch(false);
     if(bmTabBtns['全部'])bmTabBtns['全部'].focus();
   });
-  Object.keys(BM_KINDS).forEach(function(kind){
-    var spec=BM_KINDS[kind];
+  bmCatalogEntries().forEach(function(entry){
+    var kind=entry.kind,spec=BM_KINDS[kind];
     var badge=Math.round(spec.w/BM_CELL)+'×'+Math.round(spec.d/BM_CELL);
     var b=document.createElement('button');
     b.type='button';b.className='bmCatCard';
-    b.dataset.kind=kind;b.dataset.cat=spec.cat;
-    b.title=spec.label+' · '+badge+' 格';
-    b.setAttribute('aria-label','預覽'+spec.label+'（'+spec.cat+'，'+badge+' 格），拖好位置再撳確認放置');
-    b.innerHTML='<span class="bmThumb"><img data-thumb="'+kind+'" alt="" style="display:none"></span>'
+    b.dataset.kind=kind;b.dataset.cat=entry.cat;
+    if(entry.style)b.dataset.style=entry.style;
+    b.title=entry.label+' · '+badge+' 格';
+    b.setAttribute('aria-label','預覽'+entry.label+'（'+entry.cat+'，'+badge+' 格），拖好位置再撳確認放置');
+    b.innerHTML='<span class="bmThumb"><img data-thumb="'+entry.key+'" alt="" style="display:none"></span>'
       +'<span class="bmBadge">'+badge+'</span>'
       +'<span class="bmFav" role="button" tabindex="0" aria-pressed="false">☆</span>'
-      +'<span class="bmCname">'+spec.label.replace('新','')+'</span>';
+      +'<span class="bmCname">'+entry.label.replace('新','')+'</span>';
     b.addEventListener('click',function(){
-      bmKbDeactivate();bmGhostStart(kind);});
+      bmKbDeactivate();bmGhostStart(entry.kind,entry.style,entry.label);});
     var favEl=b.querySelector('.bmFav');
     favEl.addEventListener('click',function(e){
-      e.stopPropagation();bmToggleFav(kind);});
+      e.stopPropagation();bmToggleFav(entry.key);});
     favEl.addEventListener('keydown',function(e){
       if(e.key==='Enter'||e.key===' '){
-        e.preventDefault();e.stopPropagation();bmToggleFav(kind);}});
+        e.preventDefault();e.stopPropagation();bmToggleFav(entry.key);}});
     bmCatalogEl.appendChild(b);
-    bmCards.push({el:b,kind:kind,cat:spec.cat,favEl:favEl,
-      search:(spec.label+' '+kind+' '+spec.cat).toLowerCase()});
+    bmCards.push({el:b,key:entry.key,kind:kind,style:entry.style,
+      label:entry.label,cat:entry.cat,favEl:favEl,
+      search:(entry.label+' '+kind+' '+(entry.style||'')+' '+entry.cat).toLowerCase()});
   });
   /* 窗貼牆入口 (Leo 2026-12-31): window is an attachment, not a
      catalogue kind — a pseudo-card in 結構 that starts the same
@@ -6501,7 +6548,7 @@ function bmClearSearch(focusSearch){
   wb.addEventListener('click',function(){
     bmKbDeactivate();bmGhostStart('window');});
   bmCatalogEl.appendChild(wb);
-  bmCards.push({el:wb,kind:'window',cat:'結構',favEl:null,
+  bmCards.push({el:wb,key:'window',kind:'window',style:null,label:'窗',cat:'結構',favEl:null,
     search:'窗 window 貼窗 結構'});
   bmRefreshCatalog();
 })();
@@ -6523,7 +6570,7 @@ function bmKbDeactivate(){
 }
 function bmKbFocus(card){
   if(!card)return;
-  bmKbActive=true;bmKbKind=card.kind;
+  bmKbActive=true;bmKbKind=card.key;
   bmCards.forEach(function(c){
     c.el.classList.toggle('bm-kb',c===card);});
   card.el.focus({preventScroll:true});
@@ -6533,13 +6580,13 @@ function bmKbMove(key){
   var vis=bmKbVisibleCards();
   if(!vis.length)return false;
   var cur=null;
-  vis.forEach(function(c){if(c.kind===bmKbKind)cur=c;});
+  vis.forEach(function(c){if(c.key===bmKbKind)cur=c;});
   if(!bmKbActive||!cur){
     /* first arrow press enters browsing on the picked card if any,
        otherwise the first visible card; it does not move further */
     var start=vis[0];
     vis.forEach(function(c){
-      if(c.kind===bmCatalogPick)start=c;});
+      if(c.key===bmCatalogPick)start=c;});
     bmKbFocus(cur||start);
     return true;
   }
@@ -6572,8 +6619,9 @@ document.addEventListener('pointerdown',function(e){
 });
 var bmThumbCache={},bmThumbRenderer=null,bmThumbScene=null,
     bmThumbCam=null,bmThumbGround=null;
-function bmItemThumbnail(kind){
-  if(bmThumbCache[kind])return bmThumbCache[kind];
+function bmItemThumbnail(entry){
+  var kind=entry.kind,key=entry.key;
+  if(bmThumbCache[key])return bmThumbCache[key];
   try{
     if(!bmThumbRenderer){
       bmThumbRenderer=new THREE.WebGLRenderer({antialias:true,alpha:true,
@@ -6595,7 +6643,8 @@ function bmItemThumbnail(kind){
       bmThumbCam=new THREE.PerspectiveCamera(38,192/160,0.05,60);
     }
     var spec=BM_KINDS[kind];
-    var mesh=bmBuildAdded({id:'thumb-'+kind,kind:kind,label:spec.label,
+    var mesh=bmBuildAdded({id:'thumb-'+key,kind:kind,label:entry.label,
+      style:entry.style||undefined,
       x:0,z:0,w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},
       {preview:true});
     mesh.position.set(0,0,0);mesh.rotation.y=-0.62;
@@ -6623,7 +6672,7 @@ function bmItemThumbnail(kind){
       if(n.geometry&&!(n.geometry.userData
         &&n.geometry.userData.officeShared))n.geometry.dispose();
     });
-    bmThumbCache[kind]=url;
+    bmThumbCache[key]=url;
     return url;
   }catch(e){return '';}
 }
@@ -6635,26 +6684,27 @@ function bmEnsureThumbs(){
      blank card); kinds still missing after that stay uncached and
      are named by __officeCatalogThumbs().missing. */
   if(bmThumbsQueued)return Object.keys(bmThumbCache).length;
-  var pending=Object.keys(BM_KINDS).filter(function(k){
-    return !bmThumbCache[k];});
+  var pending=bmCatalogEntries().filter(function(e){
+    return !bmThumbCache[e.key];});
   if(!pending.length)return Object.keys(bmThumbCache).length;
   bmThumbsQueued=true;
   var attempts={};
   (function next(){
-    var kind=pending.shift();
-    if(!kind){bmThumbsQueued=false;return;}
-    var url=bmItemThumbnail(kind);
-    if(url)bmCatalogEl.querySelectorAll('img[data-thumb="'+kind+'"]')
+    var entry=pending.shift();
+    if(!entry){bmThumbsQueued=false;return;}
+    var url=bmItemThumbnail(entry);
+    if(url)bmCatalogEl.querySelectorAll('img[data-thumb="'+entry.key+'"]')
       .forEach(function(img){img.src=url;img.style.display='';});
-    else if(!attempts[kind]){attempts[kind]=1;pending.push(kind);}
+    else if(!attempts[entry.key]){attempts[entry.key]=1;pending.push(entry);}
     setTimeout(next,0);
   })();
   return Object.keys(bmThumbCache).length;
 }
 window.__officeCatalogThumbs=function(){
-  var kinds=Object.keys(BM_KINDS);
-  return{count:Object.keys(bmThumbCache).length,total:kinds.length,
-    missing:kinds.filter(function(k){return !bmThumbCache[k];}),
+  var entries=bmCatalogEntries();
+  return{count:Object.keys(bmThumbCache).length,total:entries.length,
+    missing:entries.filter(function(e){return !bmThumbCache[e.key];})
+      .map(function(e){return e.key;}),
     queued:bmThumbsQueued,tab:bmTab,cards:bmCards.length};
 };
 function bmSelected(){
@@ -6769,8 +6819,8 @@ function bmOverlapOther(item,ignoreIds){
     }
     if(BM_NONSOLID[item.kind]||BM_NONSOLID[o.kind])return;
     if((item.kind==='room')!==(o.kind==='room'))return;
-    if((item.kind==='door'&&(o.kind==='doorwall'||item.wallId===o.id))
-      ||(o.kind==='door'&&(item.kind==='doorwall'||o.wallId===item.id)))return;
+    if((item.kind==='door'&&item.wallId===o.id)
+      ||(o.kind==='door'&&o.wallId===item.id))return;
     if(!bmRectOverlap(item,o))return;
     if(BM_FINE[item.kind]&&BM_FINE[o.kind]
       &&bmOverlapArea(item,o)<=0.12)return;
@@ -6840,38 +6890,6 @@ function bmNudgeHtml(attr,nd,prefix){
     +'<button type="button" class="bmDirDown" '+attr+'="'+nd.down+'" aria-label="'+prefix+'向下移'+step+'" title="'+prefix+'向下移'+step+'">↓</button>'
     +'</span>';
 }
-/* Style picker for unified wall/floor: swapping style changes only
-   texture/material (item.style), never kind/footprint/position.
-   Legacy kinds show their mapped style as current. */
-var WALL_STYLE_LABELS={wood_slat:'木條',cream_panel:'奶白',mint_glass:'薄荷玻璃'};
-var FLOOR_STYLE_LABELS={oak:'橡木',dark:'深色木',white:'白瓷磚',marble:'大理石',
-  tatami:'榻榻米',stone:'石磚',grass:'草地',sand:'沙地',concrete:'水泥',
-  carpet:'地毯',plain:'素面'};
-function bmStyleRowHtml(item){
-  var isWall=isWallKind(item.kind),isFloor=bmIsFloorKind(item.kind);
-  if(!isWall&&!isFloor)return '';
-  var cur=isWall?wallStyleOf(item):floorStyleOf(item);
-  var labels=isWall?WALL_STYLE_LABELS:FLOOR_STYLE_LABELS;
-  var btns=Object.keys(labels).map(function(st){
-    return '<button type="button" data-style="'+st+'" '
-      +'aria-pressed="'+(st===cur?'true':'false')+'" '
-      +'aria-label="款式：'+labels[st]+'">'+labels[st]+'</button>';
-  }).join('');
-  return '<div class="bmStyleRow" role="group" aria-label="'
-    +(isWall?'牆款式':'地板款式')+'"><span>'
-    +(isWall?'牆款式':'地板款式')+'</span>'+btns+'</div>';
-}
-function bmWireStyleRow(root,item){
-  root.querySelectorAll('button[data-style]').forEach(function(b){
-    b.addEventListener('click',function(){
-      if(item.style===b.dataset.style)return;
-      bmPushHistory();
-      item.style=b.dataset.style;
-      bmMarkDirty();bmApplyToScene();bmRenderSel();
-      bmToast('已換款式');
-    });
-  });
-}
 function bmRenderSel(){
   document.body.classList.toggle('bm-sel-active',
     !!(bmGhost||bmSelected()));
@@ -6879,7 +6897,7 @@ function bmRenderSel(){
   if(bmGhost){
     var g=bmGhost;
     bmSelEl.innerHTML=bmSelToggleHtml()
-      +'<span class="bmClusterLabel bmSelHint bmGhostHint">'+bmKindSpec(g.kind).label+'</span>'
+      +'<span class="bmClusterLabel bmSelHint bmGhostHint">'+(g.label||bmKindSpec(g.kind).label)+'</span>'
       +'<div class="bmCluster">'
       +bmNudgeHtml('data-gnudge',nd,'預覽')
       +'<div class="bmClusterActions">'
@@ -6926,7 +6944,6 @@ function bmRenderSel(){
     +'<button type="button" data-act="del" class="bmDel" aria-label="刪除呢件物件" title="刪除"><span aria-hidden="true">🗑</span><span class="bmBtnText"> 刪除</span></button>'
     +'</div></div>'
     +fiOwnerRowHtml(item)
-    +bmStyleRowHtml(item)
     +'</div>'
     +'<span class="bmReason" id="bmSelReason" role="status"></span>';
   var nameInput=bmSelEl.querySelector('#bmName');
@@ -6941,7 +6958,7 @@ function bmRenderSel(){
   bmSelEl.querySelectorAll('button[data-act]').forEach(function(b){
     b.addEventListener('click',function(){bmSelAction(b.dataset.act);});
   });
-  fiWireOwnerRow(bmSelEl,item);bmWireStyleRow(bmSelEl,item);
+  fiWireOwnerRow(bmSelEl,item);
   bmSelEl.querySelectorAll('button[data-nudge]').forEach(function(b){
     b.addEventListener('click',function(){
       var p=b.dataset.nudge.split(',');
@@ -7109,8 +7126,8 @@ function bmOverlapCount(item,ignoreIds){
     if(o===item||o.hidden||BM_NONSOLID[o.kind])return;
     if(ignoreIds&&ignoreIds[o.id])return;
     if((item.kind==='room')!==(o.kind==='room'))return;
-    /* a door lives inside a doorwall opening — they are meant to overlap */
-    if((item.kind==='door'&&(o.kind==='doorwall'||item.wallId===o.id))||(o.kind==='door'&&(item.kind==='doorwall'||o.wallId===item.id)))return;
+    /* a door lives inside its wall opening — meant to overlap */
+    if((item.kind==='door'&&item.wallId===o.id)||(o.kind==='door'&&o.wallId===item.id))return;
     if(!bmRectOverlap(item,o))return;
     /* 90° corner joints: two walls meeting at an edge corner overlap by a
        0.25x0.25 square — allow that, block anything bigger */
@@ -7612,7 +7629,8 @@ function bmGhostRefresh(){
 }
 window.__bmGhost=function(){
   if(!bmGhost)return null;
-  return{kind:bmGhost.kind,x:bmGhost.x,z:bmGhost.z,rot:bmGhost.rot,
+  return{kind:bmGhost.kind,style:bmGhost.style||null,
+      x:bmGhost.x,z:bmGhost.z,rot:bmGhost.rot,
     ok:bmGhost.ok,reason:bmGhost.reason||''};
 };
 function bmGhostMoveAt(fx,fz){
@@ -7640,8 +7658,9 @@ function bmGhostEnd(){
 }
 function bmKindSpec(kind){
   return BM_KINDS[kind]||{label:'窗',w:1,d:0.5,cat:'結構'};}
-function bmGhostStart(kind){
-  if(bmGhost&&bmGhost.kind===kind){bmGhostEnd();return;}
+function bmGhostStart(kind,style,label){
+  if(bmGhost&&bmGhost.kind===kind
+    &&(bmGhost.style||null)===(style||null)){bmGhostEnd();return;}
   if(bmGhost)bmGhostEnd();
   var spec=bmKindSpec(kind);
   var group;
@@ -7653,7 +7672,8 @@ function bmGhostStart(kind){
         {metal:0.35,rough:0.35});});
     box(group,1,0.08,0.12,STYLE.alu,0,2.12,0,{metal:0.35,rough:0.35});
     box(group,1,0.08,0.14,STYLE.alu,0,0.88,0,{metal:0.35,rough:0.35});
-  }else group=bmBuildAdded({id:'ghost',kind:kind,label:spec.label,x:0,z:0,
+  }else group=bmBuildAdded({id:'ghost',kind:kind,
+    label:label||spec.label,style:style||undefined,x:0,z:0,
     w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},{preview:true});
   var mats=[];
   group.traverse(function(o){
@@ -7678,10 +7698,11 @@ function bmGhostStart(kind){
   var outline=new THREE.LineLoop(outlineGeo,outlineMat);
   outline.computeLineDistances();outline.renderOrder=9;group.add(outline);
   scene.add(group);
-  bmGhost={kind:kind,w:spec.w,d:spec.d,rot:0,manualRot:false,outlineMat:outlineMat,
+  bmGhost={kind:kind,style:style||null,label:label||spec.label,
+    w:spec.w,d:spec.d,rot:0,manualRot:false,outlineMat:outlineMat,
     x:controls.target.x,z:controls.target.z,group:group,mats:mats,
     ok:false,reason:'',doorWall:null};
-  bmCatalogPick=kind;bmRefreshCatalog();
+  bmCatalogPick=style?kind+':'+style:kind;bmRefreshCatalog();
   bmCatSetOpen(false); /* drawer shrinks after picking a card */
   bmSelCollapsed=false;
   bmGhostMoveAt(bmGhost.x,bmGhost.z);
@@ -7716,8 +7737,9 @@ function bmGhostConfirm(){
     return;
   }
   var item={id:'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999),
-    kind:g.kind,label:BM_KINDS[g.kind].label,x:g.x,z:g.z,w:g.w,d:g.d,rot:g.rot,
-    exist:null,hidden:false};
+    kind:g.kind,label:g.label||BM_KINDS[g.kind].label,x:g.x,z:g.z,
+    w:g.w,d:g.d,rot:g.rot,exist:null,hidden:false};
+  if(g.style)item.style=g.style;
   var reason=bmPlacementReason(item);
   if(reason){ /* stay in preview so the user can drag to a valid spot */
     g.reason=reason;g.ok=false;bmGhostRefresh();bmToast(reason);
@@ -7725,19 +7747,7 @@ function bmGhostConfirm(){
   }
   bmPushHistory();
   bmItems.push(item);
-  if(g.kind==='doorwall'){
-    /* legacy card: becomes a plain wall with a door attached at its
-       centre in the same step (no combined doorwall model) */
-    var attId2='att-'+Date.now().toString(36)+'-d'
-      +Math.floor(Math.random()*9999);
-    item.kind='wall';item.label=BM_KINDS.wall.label;
-    item.attachments=attachOpening(item,
-      {id:attId2,type:'door',style:'double_glass',along:0}).attachments;
-    bmItems.push(doorItemFor(item,attachmentsOf(item)[0],
-      'add-'+Date.now().toString(36)+'-d'
-      +Math.floor(Math.random()*9999)));
-  }
-  bmNoteRecent(g.kind);bmRefreshCatalog();
+  bmNoteRecent(g.style?g.kind+':'+g.style:g.kind);bmRefreshCatalog();
   bmMarkDirty();bmApplyToScene();bmSpawnFlash(item);
   bmGhostEnd();
   bmSelectedId=item.id;bmSyncSelection();bmRenderSel();
@@ -7836,9 +7846,7 @@ function bmPickCandidates(hits){
     var item=bmItems.find(function(it){return it.id===node.userData.bmItemId;});
     if(!item||item.hidden)continue;
     seen[item.id]=true;
-    if((item.kind==='wall'||item.kind==='doorwall'
-        ||item.kind==='glasswall'||item.kind==='wall_cream_panel'
-        ||item.kind==='wall_glass_mint'||item.kind==='wall_wood_slat')
+    if((item.kind==='wall')
       &&nearWallUnits.some(function(u){
         return u.id===item.id&&u.cur<0.5;}))continue;
     cands.push({item:item,point:hits[i].point});
@@ -7967,7 +7975,7 @@ container.addEventListener('pointerdown',function(e){
         if((bmGhost.kind==='door'||bmGhost.kind==='window')){
           var pk0=bmPick(up);
           var wall0=pk0&&pk0.item
-            &&(pk0.item.kind==='wall'||pk0.item.kind==='doorwall')
+            &&pk0.item.kind==='wall'
             ?pk0.item:null;
           if(wall0&&bmGhost.doorWall!==wall0){
             bmGhost.doorWall=wall0;bmGhostRefresh();return;
@@ -8697,7 +8705,7 @@ function officeScenesSync(payload,applyItems){
     }else if(!payload.items||!payload.items.length){
       bmItems=bmEmptyItems(); /* the empty scene */
     }else{
-      var merged=bmClone(payload.items);
+      var merged=bmMigrateLegacyItems(bmClone(payload.items));
       /* A layout derived from the built-in office (has visible exist
          pieces) still gains any newly-registered built-ins. A
          from-scratch layout (no visible exist piece, e.g. the
@@ -12091,6 +12099,23 @@ if(isSoftwareRenderer()){
   qualityPinned=true;
   applyQualityStep(QUALITY_RATIO_CAPS.length-1);
 }
+/* three version-drift guard (Leo local 2026-12-31): newer three
+   renderers call object.intersectsFrustum(frustum); objects built
+   by an older duplicate three copy (e.g. 0.160 addons/chunks mixed
+   with a newer renderer) lack it and crash the frame. Give any
+   scene object missing the method a correct fallback: geometry
+   objects defer to frustum.intersectsObject, groups/plain nodes
+   always pass. Pinning one three version remains the real fix. */
+function ensureFrustumCompat(root){
+  root.traverse(function(o){
+    if(typeof o.intersectsFrustum!=="function"){
+      o.intersectsFrustum=function(frustum){
+        if(!this.geometry||!frustum||!frustum.intersectsObject)return true;
+        return frustum.intersectsObject(this);
+      };
+    }
+  });
+}
 function animate(now){
   requestAnimationFrame(animate);
   if(now&&now-__lastFrame<frameIntervalMs)return; /* ~30fps cap (slower on weak GPUs): plenty for a diorama, halves software-GL load */
@@ -12204,6 +12229,7 @@ function animate(now){
 
     bmUpdateSpawnFlash();
     clampCharacterHud();
+    ensureFrustumCompat(scene);
     renderer.render(scene,camera);
     if(!firstFrameDrawn){
       firstFrameDrawn=true;

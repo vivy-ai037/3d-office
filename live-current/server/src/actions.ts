@@ -100,20 +100,17 @@ type State = z.infer<typeof stateResponse>;
 const layoutItemSchema = z.object({
   id: z.string().min(1).max(64),
   kind: z.enum([
-    "room", "wall", "doorwall", "floor", "floor_oak", "floor_dark",
-    "floor_white", "floor_marble", "floor_tatami", "floor_stone",
-    "floor_grass", "floor_sand", "floor_concrete", "floor_carpet",
+    "room", "wall", "floor",
     "fountain", "bench", "cherry_tree", "flowerbed", "telescope",
     "reception_counter", "task_board", "coffee_machine", "microwave",
     "water_dispenser", "snack_rack", "pendant_light", "sign",
     "workstation", "pc_desk",
     "desk", "chair", "sofa", "table", "plant",
     "bookshelf", "rug", "lamp", "tv", "whiteboard", "fridge", "counter",
-    "tree", "glasswall", "door", "pillar", "stairs", "railing", "curtain", "bed", "wardrobe", "armchair", "piano", "sink", "toilet", "bathtub", "aquarium", "fireplace", "vending", "screen", "painting", "mirror", "clock",
+    "tree", "door", "pillar", "stairs", "railing", "curtain", "bed", "wardrobe", "armchair", "piano", "sink", "toilet", "bathtub", "aquarium", "fireplace", "vending", "screen", "painting", "mirror", "clock",
     "pooltable", "smallbed", "printer", "cat_chair",
     "nook_lamp", "nook_coffee", "nook_planter", "nook_journal",
     "toilet_men_sign", "toilet_women_sign",
-    "wall_cream_panel", "wall_glass_mint", "wall_wood_slat",
     // auto-registered built-in props (plants, signs, the floor slab…)
     "decor",
   ]),
@@ -176,10 +173,62 @@ const layoutResponseSchema = z.object({
 });
 type LayoutResponse = z.infer<typeof layoutResponseSchema>;
 
+/* Leo 2026-12-31: old per-style floor/wall kinds are deleted; only
+   the unified 'floor'/'wall' kinds remain, style = texture. Saved
+   scenes still holding legacy kinds migrate here on every read
+   (ids/positions/sizes preserved), so nothing breaks and the next
+   save writes only new kinds. doorwall -> wall + door attachment,
+   its centred door leaf gains wallId/attachId. */
+const LEGACY_FLOOR_STYLE: Record<string, string> = {
+  floor_oak: "oak", floor_dark: "dark", floor_white: "white",
+  floor_marble: "marble", floor_tatami: "tatami", floor_stone: "stone",
+  floor_grass: "grass", floor_sand: "sand", floor_concrete: "concrete",
+  floor_carpet: "carpet",
+};
+const LEGACY_WALL_STYLE: Record<string, string> = {
+  wall_wood_slat: "wood_slat", wall_cream_panel: "cream_panel",
+  wall_glass_mint: "mint_glass", glasswall: "mint_glass",
+};
+function migrateLegacyKinds(raw: unknown): unknown {
+  if (!Array.isArray(raw)) return raw;
+  const items = raw as Record<string, unknown>[];
+  return items.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const kind = item.kind as string;
+    if (LEGACY_FLOOR_STYLE[kind]) {
+      return { ...item, kind: "floor",
+        style: (item.style as string) || LEGACY_FLOOR_STYLE[kind] };
+    }
+    if (LEGACY_WALL_STYLE[kind]) {
+      return { ...item, kind: "wall",
+        style: (item.style as string) || LEGACY_WALL_STYLE[kind] };
+    }
+    if (kind === "doorwall") {
+      const attId = `${item.id}:door`;
+      return { ...item, kind: "wall",
+        style: (item.style as string) || "cream_panel",
+        attachments: Array.isArray(item.attachments) && item.attachments.length
+          ? item.attachments
+          : [{ id: attId, type: "door", style: "double_glass",
+              along: 0, w: 1, h: 2.15, sill: 0 }] };
+    }
+    if (kind === "door" && !item.wallId) {
+      const host = items.find((o) => o && o.kind === "doorwall"
+        && Math.abs((o.x as number) - (item.x as number)) < 0.05
+        && Math.abs((o.z as number) - (item.z as number)) < 0.05);
+      if (host) return { ...item, wallId: host.id,
+        attachId: `${host.id}:door`, doorStyle: "double_glass" };
+    }
+    if (kind === "floor" && !item.style) return { ...item, style: "plain" };
+    if (kind === "wall" && !item.style) return { ...item, style: "cream_panel" };
+    return item;
+  });
+}
 function parseLayoutData(data: string | null): LayoutItems | null {
   if (data === null) return null;
   try {
-    const parsed = layoutItemsSchema.safeParse(JSON.parse(data));
+    const parsed = layoutItemsSchema.safeParse(
+      migrateLegacyKinds(JSON.parse(data)));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -204,8 +253,8 @@ type LayoutItem = LayoutItems[number];
    rules bite on new placement / moves, never auto-delete); every new
    or changed item must comply in full. Built-in `exist` pieces keep
    their authored sizes, so only their rotation step is checked. --- */
-const BM_FINE = new Set(["wall", "doorwall", "glasswall", "wall_cream_panel", "wall_glass_mint", "wall_wood_slat", "door", "pillar", "railing", "curtain"]);
-const BM_FLOOR_KINDS = new Set(["floor", "floor_oak", "floor_dark", "floor_white", "floor_marble", "floor_tatami", "floor_stone", "floor_grass", "floor_sand", "floor_concrete", "floor_carpet"]);
+const BM_FINE = new Set(["wall", "door", "pillar", "railing", "curtain"]);
+const BM_FLOOR_KINDS = new Set(["floor"]);
 const BM_NONSOLID = new Set([...BM_FLOOR_KINDS, "rug", "curtain", "painting", "mirror", "clock", "pendant_light", "sign", "decor",
   // Desk-nook props sit ON a desk/counter surface, so they must be
   // allowed to overlap their host piece (height is derived client-side
@@ -216,7 +265,7 @@ const BM_NONSOLID = new Set([...BM_FLOOR_KINDS, "rug", "curtain", "painting", "m
 // one desktop (mirrors BM_DESK_PROP in client catalog.ts).
 const BM_DESK_PROP = new Set(["nook_lamp", "nook_coffee", "nook_planter", "nook_journal"]);
 const BM_FLOOR_REQ = new Set([
-  "wall", "doorwall", "glasswall", "wall_cream_panel", "wall_glass_mint", "wall_wood_slat", "door", "pillar", "railing", "stairs",
+  "wall", "door", "pillar", "railing", "stairs",
   "desk", "chair", "sofa", "table", "bookshelf", "counter", "fridge", "tv",
   "whiteboard", "bed", "smallbed", "wardrobe", "armchair", "piano", "sink",
   "toilet", "bathtub", "aquarium", "fireplace", "vending", "pooltable",
@@ -225,14 +274,14 @@ const BM_FLOOR_REQ = new Set([
   "pendant_light", "workstation", "cat_chair", "pc_desk",
 ]);
 // Catalogue kinds the build UI can place — exactly the client's
-// BM_KINDS (74 kinds). No prebuilt "room" piece (Vivy 2026-12-29:
+// BM_KINDS (59 kinds). No prebuilt "room" piece (Vivy 2026-12-29:
 // players assemble piece by piece); "room" stays in the kind enum
 // only so room items already in saved scenes keep loading, moving
 // and saving (grandfathered below) — new rooms cannot be created.
 // scripts/check-catalog-consistency.mjs fails if this list, BM_KINDS
 // or the builders drift.
 const BM_CATALOG = new Set([
-  "wall", "doorwall", "door", "glasswall", "wall_cream_panel", "wall_glass_mint", "wall_wood_slat", "pillar", "stairs",
+  "wall", "door", "pillar", "stairs",
   "railing", "curtain", ...BM_FLOOR_KINDS,
   "desk", "chair", "workstation", "pc_desk", "reception_counter", "task_board",
   "whiteboard", "bookshelf", "counter", "printer", "tv",
@@ -248,19 +297,16 @@ const BM_CATALOG = new Set([
 ]);
 // Catalogue original sizes (Leo, 2026-12-30: 「鎖死返所有物品大小，
 // 就算經 API 都唔可以修改原本大小」). Exactly the client's BM_KINDS
-// w/d for all 74 kinds; scripts/check-catalog-consistency.mjs fails
+// w/d for all 59 kinds; scripts/check-catalog-consistency.mjs fails
 // if the two tables drift. Enforced in buildRuleViolations below:
 // a NEW catalogue item must carry exactly this w/d, and an EXISTING
 // item (catalogue, built-in `exist`, or legacy room) may never change
 // w/d from its saved size. No UI cooperation needed — saveLayout /
 // saveScene reject the whole save on any mismatch.
 const BM_CATALOG_SIZE: Record<string, { w: number; d: number }> = {
-  wall: { w: 2, d: 0.5 }, doorwall: { w: 2, d: 0.5 }, door: { w: 1, d: 0.5 }, glasswall: { w: 2, d: 0.5 },
-  wall_cream_panel: { w: 2, d: 0.5 }, wall_glass_mint: { w: 2, d: 0.5 }, wall_wood_slat: { w: 2, d: 0.5 },
+  wall: { w: 2, d: 0.5 }, door: { w: 1, d: 0.5 },
   pillar: { w: 0.5, d: 0.5 }, stairs: { w: 1.5, d: 3 }, railing: { w: 2, d: 0.5 }, curtain: { w: 2, d: 0.5 },
-  floor: { w: 2, d: 2 }, floor_oak: { w: 2, d: 2 }, floor_dark: { w: 2, d: 2 }, floor_white: { w: 2, d: 2 },
-  floor_marble: { w: 2, d: 2 }, floor_tatami: { w: 2, d: 2 }, floor_stone: { w: 2, d: 2 }, floor_grass: { w: 2, d: 2 },
-  floor_sand: { w: 2, d: 2 }, floor_concrete: { w: 2, d: 2 }, floor_carpet: { w: 2, d: 2 }, desk: { w: 2, d: 1 },
+  floor: { w: 2, d: 2 }, desk: { w: 2, d: 1 },
   chair: { w: 1, d: 1 }, workstation: { w: 2, d: 1 }, pc_desk: { w: 2, d: 1 }, reception_counter: { w: 2.5, d: 1 }, task_board: { w: 2, d: 0.5 },
   whiteboard: { w: 2, d: 0.5 }, bookshelf: { w: 1.5, d: 0.5 }, counter: { w: 2, d: 1 }, printer: { w: 1, d: 1 },
   tv: { w: 2, d: 0.5 }, sofa: { w: 2.5, d: 1 }, armchair: { w: 1, d: 1 }, cat_chair: { w: 1, d: 1 },
@@ -392,8 +438,8 @@ function bmOverlapViolations(item: LayoutItem, items: LayoutItems): string[] {
     if (o.id === item.id || o.hidden || BM_NONSOLID.has(o.kind)) continue;
     if ((item.kind === "room") !== (o.kind === "room")) continue;
     if (
-      (item.kind === "door" && (o.kind === "doorwall" || item.wallId === o.id)) ||
-      (o.kind === "door" && (item.kind === "doorwall" || o.wallId === item.id))
+      (item.kind === "door" && item.wallId === o.id) ||
+      (o.kind === "door" && o.wallId === item.id)
     ) {
       continue;
     }
@@ -512,11 +558,11 @@ function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[
     if (item.kind === "door") {
       const host = items.some(
         (o) =>
-          !o.hidden && o.kind === "doorwall" &&
-          Math.abs(o.x - item.x) < 0.01 && Math.abs(o.z - item.z) < 0.01 &&
-          normRot(o.rot) === normRot(item.rot),
+          !o.hidden && o.kind === "wall" && o.id === item.wallId &&
+          (o.attachments || []).some(
+            (a) => a.id === item.attachId && a.type === "door"),
       );
-      if (!host) out.push(`${item.id} 道門冇裝喺門框牆度（門要跟門框牆同中心、同方向）`);
+      if (!host) out.push(`${item.id} 道門冇貼附喺牆度（門要貼牆開孔，wallId/attachId 要對應）`);
     }
     out.push(...bmOverlapViolations(item, items));
     if (!bmFloorOK(item, items)) {
@@ -560,8 +606,8 @@ async function storedActiveItems(ctx: Ctx): Promise<LayoutItems> {
 }
 
 /* Walkability check on a 0.25m grid with the scene's collider rules
-   (solid pieces block, doors never block, a doorwall blocks except
-   its 1.05m doorway). Used to prove the courtyard routes after the
+   (solid pieces block, doors never block, a wall blocks except
+   its door openings). Used to prove the courtyard routes after the
    build-rules fix: entrance axis, wing doors, north door, south
    doors to the outdoor corners. */
 function routeWalkable(
@@ -571,20 +617,31 @@ function routeWalkable(
   const colliders: LayoutItem[] = [];
   for (const item of items) {
     if (item.hidden || BM_NONSOLID.has(item.kind) || item.kind === "door") continue;
-    if (item.kind === "doorwall") {
-      const segW = Math.max(0, (item.w - 1.05) / 2);
-      if (segW <= 0.05) continue;
+    const doorAtts = item.kind === "wall"
+      ? (item.attachments || []).filter((a) => a.type === "door") : [];
+    if (doorAtts.length) {
+      /* wall blocks except its door openings (1.05m clear each) */
       const th = ((item.rot || 0) * Math.PI) / 180;
-      for (const s of [-1, 1]) {
-        const lx = s * (0.525 + segW / 2);
+      const gaps = doorAtts.map((a) => [a.along - 0.525, a.along + 0.525])
+        .sort((p, q) => p[0] - q[0]);
+      const segs: [number, number][] = [];
+      let cur = -item.w / 2;
+      for (const [g0, g1] of gaps) {
+        if (g0 > cur) segs.push([cur, Math.min(g0, item.w / 2)]);
+        cur = Math.max(cur, g1);
+      }
+      if (cur < item.w / 2) segs.push([cur, item.w / 2]);
+      segs.forEach(([s0, s1], si) => {
+        if (s1 - s0 <= 0.05) return;
+        const lx = (s0 + s1) / 2;
         colliders.push({
           ...item,
-          id: `${item.id}:${s}`,
+          id: `${item.id}:${si}`,
           x: item.x + Math.cos(th) * lx,
           z: item.z - Math.sin(th) * lx,
-          w: segW,
+          w: s1 - s0,
         });
-      }
+      });
     } else {
       colliders.push(item);
     }

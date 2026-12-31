@@ -128,11 +128,8 @@ if (new Set(clientKinds).size !== clientKinds.length) {
 // removing or reordering a kind must update this list deliberately
 // (together with the server enum/catalogue/size lock + a builder).
 const EXPECTED_KINDS = [
-  "wall", "doorwall", "door", "glasswall", "wall_cream_panel",
-  "wall_glass_mint", "wall_wood_slat", "pillar", "stairs",
-  "railing", "curtain", "floor", "floor_oak", "floor_dark",
-  "floor_white", "floor_marble", "floor_tatami", "floor_stone",
-  "floor_grass", "floor_sand", "floor_concrete", "floor_carpet",
+  "wall", "door", "pillar", "stairs",
+  "railing", "curtain", "floor",
   "desk", "chair", "workstation", "pc_desk", "reception_counter",
   "task_board",
   "whiteboard", "bookshelf", "counter", "printer", "tv", "sofa",
