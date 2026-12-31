@@ -1,6 +1,6 @@
 # Pending Live batch (2026-12-31)
 
-These items are prepared and checked locally but are NOT in the Leo-hosted Live (3d-office-live-leo, v67 at time of writing). Leo asked to push them to GitHub first and enter Live later in one batch update. (The first five items reached main via PR #12 merge c1cd422; that merge did not enter Live.)
+Update 2026-12-31 evening: the first six items below entered Leo-hosted Live v68 in one batch (task-system only as offline MVP core, not connected to real data). The last two items (floor-select-block, sofa) are prepared locally and are NOT in Live; Leo asked to push them to GitHub first.
 
 - build-camera-preserve/ — entering/leaving build mode no longer resets the camera. Patch + check (9/9 PASS locally).
 - character-behaviour/ — desk-first rhythm (desk 66% + think 12%, pantry 9%, rest 8%, stand 5%), staggered departures, typing layers, seeded route jitter; no autonomous meeting-room trips. Patch + check (20/20 PASS locally).
@@ -9,6 +9,9 @@ These items are prepared and checked locally but are NOT in the Leo-hosted Live 
 - task-system/ — Vivy's offline task-system MVP core (schema, state machine, WIP, dependency gate, evidence+reviewer for done, event log) with tests. Not connected to Live; needs real roster/permissions/coordinates/host DB data before integration.
 - seat-anchor-fix/ — characters still overlapped chairs on Leo's device: old seatLift pushed down (-0.10) and calibration ignored Live 1.75m scaling. Per-character buttY calibration, lift up (CEO +0.31 / COO +0.23 / Vivy +0.50 on office chair), forward anchor so backs clear backrests. Patch + check (64 checks PASS locally) + render script. Compare render PNG is binary and not in this push; it stays in the local workspace.
 
-Base: patches were prepared against the live-sync-20261231 snapshot. Rebase/recheck against current Live before applying. Real-device verification is Leo's refresh after the batch enters Live; not claimed here.
+- floor-select-block/ — build mode: clicking a floor tile covered by an item's footprint selects the item, not the floor (Alt+click still selects ground layer). Patch against Live v68 + check (25 PASS, pointer-routing 83 pass locally). NOT in Live, real-device unverified.
+- sofa/ — sofa GLB v2 puffy redo (true cushion loft, gradient baked vertex colour, standard 39,812 tris / light 12,734 tris, 1.600x0.720x0.820m). Build script + stats + README in this push; GLB/PNG binaries cannot go through snapshot push and stay in the local workspace (regenerate with build_sofa.py, sha256 in sofa-stats.json). Preview awaiting Leo approval, NOT in Live.
 
-Not included: sofa 2D design (awaiting Leo approval, binary image), and Live v66/v67 contents (toilet-sign pivot, chair facing, wall GLBs) which are already in Live but not yet synced to GitHub.
+Base: first six patches were prepared against the live-sync-20261231 snapshot and entered Live v68; floor-select-block patch is against v68. Rebase/recheck against current Live before applying. Real-device verification is Leo's refresh after entering Live; not claimed here.
+
+Not included: sofa GLB/PNG binaries (see above), and Live v66/v67 contents (toilet-sign pivot, chair facing, wall GLBs) which are already in Live but not yet synced to GitHub.
