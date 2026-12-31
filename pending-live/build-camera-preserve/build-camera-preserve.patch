@@ -1,0 +1,44 @@
+--- a/client/src/office/scene.ts
++++ b/client/src/office/scene.ts
+@@ -8242,8 +8242,9 @@
+    building's long axis runs vertically on screen (west up, sea to
+    the right) so it fills both width and height; pinch zoom and
+    two-finger pan stay live either way. Toggling off returns to the
+-   exact build camera from before; exiting build mode returns to
+-   the user's reference panorama angle (flyTo('all')). --- */
++   exact build camera from before; exiting build mode preserves
++   the current camera (Leo 2026-12-31: mode switches must not
++   reset the view). --- */
+ var bmTopDown=false,bmPrePlanCam=null;
+ function bmPlanBounds(){
+   var minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity,n=0;
+@@ -8360,19 +8361,21 @@
+     controls.maxDistance=190; /* zoom right out over the 140m map */
+     controls.touches={ONE:null,TWO:null};
+     bmEnsureThumbs();
+-    var portrait=innerHeight>innerWidth;
+-    var landscapePhone=!portrait&&innerHeight<=520;
+-    camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),
+-      toP:new THREE.Vector3(0,portrait?42:(landscapePhone?35:34),
+-        portrait?28:(landscapePhone?22:26)),
+-      toT:new THREE.Vector3(0,0,0.3)};
++    /* Preserve the exact camera position/target on entering build
++       mode (Leo 2026-12-31). Explicit moves only: reset button,
++       room buttons, top-down toggle, F focus. */
+     bmRenderSel();bmUpdateSaveLine();bmSyncHistoryBtns();
+   }else{
+-    bmGhostEnd();bmEndDrag();bmSelectedId=null;controls.maxDistance=80;
++    bmGhostEnd();bmEndDrag();bmSelectedId=null;
++    /* Do not clamp a zoomed-out build camera on exit: keep the
++       cap at least at the current distance. */
++    controls.maxDistance=Math.max(80,
++      camera.position.distanceTo(controls.target));
+     controls.touches={ONE:null,TWO:null};
++    /* Preserve the exact camera on exit too; if plan view is on,
++       bmSetTopDown(false) restores the pre-plan build camera. */
+     if(bmTopDown)bmSetTopDown(false);
+     bmPrePlanCam=null;
+-    flyTo('all'); /* back to the exact reference panorama angle */
+   }
+   bmSyncSelection();
+ }
