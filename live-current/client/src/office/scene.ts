@@ -66,6 +66,8 @@ import { guestLayer } from './guests.js';
 import { wardrobe } from './wardrobe.js';
 import { assetLibrary } from './assetLibrary.js';
 import { floorBatches } from './floorBatches.js';
+import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
+  from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
 export function initOffice(api) {
 const looks=wardrobe({});
@@ -170,7 +172,14 @@ const touch=touchCamera(THREE,renderer.domElement,camera,controls,takeCamera);
 renderer.domElement.addEventListener('pointerdown',function(e){
   if(e.pointerType!=='touch')return;
   e.stopImmediatePropagation();
-  touch.start(e,bmOpen&&(bmDrag||bmGhostDrag),bmOpen&&bmTopDown);
+  /* Self-heal a stuck touch state (missed pointerup left mode
+     'hold'/'piece'): a fresh press must orbit, never be swallowed
+     by a dead gesture. onPiece only when THIS pointer owns the
+     piece/ghost drag, not merely because a drag object exists. */
+  if(touch.mode==='hold')touch.reset();
+  var onPiece=!!(bmOpen&&((bmDrag&&bmDrag.pointerId===e.pointerId)
+    ||(bmGhostDrag&&bmGhostDrag.pointerId===e.pointerId)));
+  touch.start(e,onPiece,bmOpen&&bmTopDown);
   downPos=(!bmOpen&&!touch.moved)?[e.clientX,e.clientY]:null;
   downTime=performance.now();
 },true);
@@ -400,6 +409,12 @@ function camStartRotate(e,build,shortClick){
 container.addEventListener('pointerdown',function(e){
   if((e.pointerType!=='mouse'&&e.pointerType!=='pen')
     ||e.target!==renderer.domElement)return;
+  /* self-heal: a stale gesture / disabled OrbitControls from a
+     missed pointerup must not kill the next drag-rotate */
+  if(camGesture&&camGesture.pointerId!==e.pointerId)camGesture=null;
+  if(!(typeof bmDrag!=='undefined'&&bmDrag)
+    &&!(typeof bmGhostDrag!=='undefined'&&bmGhostDrag))
+    controls.enabled=true;
   var build=typeof bmOpen!=='undefined'&&!!bmOpen;
   var mode=camGestureMode(e.button,e.shiftKey,build);
   if(!mode)return; /* build left-drag: build handler routes it
@@ -409,7 +424,7 @@ container.addEventListener('pointerdown',function(e){
     lastX:e.clientX,lastY:e.clientY,
     t0:performance.now(),build:build,moved:false,shortClick:null};
   if(mode==='pan'){
-    camAnim=null;
+    camAnim=null;stopFollow();
     e.preventDefault();e.stopPropagation();
     try{renderer.domElement.setPointerCapture(e.pointerId);}catch(err){}
   }else{
@@ -1337,23 +1352,6 @@ try{batchingEnabled=localStorage.getItem('office.batchFloors')!=='off'}catch{}
 var FW=PLATE_W,FD=PLATE_D,WH=4.2; /* overall plate w/d (m), slab-to-slab height */
 var PLATE=[[-18,-12],[13,-12],[18,-7],[18,12],[-13,12],[-13,9],[-18,9]];
 
-var wood=canvasTex(1024,1024,function(ctx,w,h){
-  ctx.fillStyle='#e3b87e';ctx.fillRect(0,0,w,h);
-  var rows=8,rh=h/rows;
-  for(var i=0;i<rows;i++){
-    ctx.fillStyle=i%2?'#dbaf74':'#eac48c';ctx.fillRect(0,i*rh,w,rh);
-    ctx.strokeStyle='rgba(150,104,64,.4)';ctx.lineWidth=3;
-    ctx.beginPath();ctx.moveTo(0,i*rh);ctx.lineTo(w,i*rh);ctx.stroke();
-    var joint=((i*397)%w);
-    ctx.beginPath();ctx.moveTo(joint,i*rh);ctx.lineTo(joint,(i+1)*rh);ctx.stroke();
-    ctx.strokeStyle='rgba(170,120,70,.18)';ctx.lineWidth=2;
-    for(var k=0;k<5;k++){var y=i*rh+12+k*(rh/5);
-      ctx.beginPath();ctx.moveTo(0,y);
-      for(var x=0;x<=w;x+=64)ctx.lineTo(x,y+Math.sin(x/90+i+k)*3);
-      ctx.stroke();}
-  }
-});
-wood.tex.wrapS=wood.tex.wrapT=THREE.RepeatWrapping;wood.tex.repeat.set(0.16,0.16);
 function plateMesh(scale,depth,material,y){
   var shape=new THREE.Shape();
   PLATE.forEach(function(pt,i){
@@ -1366,16 +1364,32 @@ function plateMesh(scale,depth,material,y){
   var ms=new THREE.Mesh(geo,material);
   ms.position.y=y;ms.receiveShadow=true;office.add(ms);ms.userData.bmShell=true;return ms;
 }
-var floor=plateMesh(1,0.5,new THREE.MeshStandardMaterial({map:wood.tex,roughness:0.62}),-0.5);
+/* Office style (2026-12-31): the plate reads as grey carpet tile
+   under the saved floor pieces; wood zones come from the wood
+   floor pieces themselves (merged vertex-colour planks). */
+var floor=plateMesh(1,0.5,mat(STYLE.plateCarpet,0.98),-0.5);
 floor.name='floor';
-plateMesh(1.025,0.34,mat(0xd9b98a,0.9),-0.84); /* plinth */
+plateMesh(1.025,0.34,mat(STYLE.skirting,0.85),-0.84); /* plinth */
 
 /* frameless floor-to-ceiling glass around the plate (no mullion grid:
    dense posts made the building look fenced in). South side is cut
    away low for the dollhouse view. */
 var glassMat=new THREE.MeshPhysicalMaterial({color:0xdff4f7,roughness:0.06,metalness:0,
   transparent:true,opacity:0.13,side:THREE.DoubleSide,depthWrite:false});
-var frameMat=mat(0xfff6e0,0.5,0.05);
+/* Aluminium partition/door frame (office style 2026-12-31): every
+   frameMat consumer — curtain wall, glass partitions, glasswall,
+   room doors — reads as brushed aluminium instead of cream paint.
+   Near-wall fade clones it per unit, so sharing stays safe. */
+var frameMat=mat(STYLE.alu,0.4,0.35);
+/* Frosted glass for the wall top band + door leaves: translucent
+   enough to read as glass, opaque enough to read as frosted.
+   Base opacity < 0.5, so near-wall fade treats it as glass. */
+var frostedGlassMat=new THREE.MeshPhysicalMaterial({color:0xdceef0,
+  roughness:0.38,metalness:0,transparent:true,opacity:0.42,
+  side:THREE.DoubleSide,depthWrite:false});
+var doorGlassMat=new THREE.MeshPhysicalMaterial({color:0xe2f1f2,
+  roughness:0.22,metalness:0,transparent:true,opacity:0.36,
+  side:THREE.DoubleSide,depthWrite:false});
 /* Near-wall fade (owner approved 2026-12-30; deepened same day
    after the owner screenshot "透明咗但仲係睇唔到隻人"): only
    building shell pieces on the camera side of the orbit target
@@ -1685,47 +1699,99 @@ var builtinDoors=[]; /* {pivot,handle,len,closed,parts,exist} */
 function collect(obj){if(collectParts)collectParts.push(obj);}
 var roomGlassMat=new THREE.MeshPhysicalMaterial({color:0xe4f6f8,roughness:0.05,
   transparent:true,opacity:0.16,side:THREE.DoubleSide,depthWrite:false});
+/* One leaf of the double glass meeting door (Leo picked style 2,
+   2026-12-31): aluminium stiles/rails, frosted glass, long vertical
+   pull handle on both faces near the centre seam, hinge barrels on
+   the post edge. The pivot sits ON the hinge; geometry extends
+   dir*leafW toward the seam, so doorApplyAngle's per-leaf dirSign
+   swings both leaves the same way in sync. Shared by build-mode
+   door pieces and the built-in room doors. */
+function glassDoorLeaf(parent,spec,height,handleY){
+  var pivot=new THREE.Group();pivot.position.set(spec.hingeX,0,0);
+  parent.add(pivot);
+  var flip=new THREE.Group();pivot.add(flip);
+  var dir=spec.dir,leafW=spec.leafW,cx=dir*leafW/2;
+  var glass=new THREE.Mesh(
+    new THREE.PlaneGeometry(Math.max(0.05,leafW-0.07),height-0.16),
+    doorGlassMat);
+  glass.position.set(cx,height/2,0);glass.renderOrder=5;flip.add(glass);
+  /* stiles + rails */
+  box(flip,0.055,height,0.055,STYLE.alu,dir*0.028,height/2,0,
+    {metal:0.35,rough:0.35});
+  box(flip,0.055,height,0.055,STYLE.alu,dir*(leafW-0.028),height/2,0,
+    {metal:0.35,rough:0.35});
+  box(flip,leafW,0.07,0.055,STYLE.alu,cx,height-0.035,0,
+    {metal:0.35,rough:0.35});
+  box(flip,leafW,0.16,0.055,STYLE.alu,cx,0.08,0,
+    {metal:0.35,rough:0.35});
+  if(height>1.6)box(flip,leafW,0.045,0.05,STYLE.alu,cx,1.02,0,
+    {metal:0.35,rough:0.35});
+  /* long pull handles, both faces, near the seam */
+  var handle=null,handleH=Math.min(0.78,height*0.36);
+  [1,-1].forEach(function(face){
+    var pull=cyl(flip,0.021,0.021,handleH,STYLE.aluDark,
+      dir*(leafW-0.11),handleY,face*0.085,{metal:0.45,rough:0.28});
+    [handleY-handleH/2+0.05,handleY+handleH/2-0.05].forEach(function(my){
+      cyl(flip,0.014,0.014,0.07,STYLE.aluDark,dir*(leafW-0.11),my,
+        face*0.05,{rx:Math.PI/2,metal:0.45,rough:0.28});
+    });
+    if(!handle)handle=pull;
+  });
+  [0.45,height/2,height-0.4].forEach(function(hy){
+    cyl(flip,0.03,0.03,0.15,STYLE.aluDark,0,hy,0,
+      {metal:0.35,rough:0.35});
+  });
+  return {pivot:pivot,flip:flip,dir:dir,leafW:leafW,
+    hingeX:spec.hingeX,handle:handle,flipped:false};
+}
 function glassPartition(x1,z1,x2,z2,action,accent){
   var dx=x2-x1,dz=z2-z1,len=Math.hypot(dx,dz);
   var g=new THREE.Group();g.position.set((x1+x2)/2,0,(z1+z2)/2);
   g.rotation.y=Math.atan2(-dz,dx);office.add(g);
-  var glass=new THREE.Mesh(new THREE.PlaneGeometry(len,3.3),roomGlassMat);
-  glass.position.y=1.65;glass.renderOrder=5;g.add(glass);
+  /* Office partition (2026-12-31): warm-white panel below the
+     1.02m rail, clear glass above, aluminium frame + mullions,
+     grey skirting; the room accent survives as a thin rail strip. */
+  box(g,len,1.02,0.09,STYLE.warmWhite,0,0.51,0,{rough:0.9});
+  box(g,len,0.16,0.115,STYLE.skirting,0,0.08,0,{rough:0.7,metal:0.3});
+  var glass=new THREE.Mesh(new THREE.PlaneGeometry(len,2.28),roomGlassMat);
+  glass.position.y=2.16;glass.renderOrder=5;g.add(glass);
   box(g,len,0.13,0.11,0,{material:frameMat},0,3.34,0);
-  box(g,len,0.11,0.11,0,{material:frameMat},0,0.055,0);
-  box(g,len,0.07,0.07,accent||0x63b18e,0,1.02,0,{rough:0.6});
+  box(g,len,0.09,0.11,0,{material:frameMat},0,1.02,0);
+  box(g,len,0.035,0.12,accent||0x63b18e,0,1.09,0,{rough:0.6});
   var n=Math.max(1,Math.round(len/1.45));
-  for(var i=0;i<=n;i++)
+  for(var i=0;i<=n;i++){
     box(g,0.1,3.3,0.1,0,{material:frameMat},-len/2+i*len/n,1.65,0);
+    if(i>0&&i<n)[1,-1].forEach(function(face){
+      box(g,0.025,0.86,0.012,STYLE.panelLine,-len/2+i*len/n,0.55,
+        face*0.051,{cast:false,rough:0.9});
+    });
+  }
   if(action)tagClickable(g,action);
   nearWallRegister(g,null,null);
   collect(g);
   return g;
 }
-/* A hinged glass room door: the group origin IS the hinge, the leaf
-   extends along local +x, and theta is the CLOSED yaw (leaf filling
-   the wall gap). The door system animates rotation.y away from theta
-   by up to ~100 degrees when a character passes, then closes it. */
+/* A double glass room door (style 2): the group origin is one post
+   of the wall gap, theta is the CLOSED yaw (leaves filling the
+   gap), and two leaves hinge at both posts with handles meeting at
+   the centre seam. The door system swings both leaves in sync by
+   up to ~100 degrees when a character passes, then closes them. */
 function roomDoor(x,z,theta,len,action){
   var g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=theta;office.add(g);
-  var glass=new THREE.Mesh(new THREE.PlaneGeometry(len,3.05),roomGlassMat);
-  glass.position.set(len/2,1.56,0);glass.renderOrder=5;g.add(glass);
-  box(g,len,0.1,0.08,0,{material:frameMat},len/2,3.12,0);
-  box(g,len,0.1,0.08,0,{material:frameMat},len/2,0.08,0);
-  box(g,0.09,3.05,0.09,0,{material:frameMat},0.04,1.56,0);
-  box(g,0.09,3.05,0.09,0,{material:frameMat},len-0.04,1.56,0);
-  /* pull handles on BOTH faces, near the free (handle) edge */
-  var handle=null;
-  [0.09,-0.09].forEach(function(off){
-    var h=box(g,0.05,0.52,0.05,C.gold,len-0.18,1.45,off,
-      {metal:0.8,rough:0.3});
-    if(!handle)handle=h;
+  box(g,len,0.1,0.1,0,{material:frameMat},len/2,3.12,0);
+  box(g,len,0.03,0.14,STYLE.aluDark,len/2,0.015,0,{metal:0.35,rough:0.4});
+  box(g,0.09,3.05,0.1,0,{material:frameMat},0.045,1.56,0);
+  box(g,0.09,3.05,0.1,0,{material:frameMat},len-0.045,1.56,0);
+  var leaves=doubleDoorLeafSpecs(len,0.09).map(function(spec){
+    /* specs are centred on 0; this group starts at the post */
+    return glassDoorLeaf(g,{hingeX:spec.hingeX+len/2,dir:spec.dir,
+      leafW:spec.leafW},3.05,1.45);
   });
   if(action)tagClickable(g,action);
   nearWallRegister(g,null,null);
   collect(g);
-  builtinDoors.push({pivot:g,handle:handle,len:len,closed:theta,
-    parts:collectParts,exist:null});
+  builtinDoors.push({pivot:g,handle:leaves[0].handle,len:len,closed:theta,
+    leaves:leaves,parts:collectParts,exist:null});
   return g;
 }
 function roomSign(text,bg,x,z,w){
@@ -1911,10 +1977,15 @@ var MX0=3.7,MX1=8.85,MZ0=0.7,MZ1=5.85;
   var glassWallMat=new THREE.MeshPhysicalMaterial({color:0xe4f6f8,roughness:0.05,transparent:true,
     opacity:0.15,side:THREE.DoubleSide,depthWrite:false});
   function glassPanel(w,x,z,ry){
-    var p=new THREE.Mesh(new THREE.PlaneGeometry(w,3.3),glassWallMat);
-    p.position.set(x,1.65,z);p.rotation.y=ry;p.renderOrder=5;meet.add(p);
-    var top=box(meet,ry?0.1:w,0.12,ry?w:0.1,0,{material:frameMat},x,3.34,z,{});
-    var bot=box(meet,ry?0.1:w,0.1,ry?w:0.1,0,{material:frameMat},x,0.05,z,{});
+    /* office partition: warm-white lower panel, glass above,
+       aluminium rails, grey skirting (same as glassPartition) */
+    var p=new THREE.Mesh(new THREE.PlaneGeometry(w,2.28),glassWallMat);
+    p.position.set(x,2.16,z);p.rotation.y=ry;p.renderOrder=5;meet.add(p);
+    box(meet,ry?0.09:w,1.02,ry?w:0.09,STYLE.warmWhite,x,0.51,z,{rough:0.9});
+    box(meet,ry?0.115:w,0.16,ry?w:0.115,STYLE.skirting,x,0.08,z,
+      {rough:0.7,metal:0.3});
+    box(meet,ry?0.1:w,0.12,ry?w:0.1,0,{material:frameMat},x,3.34,z,{});
+    box(meet,ry?0.11:w,0.09,ry?w:0.11,0,{material:frameMat},x,1.02,z,{});
     return p;
   }
   /* west wall with door gap at z 4.6..5.85 */
@@ -1924,24 +1995,22 @@ var MX0=3.7,MX1=8.85,MZ0=0.7,MZ1=5.85;
   glassPanel(MX1-MX0,(MX0+MX1)/2,MZ0,0);
   for(var i=0;i<=3;i++)box(meet,0.11,3.3,0.11,0,{material:frameMat},MX0+i*(MX1-MX0)/3,1.65,MZ0);
   for(var j=0;j<=2;j++)box(meet,0.11,3.3,0.11,0,{material:frameMat},MX0,1.65,MZ0+j*(4.6-MZ0)/2);
-  /* hinged door: origin at the hinge (west wall, z 4.6), leaf along
-     local +x; closed yaw -PI/2 points it +z, filling the 4.6..5.85
-     gap. The door system swings it ~100 degrees for passers-by. */
+  /* double glass door: origin at the west post (z 4.6), leaves
+     along local +x; closed yaw -PI/2 points them +z, filling the
+     4.6..5.85 gap. The door system swings both leaves in sync
+     ~100 degrees for passers-by. */
   var door=new THREE.Group();door.position.set(MX0,0,4.6);
   door.rotation.y=-Math.PI/2;meet.add(door);
-  var dp=new THREE.Mesh(new THREE.PlaneGeometry(1.2,3.05),glassWallMat);
-  dp.position.set(0.6,1.55,0);dp.renderOrder=5;door.add(dp);
-  box(door,1.2,0.1,0.08,0,{material:frameMat},0.6,3.12,0);
-  box(door,1.2,0.1,0.08,0,{material:frameMat},0.6,0.08,0);
-  box(door,0.09,3.05,0.09,0,{material:frameMat},1.16,1.56,0);
-  var meetHandle=null;
-  [0.09,-0.09].forEach(function(off){
-    var h=box(door,0.05,0.5,0.05,C.gold,1.02,1.45,off,
-      {metal:0.8,rough:0.3});
-    if(!meetHandle)meetHandle=h;
+  box(door,1.2,0.1,0.1,0,{material:frameMat},0.6,3.12,0);
+  box(door,1.2,0.03,0.14,STYLE.aluDark,0.6,0.015,0,{metal:0.35,rough:0.4});
+  box(door,0.09,3.05,0.1,0,{material:frameMat},0.045,1.56,0);
+  box(door,0.09,3.05,0.1,0,{material:frameMat},1.155,1.56,0);
+  var meetLeaves=doubleDoorLeafSpecs(1.2,0.09).map(function(spec){
+    return glassDoorLeaf(door,{hingeX:spec.hingeX+0.6,dir:spec.dir,
+      leafW:spec.leafW},3.05,1.45);
   });
-  builtinDoors.push({pivot:door,handle:meetHandle,len:1.2,
-    closed:-Math.PI/2,parts:null,exist:'meetRoom'});
+  builtinDoors.push({pivot:door,handle:meetLeaves[0].handle,len:1.2,
+    closed:-Math.PI/2,leaves:meetLeaves,parts:null,exist:'meetRoom'});
   /* sign */
   var signTex=canvasTex(640,150,function(ctx,w,h){
     ctx.fillStyle='#4e9678';rr(ctx,6,6,w-12,h-12,30);ctx.fill();
@@ -3403,12 +3472,25 @@ function previewCeo(announce,instant){ /* announce kept for callers; no canned s
    is a drag, never a focus tap; keyboard Enter/Space reaches the
    same path through click (detail 0). */
 var dockTapDown=null,dockFocusAt={};
+/* Dock avatar/name = camera FOLLOW toggle (Leo 2026-12-31: click
+   角色 icon 要跟隨，唔係只 focus 一次): first tap flies to the
+   character and the camera then tracks them wherever they walk
+   (followWho + per-frame translation in animate); tapping the
+   same character again cancels; tapping another switches; any
+   camera drag/pan/pinch/wheel cancels via stopFollow in the
+   gesture layers. The follow chip says the same on screen. */
 function dockFocus(who){
   var now=performance.now();
   if(dockFocusAt[who]&&now-dockFocusAt[who]<700)return;
   dockFocusAt[who]=now;
   panel.classList.remove('open');
-  focusChar(who);
+  if(followWho===who){
+    stopFollow();
+    bmToast('已取消跟隨 '+charName(who));
+    return;
+  }
+  flyToChar(who);
+  bmToast('跟隨緊 '+charName(who)+' · 再撳頭像或拖鏡頭取消');
 }
 function dockItemOf(e){
   return (e.target&&e.target.closest)
@@ -3798,12 +3880,13 @@ function bmClamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
    the floor. Save/reload therefore keeps the exact height, moving
    the host desk re-seats the prop, and standard/lite switching
    cannot shift a placed prop. Heights are the builders' top
-   surfaces (desk/workstation slab 0.82+0.05, table 0.8+0.045,
+   surfaces (desk slab 0.82+0.05, workstation GLB desktop 0.64,
+   table 0.8+0.045,
    counter 1.0+0.04, reception 1.07+0.045, bookshelf 2.0,
    wardrobe 2.155, fridge 1.9) plus the built-in pieces' authored
    tops (CEO desk 1.045, COO desk 1.01, collab table 0.97,
    coffee table 0.555, coffee counter 1.1). */
-var BM_SURFACE_Y={desk:0.87,workstation:0.87,table:0.845,counter:1.04,
+var BM_SURFACE_Y={desk:0.87,workstation:0.64,pc_desk:0.76,table:0.845,counter:1.04,
   reception_counter:1.115,bookshelf:2.0,wardrobe:2.155,fridge:1.9};
 var BM_SURFACE_EXIST_Y={ceoDesk:1.045,leoDesk:1.01,collabTable:0.97,
   coffeeTable:0.555,coffeeCounter:1.1};
@@ -3842,11 +3925,13 @@ function bmBuildAdded(item,opts){
     function wall(len,x,z,ry){
       var wg=new THREE.Group();wg.position.set(x,0,z);wg.rotation.y=ry;g.add(wg);
       wg.userData.nearWallSub=true;
-      var glass=new THREE.Mesh(new THREE.PlaneGeometry(len,3.0),roomGlassMat);
-      glass.position.y=1.5;glass.renderOrder=5;wg.add(glass);
+      /* office partition: warm-white lower panel + glass above */
+      box(wg,len,1.02,0.09,STYLE.warmWhite,0,0.51,0,{rough:0.9});
+      box(wg,len,0.16,0.115,STYLE.skirting,0,0.08,0,{rough:0.7,metal:0.3});
+      var glass=new THREE.Mesh(new THREE.PlaneGeometry(len,1.98),roomGlassMat);
+      glass.position.y=2.01;glass.renderOrder=5;wg.add(glass);
       box(wg,len,0.13,0.11,0,{material:frameMat},0,3.04,0);
-      box(wg,len,0.11,0.11,0,{material:frameMat},0,0.06,0);
-      box(wg,len,0.07,0.07,0x63b18e,0,1.02,0,{rough:0.6});
+      box(wg,len,0.09,0.11,0,{material:frameMat},0,1.02,0);
     }
     wall(w,0,-d/2,0);                       /* north */
     wall(d,-w/2,0,Math.PI/2);               /* west */
@@ -3872,7 +3957,7 @@ function bmBuildAdded(item,opts){
         new THREE.MeshBasicMaterial({map:signTex.tex,transparent:true}));
       p.position.set(0,3.35,d/2+off);if(i)p.rotation.y=Math.PI;g.add(p);
     });
-  }else if(item.kind==='desk'||item.kind==='workstation'){
+  }else if(item.kind==='desk'){
     box(g,w,0.1,d,C.oak,0,0.82,0,{round:0.03,rough:0.5});
     [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
       box(g,0.08,0.78,0.08,0x9a7b5f,p[0]*(w/2-0.12),0.39,p[1]*(d/2-0.12),
@@ -3882,47 +3967,97 @@ function bmBuildAdded(item,opts){
     box(g,Math.min(0.92,w*0.5),0.5,0.02,0xbfe9f7,0,1.22,-d/2+0.26,{cast:false});
     box(g,0.66,0.035,0.24,0xe9e4d8,0,0.89,0.08,{round:0.015});
     mug(g,w/2-0.22,0.87,0.12,C.teal);
-  }else if(item.kind==='chair'){
-    /* Work / meeting chair (label picks the family): rounded seat
-       cushion with its top at exactly 0.57m (seats.ts contract),
-       split backrest + lumbar pad, padded armrests, gas lift,
-       5-star caster base — everything inside the 1x1 footprint,
-       sitter faces local -z, backrest at local +z. Meeting chairs
-       get a lower back + wooden sled legs instead of casters. */
-    var isMeet=/會議/.test(item.label||'');
-    var fabric=isMeet?0x7fb3c8:C.teal;
-    var sw=Math.min(w*0.66,0.68),sd2=Math.min(d*0.62,0.64);
-    box(g,sw,0.07,sd2,0x6b5138,0,0.465,-0.03,{round:0.03,rough:0.6});
-    box(g,sw+0.04,0.11,sd2+0.04,fabric,0,0.515,-0.03,{round:0.05,rough:0.92});
-    var bk=box(g,sw,0.58,0.1,fabric,0,isMeet?0.95:1.02,d/2-0.12,{round:0.05,rough:0.92});
-    bk.rotation.x=0.1;
-    var lb=box(g,sw*0.72,0.18,0.06,0xffffff,0,0.8,d/2-0.17,{round:0.03,rough:0.95});
-    lb.rotation.x=0.1;
-    if(!isMeet){
-      var hd=box(g,sw*0.66,0.19,0.09,fabric,0,1.43,d/2-0.06,{round:0.04,rough:0.92});
-      hd.rotation.x=0.12;
-      cyl(g,0.026,0.026,0.2,0x9a7b5f,0,1.29,d/2-0.08,{metal:0.7,rough:0.35,rx:0.12});
-    }
-    [-1,1].forEach(function(sgn){
-      cyl(g,0.024,0.024,0.22,0x9a7b5f,sgn*(sw/2+0.05),0.65,0.08,{metal:0.7,rough:0.35});
-      box(g,0.085,0.045,0.4,fabric,sgn*(sw/2+0.05),0.78,0,{round:0.02,rough:0.92});
+  }else if(item.kind==='workstation'){
+    /* workstation-desk-5 GLB procedural approximation (thumbnail /
+       ghost / load failure only — the old workstation look is
+       deleted, Leo 2026-12-31): teal+oak desktop top 0.64, rear
+       shelf 0.85, monitor right-of-centre, mushroom lamp + succulent
+       on the shelf, drawer unit right, PC tower left under the desk,
+       keyboard+mouse front. Front faces local +z, authored
+       1.92x1.35x0.92 inside the locked 2x1 footprint. */
+    box(g,1.92,0.1,0.92,C.teal,0,0.565,0,{round:0.04,rough:0.55});
+    box(g,1.91,0.06,0.91,0xefc499,0,0.615,0,{round:0.03,rough:0.5});
+    box(g,1.76,0.06,0.34,C.teal,0,0.8,-0.26,{round:0.03,rough:0.55});
+    box(g,1.75,0.05,0.33,0xefc499,0,0.83,-0.26,{round:0.02,rough:0.5});
+    [-0.72,0.72].forEach(function(x){
+      box(g,0.21,0.2,0.28,0xf3e3cb,x,0.72,-0.26,{round:0.03,rough:0.6});
     });
-    if(isMeet){
-      [-1,1].forEach(function(sgn){
-        box(g,0.06,0.05,sd2+0.16,0xa9744f,sgn*(sw/2-0.02),0.05,-0.02,{round:0.02,rough:0.6});
-        cyl(g,0.028,0.034,0.44,0xa9744f,sgn*(sw/2-0.02),0.26,-sd2/2+0.02,{rough:0.6,seg:12});
-        cyl(g,0.028,0.034,0.44,0xa9744f,sgn*(sw/2-0.02),0.26,sd2/2-0.06,{rough:0.6,seg:12});
-      });
-    }else{
-      cyl(g,0.042,0.052,0.4,0xb9c9d4,0,0.27,-0.02,{metal:0.85,rough:0.25});
-      cyl(g,0.085,0.105,0.07,0x9a7b5f,0,0.1,-0.02,{metal:0.7,rough:0.35});
-      for(var i=0;i<5;i++){var a=i/5*Math.PI*2+0.3;
-        var spoke=box(g,0.055,0.04,0.38,0x9a7b5f,
-          Math.sin(a)*w*0.19,0.07,-0.02+Math.cos(a)*d*0.19,{metal:0.7,rough:0.35});
-        spoke.rotation.y=a;
-        sph(g,0.052,0x3b4a5a,Math.sin(a)*w*0.36,0.052,
-          -0.02+Math.cos(a)*d*0.36,{sy:0.85,rough:0.5});
-      }
+    box(g,0.15,0.48,0.54,0xf3e3cb,-0.83,0.3,-0.02,{round:0.03,rough:0.6});
+    box(g,0.54,0.47,0.62,0xf3e3cb,0.58,0.305,0,{round:0.04,rough:0.6});
+    [0.415,0.195].forEach(function(y){
+      box(g,0.45,0.19,0.04,0xfae6c5,0.58,y,0.3,{round:0.02,rough:0.55});
+      sph(g,0.045,C.teal,0.58,y,0.345,{rough:0.4});
+    });
+    box(g,0.31,0.43,0.58,0xf3e3cb,-0.6,0.265,0.03,{round:0.04,rough:0.6});
+    box(g,0.23,0.35,0.03,C.teal,-0.6,0.27,0.325,{round:0.02,rough:0.45});
+    box(g,0.67,0.47,0.05,C.teal,0.2,1.115,-0.27,{round:0.02,rough:0.45});
+    box(g,0.6,0.4,0.015,0xdce8d2,0.2,1.115,-0.24,{cast:false,rough:0.25});
+    box(g,0.09,0.23,0.07,0x609585,0.2,0.92,-0.3,{rough:0.4});
+    cyl(g,0.05,0.07,0.2,0xfdf6e3,-0.66,0.95,-0.27,{rough:0.5});
+    sph(g,0.11,0xfdf6e3,-0.66,1.08,-0.27,{sy:0.75,rough:0.5});
+    cyl(g,0.055,0.045,0.09,0xf3e3cb,-0.36,0.9,-0.27,{rough:0.6});
+    sph(g,0.07,0x679c52,-0.36,1.0,-0.27,{sy:1.1,rough:0.85});
+    box(g,0.6,0.045,0.21,0xfae6c5,-0.06,0.665,0.2,{round:0.015,rough:0.5});
+    sph(g,0.05,0x8fb8ad,0.46,0.68,0.22,{sy:0.45,sz:1.4,rough:0.4});
+    mug(g,-0.47,0.64,0.18,C.teal);
+  }else if(item.kind==='pc_desk'){
+    /* 電腦辦公枱 procedural fallback at the GLB's authored size
+       (1.82x1.425x0.937, desktop top 0.76) for the catalogue
+       thumbnail, placement ghost, and any moment the GLB is still
+       loading or failed — light-wood rounded top, cream legs,
+       right double drawers with round knobs, rear monitor shelf,
+       teal trim/screen, keyboard+mouse, tower on the desktop
+       left with a teal light strip. Front faces local +z. */
+    box(g,1.82,0.05,0.94,0xe8c9a0,0,0.735,0,{round:0.03,rough:0.5});
+    box(g,1.82,0.02,0.03,C.teal,0,0.72,0.465,{cast:false,rough:0.5});
+    [[-0.82,-0.38],[-0.82,0.38]].forEach(function(p){
+      box(g,0.07,0.71,0.07,0xf6efe2,p[0],0.355,p[1],{round:0.02,rough:0.6});
+    });
+    box(g,0.5,0.68,0.82,0xf6efe2,0.62,0.36,0,{round:0.02,rough:0.6});
+    [0.53,0.2].forEach(function(y){
+      box(g,0.44,0.27,0.03,0xe8c9a0,0.62,y,0.42,{round:0.015,rough:0.55});
+      sph(g,0.028,C.teal,0.62,y,0.45,{rough:0.4});
+    });
+    box(g,1.5,0.04,0.3,0xe8c9a0,0.05,0.9,-0.3,{round:0.02,rough:0.5});
+    [[-0.65],[0.75]].forEach(function(p){
+      box(g,0.05,0.14,0.24,0xf6efe2,p[0],0.83,-0.3,{rough:0.6});
+    });
+    box(g,0.72,0.44,0.04,0x3a4149,0.12,1.16,-0.32,{round:0.02,rough:0.4});
+    box(g,0.66,0.38,0.015,0x2fbfae,0.12,1.16,-0.295,{cast:false,rough:0.25});
+    box(g,0.08,0.1,0.05,0x3a4149,0.12,0.95,-0.32,{rough:0.4});
+    box(g,0.46,0.025,0.16,0xf6efe2,0.1,0.775,0.18,{round:0.01,rough:0.5});
+    sph(g,0.045,0xf6efe2,0.48,0.78,0.18,{sy:0.45,sz:1.4,rough:0.4});
+    box(g,0.2,0.44,0.42,0xf0ead9,-0.68,0.98,-0.08,{round:0.02,rough:0.45});
+    box(g,0.03,0.36,0.02,0x2fbfae,-0.68,0.98,0.14,{cast:false,rough:0.3});
+  }else if(item.kind==='chair'){
+    /* office-chair GLB procedural approximation (thumbnail / ghost /
+       load failure only — the old chair look is deleted, Leo
+       2026-12-31): teal, or black for meeting/black-labelled chairs
+       (same rule as assetFits), seat cushion top exactly 0.54m
+       (seats.ts contract), backrest at local +z, sitter faces -z,
+       authored 0.705x1.009x0.769 inside the locked 1x1 footprint. */
+    var isBlack=/會議|黑|black/i.test(item.label||'');
+    var fabric=isBlack?0x2b2f36:0x71afa3;
+    var frame=isBlack?0x1d2026:0xf3e3cb;
+    box(g,0.5,0.04,0.48,frame,0,0.368,-0.02,{round:0.02,rough:0.6});
+    box(g,0.56,0.17,0.54,fabric,0,0.455,-0.02,{round:0.06,rough:0.92});
+    var bk=box(g,0.48,0.56,0.15,fabric,0,0.74,0.26,{round:0.06,rough:0.92});
+    bk.rotation.x=-0.12;
+    var shell=box(g,0.5,0.58,0.05,frame,0,0.74,0.335,{round:0.03,rough:0.6});
+    shell.rotation.x=-0.12;
+    box(g,0.15,0.26,0.06,frame,0,0.46,0.27,{round:0.02,rough:0.6});
+    [-1,1].forEach(function(sgn){
+      box(g,0.1,0.04,0.4,fabric,sgn*0.3,0.645,-0.03,{round:0.02,rough:0.92});
+      box(g,0.065,0.2,0.085,frame,sgn*0.3,0.5,0.05,{round:0.02,rough:0.6});
+    });
+    cyl(g,0.034,0.034,0.19,0xb9c9d4,0,0.235,0,{metal:0.85,rough:0.25});
+    cyl(g,0.07,0.07,0.05,frame,0,0.105,0,{rough:0.5});
+    for(var i=0;i<5;i++){var a=i/5*Math.PI*2+Math.PI/2;
+      var spoke=box(g,0.33,0.05,0.085,frame,
+        Math.cos(a)*0.17,0.095,-Math.sin(a)*0.17,{rough:0.5});
+      spoke.rotation.y=a;
+      sph(g,0.04,0x3b4a5a,Math.cos(a)*0.32,0.04,-Math.sin(a)*0.32,
+        {sy:0.9,rough:0.5});
     }
   }else if(item.kind==='cat_chair'){
     /* 貓耳木椅: wooden dining chair with cat-ear backrest.
@@ -4010,15 +4145,31 @@ function bmBuildAdded(item,opts){
     sph(g,0.09*ts,0xef6f6c,-0.6*ts,2.0*ts,0.8*ts,{cast:false});
     sph(g,0.09*ts,0xf6c453,0.05*ts,2.75*ts,0.6*ts,{cast:false});
   }else if(item.kind==='plant'){
+    /* 落地盆景 procedural fallback matching the floor-bonsai GLB
+       (Leo approved 2026-12-31): terracotta bowl, twisted trunk,
+       layered foliage pads, moss + rocks. Shown for the catalogue
+       thumbnail, placement ghost, GLB load failure, or a saved
+       plant whose size is not the locked 1x1. */
     var sc=Math.min(w,d);
-    cyl(g,sc*0.32,sc*0.25,sc*0.55,0xe08a6d,0,sc*0.28,0,{rough:0.8});
-    cyl(g,0.035,0.05,0.8,0x5d4630,0,sc*0.55+0.35,0,{});
-    for(var li=0;li<7;li++){var la=li/7*Math.PI*2;
-      var leaf=sph(g,sc*0.42,li%2?C.leaf:C.leaf2,
-        Math.sin(la)*sc*0.34,sc*0.55+0.85,Math.cos(la)*sc*0.34,
-        {sx:0.45,sy:1.15,sz:0.18,rough:0.85});
-      leaf.rotation.set(Math.cos(la)*0.6,la,-Math.sin(la)*0.6);}
-    sph(g,sc*0.36,C.leaf2,0,sc*0.55+1.1,0,{sx:0.6,sy:1.2,sz:0.6,rough:0.85});
+    cyl(g,sc*0.40,sc*0.26,sc*0.34,0xc96f4a,0,sc*0.17,0,{rough:0.85});
+    cyl(g,sc*0.40,sc*0.40,sc*0.045,0xb25a38,0,sc*0.33,0,{rough:0.85});
+    cyl(g,sc*0.345,sc*0.345,sc*0.02,0x4a3421,0,sc*0.335,0,{rough:0.95});
+    [[-0.05,0.44,0.10,0.28],[0.03,0.66,0.08,0.34],[-0.02,0.90,0.06,0.34],
+     [0.04,1.10,0.045,0.30],[-0.03,1.27,0.033,0.26]].forEach(function(t){
+      var seg=cyl(g,t[2]*sc*0.8,t[2]*sc,t[3]*sc,0x8a5636,
+        t[0]*sc,t[1]*sc,0,{rough:0.9});
+      seg.rotation.z=(t[0]>0?-1:1)*0.32;});
+    [[-0.16,1.40,0.30,0x6fbc46],[0.15,1.34,0.27,0x86c94f],
+     [-0.28,1.16,0.23,0x5cae3e],[0.25,1.10,0.25,0x6fbc46],
+     [-0.30,0.92,0.18,0x4e9e38],[0.28,0.86,0.20,0x5cae3e],
+     [-0.25,0.72,0.14,0x5cae3e]].forEach(function(pd){
+      sph(g,pd[2]*sc,pd[3],pd[0]*sc,pd[1]*sc,0,
+        {sx:0.92,sy:0.38,sz:0.8,rough:0.9});});
+    [[0.24,0.02,0.075],[-0.20,0.18,0.06],[0.10,-0.24,0.055]].forEach(function(rk){
+      sph(g,rk[2]*sc,0x9aa0a4,rk[0]*sc,sc*0.36,rk[1]*sc,{sy:0.72,rough:0.95});});
+    [[-0.24,0.10],[0.20,-0.16],[0.05,0.26]].forEach(function(ms){
+      sph(g,0.075*sc,0x86c256,ms[0]*sc,sc*0.34,ms[1]*sc,
+        {sy:0.36,sz:0.8,rough:0.95});});
   }else if(item.kind==='bookshelf'){
     box(g,w,2.0,d,C.walnut,0,1.0,0,{round:0.02});
     var cols=[0xef8f6b,0x5fb8a6,0xf6c453,0xf2b879,0x8ec9e8,0xfff3d6,0x8fd07a];
@@ -4042,53 +4193,77 @@ function bmBuildAdded(item,opts){
     /* thickness matches the glass wall frame (0.1m) — the footprint d
        (0.5m) is only the grid slot it occupies */
     var wt=Math.min(d,0.1);
-    box(g,w,2.6,wt,0xfff3d6,0,1.3,0,{round:0.005,rough:0.9});
+    /* Office wall (2026-12-31): warm-white panel body with vertical
+       panel lines, grey skirting, and a frosted-glass clerestory
+       band under an aluminium cap — the partition look from the
+       approved design sheet, still one build-editable piece. */
+    box(g,w,1.98,wt,STYLE.warmWhite,0,0.99,0,{round:0.005,rough:0.9});
+    var band=new THREE.Mesh(new THREE.PlaneGeometry(w,0.56),
+      frostedGlassMat);
+    band.position.y=2.3;band.renderOrder=5;g.add(band);
+    box(g,w,0.07,wt+0.03,STYLE.alu,0,2.0,0,{metal:0.35,rough:0.35});
+    [-0.5,0,0.5].forEach(function(px){
+      box(g,0.04,0.56,0.06,STYLE.alu,px*w/2,2.3,0,
+        {metal:0.35,rough:0.35});
+      [1,-1].forEach(function(face){
+        box(g,0.025,1.8,0.012,STYLE.panelLine,px*w/2,1.02,
+          face*(wt/2+0.006),{cast:false,rough:0.9});
+      });
+    });
+    [1,-1].forEach(function(face){
+      box(g,w*0.96,0.025,0.012,STYLE.panelLine,0,1.02,
+        face*(wt/2+0.006),{cast:false,rough:0.9});
+    });
     /* end posts fill the full footprint depth: on the 0.25m structural
        snap an L corner / T junction then meets flush with no notch
        gap (check-wall-seams.mjs). Top 2.74 = shared structural height. */
     [-1,1].forEach(function(sx){
-      box(g,0.12,2.74,d,0xf3e8cd,sx*(w/2-0.06),1.37,0,{round:0.02,rough:0.85});
+      box(g,0.12,2.74,d,STYLE.warmWhite,sx*(w/2-0.06),1.37,0,
+        {round:0.02,rough:0.85});
     });
-    box(g,w,0.16,wt+0.02,0x8fd0b2,0,2.66,0,{round:0.02,rough:0.8});
-    box(g,w,0.18,wt+0.02,0xb08968,0,0.09,0,{round:0.02,rough:0.8});
-    box(g,w*0.92,0.07,0.026,0xe8dcc0,0,1.02,wt/2+0.01,{cast:false,rough:0.9});
-    box(g,w*0.92,0.07,0.026,0xe8dcc0,0,1.02,-wt/2-0.01,{cast:false,rough:0.9});
+    box(g,w,0.16,wt+0.02,STYLE.alu,0,2.66,0,
+      {round:0.02,metal:0.35,rough:0.35});
+    box(g,w,0.16,wt+0.025,STYLE.skirting,0,0.08,0,
+      {round:0.02,metal:0.3,rough:0.7});
   }else if(item.kind==='doorwall'){
-    /* 門框牆: wall with a 1m doorway opening (two side panels + lintel
-       + walnut frame) — the piece a door goes into (明日之後 style) */
+    /* 門框牆: wall with a 1m doorway opening (two side panels +
+       lintel + aluminium frame) — the piece a double glass door
+       goes into. Warm-white panels, frosted clerestory band over
+       the side panels, grey skirting (office style 2026-12-31). */
     var dw=Math.min(d,0.1);
     var ow=Math.max(0.8,Math.min(1.0,w-0.6)),oh=2.15,side=(w-ow)/2;
-    box(g,side,2.6,dw,0xfff3d6,-(ow/2+side/2),1.3,0,{round:0.02,rough:0.9});
-    box(g,side,2.6,dw,0xfff3d6,(ow/2+side/2),1.3,0,{round:0.02,rough:0.9});
-    box(g,ow,2.6-oh,dw,0xfff3d6,0,oh+(2.6-oh)/2,0,{round:0.005,rough:0.9});
-    box(g,w,0.16,dw+0.02,0x8fd0b2,0,2.66,0,{round:0.02,rough:0.8});
-    /* skirting on the side panels only — never across the doorway */
     [-1,1].forEach(function(sx){
-      box(g,side,0.18,dw+0.02,0xb08968,sx*(ow/2+side/2),0.09,0,{round:0.02,rough:0.8});
-      box(g,0.12,2.74,d,0xf3e8cd,sx*(w/2-0.06),1.37,0,{round:0.02,rough:0.85});
+      var cx=sx*(ow/2+side/2);
+      box(g,side,1.98,dw,STYLE.warmWhite,cx,0.99,0,{round:0.02,rough:0.9});
+      var sband=new THREE.Mesh(new THREE.PlaneGeometry(side,0.56),
+        frostedGlassMat);
+      sband.position.set(cx,2.3,0);sband.renderOrder=5;g.add(sband);
+      box(g,side,0.07,dw+0.03,STYLE.alu,cx,2.0,0,{metal:0.35,rough:0.35});
+      [1,-1].forEach(function(face){
+        box(g,0.025,1.8,0.012,STYLE.panelLine,cx,1.02,
+          face*(dw/2+0.006),{cast:false,rough:0.9});
+      });
+      /* skirting on the side panels only — never across the doorway */
+      box(g,side,0.16,dw+0.025,STYLE.skirting,cx,0.08,0,
+        {round:0.02,metal:0.3,rough:0.7});
+      box(g,0.12,2.74,d,STYLE.warmWhite,sx*(w/2-0.06),1.37,0,
+        {round:0.02,rough:0.85});
     });
-    box(g,0.1,oh,0.14,C.walnut,-ow/2+0.05,oh/2,0,{});
-    box(g,0.1,oh,0.14,C.walnut,ow/2-0.05,oh/2,0,{});
-    box(g,ow,0.12,0.14,C.walnut,0,oh+0.06,0,{});
-  }else if(item.kind==='floor'){
-    /* floor tile patch: checker of two woods, sits on the plate */
-    box(g,w,0.045,d,0xc99a68,0,0.025,0,{cast:false,rough:0.7});
-    var nx=Math.max(1,Math.round(w/0.5)),nz=Math.max(1,Math.round(d/0.5));
-    for(var fx=0;fx<nx;fx++)for(var fz=0;fz<nz;fz++){
-      if((fx+fz)%2)continue;
-      box(g,w/nx-0.02,0.052,d/nz-0.02,0xe3b87e,
-        -w/2+w*(fx+0.5)/nx,0.028,-d/2+d*(fz+0.5)/nz,{cast:false,rough:0.7});
-    }
-  }else if(item.kind==='floor_oak'||item.kind==='floor_dark'){
-    /* wood plank floor: rows of planks in two alternating tones */
-    var oak=item.kind==='floor_oak';
-    box(g,w,0.045,d,oak?0xcfa670:0x6b452a,0,0.025,0,{cast:false,rough:0.7});
-    var pn=Math.max(1,Math.round(d/0.5));
-    for(var pi=0;pi<pn;pi++){
-      box(g,w-0.02,0.052,d/pn-0.035,
-        (pi%2?(oak?0xd4a874:0x72502f):(oak?0xdfbd8b:0x7c5232)),
-        0,0.028,-d/2+d*(pi+0.5)/pn,{cast:false,rough:0.7});
-    }
+    box(g,ow,2.6-oh,dw,STYLE.warmWhite,0,oh+(2.6-oh)/2,0,
+      {round:0.005,rough:0.9});
+    box(g,w,0.16,dw+0.02,STYLE.alu,0,2.66,0,
+      {round:0.02,metal:0.35,rough:0.35});
+    box(g,0.1,oh,0.14,STYLE.alu,-ow/2+0.05,oh/2,0,
+      {metal:0.35,rough:0.35});
+    box(g,0.1,oh,0.14,STYLE.alu,ow/2-0.05,oh/2,0,
+      {metal:0.35,rough:0.35});
+    box(g,ow,0.12,0.14,STYLE.alu,0,oh+0.06,0,{metal:0.35,rough:0.35});
+  }else if(item.kind==='floor'||item.kind==='floor_oak'
+      ||item.kind==='floor_dark'){
+    /* Light wood plank floor (office style): one merged
+       vertex-colour geometry — staggered planks, seam gaps and
+       grain strips — instanced by floorBatches, no texture. */
+    g.add(floorMeshFor(THREE,item));
   }else if(item.kind==='floor_white'){
     /* white ceramic tiles with grout lines */
     box(g,w,0.045,d,0xd3dadb,0,0.025,0,{cast:false,rough:0.5});
@@ -4165,76 +4340,57 @@ function bmBuildAdded(item,opts){
     mug(g,-w/4,1.04,0,C.red);mug(g,w/4,1.04,0.08,C.blue);
     cyl(g,0.14,0.16,0.36,0xb08968,w/2-0.28,1.22,-d/4,{rough:0.4});
   }else if(item.kind==='glasswall'){
-    /* same module as the solid wall: glass 0..2.6, cap to the shared
-       2.74 top, frames 0.12 deep, end posts fill the footprint depth
-       and sit INSIDE the footprint (were centred on ±w/2, protruding
-       0.045 into the neighbouring piece). */
-    var gp=new THREE.Mesh(new THREE.PlaneGeometry(w,2.6),roomGlassMat);
-    gp.position.y=1.3;gp.renderOrder=5;g.add(gp);
+    /* Same module as the solid wall, office partition style:
+       warm-white lower panel to the 1.02m rail, clear glass above,
+       aluminium frame/mullions, grey skirting, cap to the shared
+       2.74 top; end posts fill the footprint depth and sit INSIDE
+       the footprint. */
+    box(g,w,1.02,0.09,STYLE.warmWhite,0,0.51,0,{rough:0.9});
+    box(g,w,0.16,0.115,STYLE.skirting,0,0.08,0,{rough:0.7,metal:0.3});
+    var gp=new THREE.Mesh(new THREE.PlaneGeometry(w,1.58),roomGlassMat);
+    gp.position.y=1.81;gp.renderOrder=5;g.add(gp);
     box(g,w,0.16,0.12,0,{material:frameMat},0,2.66,0);
-    box(g,w,0.18,0.12,0,{material:frameMat},0,0.09,0);
-    box(g,w,0.07,0.07,0x63b18e,0,1.02,0,{rough:0.6});
+    box(g,w,0.09,0.11,0,{material:frameMat},0,1.02,0);
     box(g,0.09,2.6,0.09,0,{material:frameMat},0,1.3,0);
+    [-0.5,0.5].forEach(function(px){
+      [1,-1].forEach(function(face){
+        box(g,0.025,0.86,0.012,STYLE.panelLine,px*w/2,0.55,
+          face*0.051,{cast:false,rough:0.9});
+      });
+    });
     [-1,1].forEach(function(sx){
       box(g,0.12,2.74,d,0,{material:frameMat},sx*(w/2-0.06),1.37,0);
     });
   }else if(item.kind==='door'){
-    /* Hinged door leaf (animated by the door system): frame posts +
-       lintel stay fixed; each leaf hangs on a pivot group at its
-       hinge edge, panel + lever handles on both faces inside a flip
-       group (the right leaf of an adjacent double-door pair mirrors
-       so its hinge lands on the outer edge and handles meet at the
-       seam). A wide door (w>=1.5) is a double door: two leaves
-       hinged at both posts, handles at the centre seam. Closed is
-       the rest pose — catalogue thumbnails and the placement ghost
-       show the closed door, build rules are unchanged. */
-    box(g,0.1,2.3,0.14,C.walnut,-w/2+0.05,1.15,0,{});
-    box(g,0.1,2.3,0.14,C.walnut,w/2-0.05,1.15,0,{});
-    box(g,w,0.12,0.14,C.walnut,0,2.34,0,{});
-    var doorLeaves=[];
-    function makeLeaf(hingeX,dir,leafW){
-      var pivot=new THREE.Group();pivot.position.set(hingeX,0,0);g.add(pivot);
-      var flip=new THREE.Group();pivot.add(flip);
-      box(flip,leafW,2.24,0.06,0xd8a86a,dir*leafW/2,1.12,0,
-        {round:0.02,rough:0.6});
-      [0.045,-0.045].forEach(function(off){
-        box(flip,leafW*0.68,0.78,0.02,0xc7945c,dir*leafW/2,1.62,off,
-          {round:0.015,rough:0.65});
-        box(flip,leafW*0.68,0.62,0.02,0xc7945c,dir*leafW/2,0.62,off,
-          {round:0.015,rough:0.65});
-      });
-      var handle=null;
-      [1,-1].forEach(function(face){
-        cyl(flip,0.028,0.028,0.07,C.gold,dir*(leafW-0.14),1.05,face*0.06,
-          {rx:Math.PI/2,metal:0.85,rough:0.25});
-        var lever=box(flip,0.2,0.035,0.035,C.gold,
-          dir*(leafW-0.24),1.05,face*0.1,{round:0.012,metal:0.85,rough:0.25});
-        if(!handle)handle=lever;
-      });
-      /* hinge barrels on the post edge */
-      [0.45,1.15,1.85].forEach(function(hy){
-        cyl(flip,0.032,0.032,0.16,C.walnut,0,hy,0,{metal:0.6,rough:0.4});
-      });
-      doorLeaves.push({pivot:pivot,flip:flip,dir:dir,leafW:leafW,
-        hingeX:hingeX,handle:handle,flipped:false});
-    }
-    if(w>=1.5){
-      var halfW=(w-0.16)/2;
-      makeLeaf(-w/2+0.08,1,halfW);
-      makeLeaf(w/2-0.08,-1,halfW);
-    }else{
-      makeLeaf(-w/2+0.08,1,w-0.16);
-    }
-    g.userData.doorLeaves=doorLeaves;
+    /* Double glass meeting door (Leo picked style 2, 2026-12-31):
+       aluminium frame posts + lintel stay fixed; two frosted-glass
+       leaves hinge at both posts, long pull handles meeting at the
+       centre seam. The door system swings both leaves in sync via
+       each leaf's dirSign (doorApplyAngle); handleAlong is the
+       centre seam. Closed is the rest pose — catalogue thumbnails
+       and the placement ghost show the closed door, build rules,
+       footprint and size-lock are unchanged. */
+    box(g,0.1,2.3,0.14,STYLE.alu,-w/2+0.05,1.15,0,
+      {metal:0.35,rough:0.35});
+    box(g,0.1,2.3,0.14,STYLE.alu,w/2-0.05,1.15,0,
+      {metal:0.35,rough:0.35});
+    box(g,w,0.12,0.14,STYLE.alu,0,2.34,0,{metal:0.35,rough:0.35});
+    box(g,w,0.03,0.16,STYLE.aluDark,0,0.015,0,{metal:0.35,rough:0.4});
+    g.userData.doorLeaves=doubleDoorLeafSpecs(w,0.09).map(function(spec){
+      return glassDoorLeaf(g,spec,2.24,1.12);
+    });
   }else if(item.kind==='pillar'){
     /* square corner post: shaft inside the footprint, capital/base
        exactly footprint-sized (the old round capital/base were
        0.60/0.62 across on a 0.5 footprint and overlapped neighbours;
        a round shaft also left curved gaps against wall ends).
        Top 2.74 = shared structural height. */
-    box(g,w*0.88,2.6,d*0.88,0xf3e8cd,0,1.3,0,{round:0.03,rough:0.85});
-    box(g,w,0.16,d,0x8fd0b2,0,2.66,0,{round:0.02,rough:0.8});
-    box(g,w,0.18,d,0xb08968,0,0.09,0,{round:0.02,rough:0.8});
+    box(g,w*0.88,2.6,d*0.88,STYLE.warmWhite,0,1.3,0,
+      {round:0.03,rough:0.85});
+    box(g,w,0.16,d,STYLE.alu,0,2.66,0,
+      {round:0.02,metal:0.35,rough:0.35});
+    box(g,w,0.16,d,STYLE.skirting,0,0.08,0,
+      {round:0.02,metal:0.3,rough:0.7});
   }else if(item.kind==='stairs'){
     var nSt=Math.max(4,Math.round(d/0.42));
     for(var sti=0;sti<nSt;sti++)
@@ -4606,11 +4762,10 @@ function bmBuildAdded(item,opts){
       box(g,w/cnx-0.035,0.052,d/cnz-0.035,((cx2+cz2)%2)?0xc6c9cb:0xadb1b4,
         -w/2+w*(cx2+0.5)/cnx,0.028,-d/2+d*(cz2+0.5)/cnz,{cast:false,rough:0.9});
   }else if(item.kind==='floor_carpet'){
-    box(g,w,0.045,d,0x7a9cc4,0,0.025,0,{cast:false,rough:0.98});
-    var kpn=Math.max(1,Math.round(d/0.5));
-    for(var kpi=0;kpi<kpn;kpi++)
-      box(g,w-0.02,0.052,d/kpn-0.035,kpi%2?0x86a9cf:0x6f93bd,
-        0,0.028,-d/2+d*(kpi+0.5)/kpn,{cast:false,rough:0.98});
+    /* Grey carpet tiles (office style): merged vertex-colour
+       geometry, fine seams, subtle tone alternation and a rare
+       teal accent tile — instanced by floorBatches. */
+    g.add(floorMeshFor(THREE,item));
   }else if(item.kind==='rug'){
     box(g,w,0.035,d,0xf2c4a0,0,0.02,0,{cast:false,rough:0.95});
     box(g,Math.max(0.2,w-0.5),0.04,Math.max(0.2,d-0.5),0xfbe3cb,0,0.025,0,
@@ -4800,20 +4955,31 @@ function doorSyncFromLayout(){
     visibleBuiltin.push({bd:bd,idx:idx,exist:exist});
   });
   if(visibleBuiltin.length){
-    visibleBuiltin.forEach(function(v){v.bd.pivot.rotation.y=v.bd.closed;});
+    /* double glass leaves rest closed inside their post-to-post
+       container; reset both pivots before measuring hinge points */
+    visibleBuiltin.forEach(function(v){
+      v.bd.pivot.rotation.y=v.bd.closed;
+      (v.bd.leaves||[]).forEach(function(L){L.pivot.rotation.y=0;});
+    });
     office.updateMatrixWorld(true);
     visibleBuiltin.forEach(function(v){
-      var hp=new THREE.Vector3(),tp=new THREE.Vector3();
+      var hp=new THREE.Vector3(),ep=new THREE.Vector3();
       v.bd.pivot.getWorldPosition(hp);
-      v.bd.handle.getWorldPosition(tp);
-      var dx=tp.x-hp.x,dz=tp.z-hp.z,dist=Math.hypot(dx,dz);
-      if(dist<0.1)return;
-      var u={x:dx/dist,z:dz/dist},leafW=dist+0.18;
+      ep.copy(new THREE.Vector3(v.bd.len,0,0));
+      v.bd.pivot.localToWorld(ep);
+      var dx=ep.x-hp.x,dz=ep.z-hp.z,span=Math.hypot(dx,dz);
+      if(span<0.1)return;
+      var u={x:dx/span,z:dz/span};
+      var scale=span/v.bd.len;
       doors.push({id:'builtin:'+v.exist+':'+v.idx,build:false,pair:null,
-        centre:{x:hp.x+u.x*leafW/2,z:hp.z+u.z*leafW/2},
-        u:u,n:{x:-u.z,z:u.x},span:leafW,handleAlong:leafW/2-0.18,
-        leaves:[{pivot:v.bd.pivot,closed:v.bd.closed,dirSign:1,
-          hinge:{x:hp.x,z:hp.z},leafW:leafW}]});
+        centre:{x:hp.x+u.x*span/2,z:hp.z+u.z*span/2},
+        u:u,n:{x:-u.z,z:u.x},span:span,handleAlong:0,
+        leaves:(v.bd.leaves||[]).map(function(L){
+          var lp=new THREE.Vector3();
+          L.pivot.getWorldPosition(lp);
+          return{pivot:L.pivot,closed:0,dirSign:L.dir,
+            hinge:{x:lp.x,z:lp.z},leafW:L.leafW*scale};
+        })});
     });
   }
   var groups={},list=[];
@@ -5389,7 +5555,7 @@ var _propM=new THREE.Matrix4(),_propQ=new THREE.Quaternion(),
 function bmSyncPropBatches(){
   var byAsset={};
   bmItems.forEach(function(item){
-    if(item.hidden||item.exist||!BM_DESK_PROP[item.kind])return;
+    if(item.hidden||item.exist||(!BM_DESK_PROP[item.kind]&&item.kind!=='pc_desk'&&item.kind!=='plant'))return;
     var m=library.meshFor(item);
     if(!m)return;
     (byAsset[m.id]=byAsset[m.id]||{mesh:m,items:[]}).items.push(item);
@@ -5432,7 +5598,7 @@ function bmSyncPropBatches(){
 window.__officePropDebug=function(){
   return{batches:propBatchStats.batches,
     instances:propBatchStats.instances,variant:library.variant,
-    items:bmItems.filter(function(i){return BM_DESK_PROP[i.kind]&&!i.hidden;})
+    items:bmItems.filter(function(i){return (BM_DESK_PROP[i.kind]||i.kind==='pc_desk'||i.kind==='plant')&&!i.hidden;})
       .map(function(i){return{id:i.id,kind:i.kind,x:i.x,z:i.z,rot:i.rot,
         y:bmItemY(i),surface:bmSurfaceY(i),asset:library.key(i)};})};
 };
@@ -5817,6 +5983,34 @@ bmHud.innerHTML=
   +'</div>'
   +'</div>';
 document.body.appendChild(bmHud);
+/* The build HUD sits on <body>, outside .hatch-space-root, so the
+   shell's --bottom-padding (tab-bar/dock clearance) set on that
+   root never inherits here — copy it across, and again on
+   resize/rotate, so the catalogue bottom offset in office.css
+   (6px + max(safe-area, --bottom-padding) on phones) sits just
+   above the bottom dock instead of sliding under it — and
+   貼近底部 when no dock is showing, since the shell's variable
+   already carries the exact clearance (no hard floor: the old
+   96px floor floated the sheet 102px up, Leo 2026-12-31). */
+function bmSyncBottomPadding(){
+  var root=document.querySelector('.hatch-space-root');
+  if(!root)return;
+  var bp=getComputedStyle(root)
+    .getPropertyValue('--bottom-padding').trim();
+  if(bp)bmHud.style.setProperty('--bottom-padding',bp);
+}
+bmSyncBottomPadding();
+window.addEventListener('resize',bmSyncBottomPadding);
+window.addEventListener('orientationchange',bmSyncBottomPadding);
+/* The dock can show/hide without a resize (shell toggles the
+   variable on the root): follow root style/class changes so the
+   catalogue re-anchors instead of keeping a stale clearance. */
+(function(){
+  var root=document.querySelector('.hatch-space-root');
+  if(root&&window.MutationObserver)
+    new MutationObserver(bmSyncBottomPadding)
+      .observe(root,{attributes:true,attributeFilter:['style','class']});
+})();
 var bmSelEl=bmHud.querySelector('#bmSel'),
     bmSaveLineEl=bmHud.querySelector('#bmSaveLine');
 /* Mobile sliding build components (2026-12-29): the catalogue is a
@@ -6228,7 +6422,7 @@ function bmItemThumbnail(kind){
         new THREE.MeshStandardMaterial({color:0xf3e8cd,roughness:0.95}));
       bmThumbGround.rotation.x=-Math.PI/2;bmThumbGround.position.y=-0.012;
       bmThumbScene.add(bmThumbGround);
-      bmThumbCam=new THREE.PerspectiveCamera(38,192/160,0.1,60);
+      bmThumbCam=new THREE.PerspectiveCamera(38,192/160,0.05,60);
     }
     var spec=BM_KINDS[kind];
     var mesh=bmBuildAdded({id:'thumb-'+kind,kind:kind,label:spec.label,
@@ -6239,41 +6433,59 @@ function bmItemThumbnail(kind){
     var bb=new THREE.Box3().setFromObject(mesh);
     var size=new THREE.Vector3(),center=new THREE.Vector3();
     bb.getSize(size);bb.getCenter(center);
-    var radius=Math.max(size.x,size.y,size.z,0.6);
-    bmThumbGround.scale.setScalar(Math.max(size.x,size.z)*0.72+0.35);
-    var dist=radius*2.35+1.1;
+    /* Bounding-sphere fit (2026-12-31 mobile catalogue round): the
+       old radius*2.35+1.1 framing left small pieces (desk-nook
+       props, cups, clocks) tiny in the middle of the card. Fit the
+       piece's bounding sphere to the vertical FOV with a 5% margin
+       so every kind fills its preview; the sphere bound means no
+       kind is cropped at this camera angle. */
+    var radius=Math.max(0.5*Math.sqrt(size.x*size.x+size.y*size.y
+      +size.z*size.z),0.09);
+    bmThumbGround.scale.setScalar(Math.max(size.x,size.z)*0.62+0.12);
+    var dist=radius/Math.sin(19*Math.PI/180)*1.05/1.13;
     bmThumbCam.position.set(center.x+dist*0.52,center.y+dist*0.55,
       center.z+dist*0.85);
     bmThumbCam.lookAt(center.x,center.y*0.92,center.z);
     bmThumbRenderer.render(bmThumbScene,bmThumbCam);
     var url=bmThumbRenderer.domElement.toDataURL('image/png');
     bmThumbScene.remove(mesh);
-    mesh.traverse(function(n){if(n.geometry)n.geometry.dispose();});
+    mesh.traverse(function(n){
+      if(n.geometry&&!(n.geometry.userData
+        &&n.geometry.userData.officeShared))n.geometry.dispose();
+    });
     bmThumbCache[kind]=url;
     return url;
   }catch(e){return '';}
 }
 var bmThumbsQueued=false;
 function bmEnsureThumbs(){
-  /* one thumbnail per tick so entering build mode never freezes */
+  /* one thumbnail per tick so entering build mode never freezes.
+     A kind whose render throws is retried once at the end of the
+     queue (a transient WebGL hiccup must not leave a permanently
+     blank card); kinds still missing after that stay uncached and
+     are named by __officeCatalogThumbs().missing. */
   if(bmThumbsQueued)return Object.keys(bmThumbCache).length;
   var pending=Object.keys(BM_KINDS).filter(function(k){
     return !bmThumbCache[k];});
   if(!pending.length)return Object.keys(bmThumbCache).length;
   bmThumbsQueued=true;
+  var attempts={};
   (function next(){
     var kind=pending.shift();
     if(!kind){bmThumbsQueued=false;return;}
     var url=bmItemThumbnail(kind);
     if(url)bmCatalogEl.querySelectorAll('img[data-thumb="'+kind+'"]')
       .forEach(function(img){img.src=url;img.style.display='';});
+    else if(!attempts[kind]){attempts[kind]=1;pending.push(kind);}
     setTimeout(next,0);
   })();
   return Object.keys(bmThumbCache).length;
 }
 window.__officeCatalogThumbs=function(){
-  return{count:Object.keys(bmThumbCache).length,tab:bmTab,
-    cards:bmCards.length};
+  var kinds=Object.keys(BM_KINDS);
+  return{count:Object.keys(bmThumbCache).length,total:kinds.length,
+    missing:kinds.filter(function(k){return !bmThumbCache[k];}),
+    queued:bmThumbsQueued,tab:bmTab,cards:bmCards.length};
 };
 function bmSelected(){
   return bmItems.find(function(i){return i.id===bmSelectedId;})||null;
@@ -8128,7 +8340,18 @@ function bmSetOpen(open){
   bmGhostDrag=null;controls.enabled=true; /* never carry a stuck
      piece/ghost drag (or disabled camera) across a mode switch */
   document.body.classList.remove('bm-dragging');
-  bmCatSetOpen(false);bmSelCollapsed=false;
+  /* Phone catalogue defaults OPEN on entering build mode (owner
+     complaint via CEO, 2026-12-31: 目錄預設打開) — expanded grid
+     where the 30dvh portrait budget fits a full card row
+     (innerHeight>=740), otherwise the half-open full row so no
+     card is cut by the drawer edge on short phones. Drag/tap the
+     handle to collapse. Desktop/tablet keep the side catalogue
+     exactly as before; exiting always collapses. */
+  if(open&&bmIsPhone())
+    bmSheetSet(innerWidth>innerHeight||innerHeight>=740
+      ?'expanded':'half');
+  else bmCatSetOpen(false);
+  bmSelCollapsed=false;
   document.body.classList.toggle('building',open);
   bmApplyMouseButtons();
   bmGridGroup.visible=open;bmHitGroup.visible=open;
@@ -11115,7 +11338,7 @@ function animate(now){
     if(camAnim){
       if(camAnim.follow){
         var fp0=charGroup(camAnim.follow).position;
-        camAnim.toP.set(fp0.x+2.6,5.4,fp0.z-7.8);
+        camAnim.toP.set(fp0.x+3.1,5.6,fp0.z+7.6);
         camAnim.toT.set(fp0.x,1.1,fp0.z);
       }
       camAnim.t+=dt/1.15;

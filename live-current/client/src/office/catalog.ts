@@ -7,7 +7,7 @@
 // changing it here requires the matching server BM_CATALOG_SIZE edit
 // plus a consistency-check run, or the two sides drift.
 //
-// Contract kept by scripts/check-catalog-consistency.mjs: the 68
+// Contract kept by scripts/check-catalog-consistency.mjs: the 69
 // kind ids (in order), categories and w/d footprints must match the
 // server enum / BM_CATALOG / BM_CATALOG_SIZE size lock in
 // server/src/actions.ts and the bmBuildAdded builders in scene.ts.
@@ -56,6 +56,7 @@ export const BM_KINDS: Record<string, BuildKindSpec> = {
   desk:{label:'書枱',w:2,d:1,cat:'辦公'},
   chair:{label:'椅',w:1,d:1,cat:'辦公'},
   workstation:{label:'工作站',w:2,d:1,cat:'辦公'},
+  pc_desk:{label:'電腦辦公枱',w:2,d:1,cat:'辦公'},
   reception_counter:{label:'接待櫃枱',w:2.5,d:1,cat:'辦公'},
   task_board:{label:'任務板',w:2,d:0.5,cat:'辦公'},
   whiteboard:{label:'白板',w:2,d:0.5,cat:'辦公'},
@@ -88,7 +89,7 @@ export const BM_KINDS: Record<string, BuildKindSpec> = {
   cherry_tree:{label:'櫻花樹',w:2.5,d:2.5,cat:'戶外'},
   flowerbed:{label:'花圃',w:2,d:1,cat:'戶外'},
   tree:{label:'樹',w:2.5,d:2.5,cat:'戶外'},
-  plant:{label:'植物',w:1,d:1,cat:'戶外'},
+  plant:{label:'落地盆景',w:1,d:1,cat:'戶外'},
   rug:{label:'地氈',w:2.5,d:2,cat:'佈置'},
   lamp:{label:'燈',w:1,d:1,cat:'佈置'},
   pendant_light:{label:'吊燈',w:1,d:1,cat:'佈置'},
@@ -133,4 +134,4 @@ export const BM_FLOOR_REQ: Record<string, 1> ={wall:1,doorwall:1,glasswall:1,doo
   sink:1,toilet:1,bathtub:1,aquarium:1,fireplace:1,vending:1,
   pooltable:1,printer:1,screen:1,telescope:1,reception_counter:1,cat_chair:1,
   task_board:1,coffee_machine:1,microwave:1,water_dispenser:1,
-  snack_rack:1,pendant_light:1,workstation:1};
+  snack_rack:1,pendant_light:1,workstation:1,pc_desk:1};

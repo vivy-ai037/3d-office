@@ -104,7 +104,7 @@ const world=new Function('bmItems','bmGroundY','BM_DESK_PROP',`
   {nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1})
 const prop=(x,z)=>({id:'p',kind:'nook_lamp',x,z,w:0.5,d:0.5,rot:0,exist:null,hidden:false})
 ok(world.bmItemY(prop(0.25,0))===0.87,'prop on 書枱 sits at 0.87m desktop')
-ok(world.bmItemY(prop(5.25,0))===0.87,'prop on 電腦枱/workstation sits at 0.87m')
+ok(world.bmItemY(prop(5.25,0))===0.64,'prop on workstation sits at 0.64m GLB desktop')
 ok(world.bmItemY(prop(-5,0))===1.04,'prop on 櫃枱 sits at 1.04m counter top')
 ok(world.bmItemY(prop(0,5))===0.845,'prop on 枱 sits at 0.845m table top')
 ok(world.bmItemY(prop(5,5))===2.0,'prop on 書架 top sits at 2.0m')

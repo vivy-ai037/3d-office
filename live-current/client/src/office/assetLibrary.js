@@ -3,14 +3,21 @@
 // when placed — they are catalogue pieces in their own right, not an
 // optional reskin — and render through one InstancedMesh per kind
 // (scene.ts owns the batching; meshFor() hands it the shared
-// geometry/material). Chair/sofa/table reskins stay behind the
-// 模型及效能 toggle. Every model is fetched once through Muse
+// geometry/material). Chair/workstation GLBs (always:true, Leo
+// 2026-12-31) replaced the old procedural looks outright: they load
+// without the toggle and render as per-item clones so the seat
+// pull/flip animation still moves the chair group. Sofa/table
+// reskins stay behind the 模型及效能 toggle. Every model is fetched once through Muse
 // Actions, SHA-256 verified, parsed once and cached by asset id, so
 // repeats and variant switches never refetch a model already held.
 export function assetFits(asset,item,variant){
+  // Chair colourway: meeting / explicitly black chairs take the
+  // black GLB, every other chair the teal one (same kind, same
+  // locked 1x1 footprint, saved layout untouched).
+  const blackChair=item.kind==='chair'&&/會議|黑|black/i.test(item.label||'')
   return !item.exist && asset.kind===item.kind &&
     Math.abs(asset.w-item.w)<.0001 && Math.abs(asset.d-item.d)<.0001 &&
-    !(item.kind==='chair'&&/會議/.test(item.label||'')) &&
+    (!asset.color || asset.color===(blackChair?'black':'teal')) &&
     (!asset.variant || !variant || asset.variant===variant)
 }
 export function assetLibrary(T,api,decode,onChange){
@@ -48,16 +55,16 @@ export function assetLibrary(T,api,decode,onChange){
   }
   function match(item){return catalogue.find(a=>assetFits(a,item,variant))}
   // A piece uses its GLB when the reskin toggle is on, or always for
-  // instanced desk-nook props.
+  // instanced desk-nook props and always:true chair/workstation GLBs.
   function active(item){
     const a=match(item)
-    return a&&(enabled||a.instanced)?a:null
+    return a&&(enabled||a.instanced||a.always)?a:null
   }
   async function ensureCatalogue(){
     if(!catalogue.length)catalogue=(await api.listOfficeAssets({})).assets
   }
   async function loadNeeded(items,token){
-    const needed=catalogue.filter(a=>(enabled||a.instanced)&&
+    const needed=catalogue.filter(a=>(enabled||a.instanced||a.always)&&
       items.some(i=>!i.hidden&&assetFits(a,i,variant)))
     const results=await Promise.allSettled(needed.map(a=>load(a).catch(e=>{failed.add(a.id);throw e})))
     if(token!==generation)return {cancelled:true}
@@ -110,7 +117,7 @@ export function assetLibrary(T,api,decode,onChange){
       // While the other variant is still loading, keep showing the
       // cached one rather than flashing the procedural fallback.
       if(!cache.has(a.id))
-        a=catalogue.find(x=>x.instanced&&x.kind===item.kind&&cache.has(x.id))||a
+        a=catalogue.find(x=>x.instanced&&assetFits(x,item,null)&&cache.has(x.id))||a
       if(!cache.has(a.id))return null
       let found=null
       cache.get(a.id).traverse(n=>{if(!found&&n.isMesh)found=n})
@@ -121,7 +128,7 @@ export function assetLibrary(T,api,decode,onChange){
       const start=async()=>{
         try{await ensureCatalogue()}catch{return}
         for(const a of catalogue){
-          if(!(enabled||a.instanced))continue
+          if(!(enabled||a.instanced||a.always))continue
           if(cache.has(a.id)||pending.has(a.id)||!items.some(i=>!i.hidden&&assetFits(a,i,variant)))continue
           // Retry only on another explicit enable/variant switch after a failure.
           if(failed.has(a.id))continue

@@ -17,11 +17,15 @@ for(const a of C){
  assert(j.materials.every(m=>m.pbrMetallicRoughness.baseColorFactor||
    j.meshes.every(mesh=>mesh.primitives.every(pr=>pr.attributes.COLOR_0!==undefined))))
  assert(j.accessors.every(a=>a.count>0))
- assert(assetFits(a,{kind:a.kind,w:a.w,d:a.d}))
+ assert(assetFits(a,{kind:a.kind,w:a.w,d:a.d,label:a.color==='black'?'會議椅':'椅'},a.variant))
  assert(!assetFits(a,{kind:a.kind,w:a.w+.5,d:a.d}))
  assert(!assetFits(a,{kind:a.kind,w:a.w,d:a.d,exist:'old'}))
 }
-assert(!assetFits(C[0],{kind:'chair',w:1,d:1,label:'會議椅'}))
+const teal=C.find(a=>a.id==='office-chair-teal'),black=C.find(a=>a.id==='office-chair-black')
+assert(assetFits(teal,{kind:'chair',w:1,d:1,label:'CEO主椅'},'standard'))
+assert(!assetFits(teal,{kind:'chair',w:1,d:1,label:'會議椅'},'standard'))
+assert(assetFits(black,{kind:'chair',w:1,d:1,label:'會議椅'},'standard'))
+assert(!C.some(a=>a.id==='chair-teal'))
 const office=new T.Group(),items=[],groups={}
 const batch=floorBatches(T,office,k=>k==='floor')
 const mat=new T.MeshStandardMaterial({color:0xabcdef})
@@ -43,7 +47,7 @@ let requests=0
 class Loader{async parseAsync(){const scene=new T.Group();const mesh=new T.Mesh(new T.BoxGeometry(.5,.5,.5),mat);mesh.position.y=.25;scene.add(mesh);return {scene,animations:[]}}}
 const cat={...C[0],bytes:3,sha256:createHash('sha256').update(new Uint8Array([1,2,3])).digest('hex')}
 const library=assetLibrary({...T,GLTFLoader:Loader},{listOfficeAssets:async()=>({assets:[cat]}),getOfficeAsset:async()=>{requests++;return {bytes:3,chunk:'fixture'}}},async()=>new Uint8Array([1,2,3]).buffer,()=>{})
-const chair={kind:'chair',w:1,d:1}
+const chair={kind:'sofa',w:2.5,d:1,label:'梳化'}
 assert.equal(library.model(chair),null)
 assert.equal((await library.setEnabled(true,[chair,chair])).loaded,1)
 const first=library.model(chair),second=library.model(chair)
