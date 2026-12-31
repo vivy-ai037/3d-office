@@ -1,0 +1,87 @@
+--- a/client/src/office/scene.ts
++++ b/client/src/office/scene.ts
+@@ -1393,11 +1393,12 @@
+ /* Near-wall fade (owner approved 2026-12-30; deepened same day
+    after the owner screenshot "透明咗但仲係睇唔到隻人"): only
+    building shell pieces on the camera side of the orbit target
+-   fade, now to near-invisible so characters behind them read
+-   clearly, not as silhouettes — solid wall/pillar/door leaf ->
+-   opacity 0.05 (was 0.22, and stacked layers compounded it),
+-   glass -> base x 0.09 (room glass 0.16 -> 0.0144, outer glass
+-   0.13 -> 0.0117). Walls, glass, doorwalls, wall pillars and
++   fade by camera distance (Leo 2026-12-31: near 20%, mid 50%,
++   far 100% opacity) so zooming in opens the shell up and
++   zooming out restores the solid building. Solid wall/pillar/
++   door leaf -> distance opacity below; glass scales toward
++   base x 0.09 at the near anchor. Walls, glass, doorwalls,
++   wall pillars and
+    door leaves all register — the saved building is mostly
+    glasswall + 44 pillars, so leaving pillars/doors solid made
+    the fade read as "not in Live" (CEO report 2026-12-30).
+@@ -1415,9 +1416,22 @@
+    Materials are cloned per unit at registration
+    (frameMat/roomGlassMat are shared, so fading a shared
+    material would fade every wall at once).
+-   scripts/check-near-wall.mjs runs this exact code headless. */
+-var NEAR_WALL_MIN=0.05;
++   scripts/check-near-wall-distance.mjs checks the anchors. */
++var NEAR_WALL_MIN=0.20; /* near-anchor opacity (20%) */
+ var NEAR_GLASS_MIN=0.09; /* glass factor at full fade (see above) */
++/* Camera-distance opacity anchors (Leo 2026-12-31): near <=12m
++   -> 20%, mid 20m (around the reference panorama) -> 50%,
++   far >=32m -> 100%. Smoothstep between anchors, no steps. */
++function nearWallDistanceOpacity(dist){
++  function seg(a,b,oa,ob){
++    var t=Math.max(0,Math.min(1,(dist-a)/(b-a)));
++    t=t*t*(3-2*t);return oa+(ob-oa)*t;
++  }
++  if(dist<=12)return 0.20;
++  if(dist<20)return seg(12,20,0.20,0.50);
++  if(dist<32)return seg(20,32,0.50,1.00);
++  return 1.00;
++}
+ var nearWallUnits=[]; /* {group,root,id,cur,mats:[{mesh,mat,baseOp,baseTr,baseDw,baseCast}]} */
+ var nearWallTmp=new THREE.Vector3();
+ function nearWallRegister(group,root,id){
+@@ -1457,6 +1471,8 @@
+       oz=camera.position.z-controls.target.z;
+   var olen=Math.hypot(ox,oz);if(olen<0.001)return;
+   ox/=olen;oz/=olen;
++  var distOpacity=nearWallDistanceOpacity(
++    camera.position.distanceTo(controls.target));
+   var k=Math.min(1,dt*6);
+   nearWallUnits.forEach(function(u){
+     u.group.getWorldPosition(nearWallTmp);
+@@ -1465,7 +1481,7 @@
+     /* solid at <=1m toward camera, fully faded at >=5m */
+     var t=Math.max(0,Math.min(1,(signed-1)/4));
+     t=t*t*(3-2*t);
+-    var target=1-(1-NEAR_WALL_MIN)*t;
++    var target=1-(1-distOpacity)*t;
+     if(typeof bmTopDown!=='undefined'&&bmTopDown)target=1;
+     if(typeof bmOpen!=='undefined'&&bmOpen
+       &&typeof bmSelectedId!=='undefined'&&bmSelectedId
+@@ -1475,9 +1491,9 @@
+     if(Math.abs(target-u.cur)<0.002)u.cur=target;
+     var faded=u.cur<0.999;
+     /* glass panes (already transparent, base opacity well under
+-       0.5) scale by their own factor so they land at ~0.01-0.02
+-       while solid pieces land at NEAR_WALL_MIN */
+-    var fadeT=(1-u.cur)/(1-NEAR_WALL_MIN);
++       0.5) follow the same distance curve proportionally:
++       near anchor -> NEAR_GLASS_MIN, far -> authored opacity */
++    var fadeT=Math.max(0,Math.min(1,(1-u.cur)/(1-NEAR_WALL_MIN)));
+     var glassCur=1-(1-NEAR_GLASS_MIN)*fadeT;
+     u.mats.forEach(function(m){
+       if(faded){
+@@ -1497,6 +1513,10 @@
+   return{units:nearWallUnits.length,
+     faded:nearWallUnits.filter(function(u){return u.cur<0.999;}).length,
+     min:NEAR_WALL_MIN,glassMin:NEAR_GLASS_MIN,
++    cameraDistance:Math.round(
++      camera.position.distanceTo(controls.target)*100)/100,
++    distanceOpacity:nearWallDistanceOpacity(
++      camera.position.distanceTo(controls.target)),
+     sample:nearWallUnits.slice(0,400).map(function(u){
+       u.group.getWorldPosition(nearWallTmp);
+       return{id:u.id,ownerId:u.ownerId||null,

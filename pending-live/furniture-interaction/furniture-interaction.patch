@@ -1,0 +1,1279 @@
+diff --git a/client/src/office/furniture-interaction.ts b/client/src/office/furniture-interaction.ts
+new file mode 100644
+index 0000000..6ff099c
+--- /dev/null
++++ b/client/src/office/furniture-interaction.ts
+@@ -0,0 +1,200 @@
++// Pure furniture-interaction rules for the 3D Office (Leo
++// 2026-12-31: non-build-mode furniture click interaction + chair
++// ownership popup). No engine, Three.js or DOM imports — scene.ts
++// owns raycast, the bottom card, lamps/doors and the command path;
++// this file decides what a clicked piece offers, who may use it
++// (and the grey-out reason when not), and the lamp manual-override
++// state machine. Deterministically checked by
++// scripts/check-furniture-interaction.mjs.
++import {
++  isSeatKind, seatSlotCount, seatOwnerOf, seatZoneOwner,
++  playerSeatOwner, seatOwnerLabel, type SeatItemLike,
++} from "./seats";
++
++export type FiWho = "ceo" | "coo" | "vivy";
++export const FI_PEOPLE: { who: FiWho; label: string }[] = [
++  { who: "ceo", label: "CEO" },
++  { who: "coo", label: "COO" },
++  { who: "vivy", label: "Vivy" },
++];
++
++export type FiGroup =
++  | "seat" | "work" | "use" | "view" | "toilet" | "lamp" | "door";
++
++export interface FiAction {
++  group: FiGroup;
++  /** Verb for the call buttons: 叫 CEO 坐 / 去用 / 去睇 … */
++  verb: string;
++}
++
++/* Kind -> interaction group. Seat/work/use/view reuse the existing
++   autonomous spot machinery (spotForItem + reserve + command
++   arrive); lamp/door are manual toggles. Kinds not listed (walls,
++   floors, decor, nook props…) open no card. nook_lamp is absent on
++   purpose: it renders as an InstancedMesh GLB with no registered
++   lamp fixture, so a toggle would do nothing — deferred, see the
++   pending-live README. */
++const FI_KINDS: Record<string, FiAction> = {
++  chair: { group: "seat", verb: "坐" },
++  cat_chair: { group: "seat", verb: "坐" },
++  armchair: { group: "seat", verb: "坐" },
++  sofa: { group: "seat", verb: "坐" },
++  bench: { group: "seat", verb: "坐" },
++  bed: { group: "seat", verb: "坐" },
++  smallbed: { group: "seat", verb: "坐" },
++  desk: { group: "work", verb: "去做嘢" },
++  workstation: { group: "work", verb: "去做嘢" },
++  pc_desk: { group: "work", verb: "去做嘢" },
++  table: { group: "work", verb: "去坐" },
++  fridge: { group: "use", verb: "去用" },
++  coffee_machine: { group: "use", verb: "去用" },
++  water_dispenser: { group: "use", verb: "去用" },
++  vending: { group: "use", verb: "去用" },
++  microwave: { group: "use", verb: "去用" },
++  counter: { group: "use", verb: "去用" },
++  reception_counter: { group: "use", verb: "去用" },
++  printer: { group: "use", verb: "去用" },
++  snack_rack: { group: "use", verb: "去用" },
++  pooltable: { group: "use", verb: "去玩" },
++  fountain: { group: "view", verb: "去睇" },
++  telescope: { group: "view", verb: "去睇" },
++  tv: { group: "view", verb: "去睇" },
++  whiteboard: { group: "view", verb: "去睇" },
++  bookshelf: { group: "view", verb: "去睇" },
++  piano: { group: "view", verb: "去彈" },
++  aquarium: { group: "view", verb: "去睇" },
++  fireplace: { group: "view", verb: "去睇" },
++  task_board: { group: "view", verb: "去睇" },
++  toilet: { group: "toilet", verb: "去用" },
++  sink: { group: "toilet", verb: "去用" },
++  bathtub: { group: "toilet", verb: "去用" },
++  lamp: { group: "lamp", verb: "" },
++  pendant_light: { group: "lamp", verb: "" },
++  door: { group: "door", verb: "" },
++};
++
++export function classifyInteraction(
++  item: { kind: string },
++): FiAction | null {
++  return FI_KINDS[item.kind] ?? null;
++}
++
++/** Gender routing for toilet pieces: only a gendered label
++ *  restricts (女廁/男廁…); an unlabelled toilet/sink/bath is open
++ *  to everyone. Vivy is female, CEO/COO male. */
++export function toiletGender(
++  item: { kind: string; label?: string | null },
++): "female" | "male" | null {
++  if (item.kind !== "toilet" && item.kind !== "sink"
++    && item.kind !== "bathtub") return null;
++  const label = item.label || "";
++  if (/女|female|women/i.test(label)) return "female";
++  if (/男|male|men/i.test(label)) return "male";
++  return null;
++}
++
++export interface FiEligibility {
++  ok: boolean;
++  /** Grey-out reason in words; empty when ok. */
++  reason: string;
++}
++
++/** May `who` be called to this piece right now? Exclusive main
++ *  chair / private zone, a fully locked seat, and gendered toilets
++ *  grey out with the reason. `locks` is the page seat-lock map
++ *  (seatKey -> who); a seat locked by `who` themself stays ok. */
++export function interactionEligibility(
++  who: FiWho,
++  item: SeatItemLike,
++  items: readonly SeatItemLike[],
++  locks: Record<string, string>,
++): FiEligibility {
++  const gender = toiletGender(item);
++  if (gender === "female" && who !== "vivy")
++    return { ok: false, reason: "女廁，Vivy 先入得" };
++  if (gender === "male" && who === "vivy")
++    return { ok: false, reason: "男廁，CEO/COO 先入得" };
++  if (isSeatKind(item.kind) && !playerSeatOwner(item)) {
++    const owner = seatOwnerOf(item, items);
++    if (owner && owner !== who)
++      return { ok: false, reason: `${seatOwnerLabel(owner)} 專屬` };
++    const zone = seatZoneOwner(item);
++    if (zone && zone !== who)
++      return { ok: false, reason: `${seatOwnerLabel(zone)} 專區` };
++  } else if (isSeatKind(item.kind)) {
++    const setting = playerSeatOwner(item);
++    if (setting && setting !== "public" && setting !== who)
++      return { ok: false, reason: `${seatOwnerLabel(setting)} 專屬` };
++  }
++  if (isSeatKind(item.kind) && item.kind !== "desk"
++    && item.kind !== "workstation") {
++    const slots = seatSlotCount(item);
++    let free = false;
++    for (let s = 0; s < slots; s++) {
++      const held = locks[`${item.id}:${s}`];
++      if (!held || held === who) { free = true; break; }
++    }
++    if (!free) return { ok: false, reason: "有人坐緊" };
++  }
++  return { ok: true, reason: "" };
++}
++
++/* ---- lamp manual override ----
++   Day/night auto level stays the default (Leo: 夜晚開燈，日抖關).
++   A manual toggle overrides until the next day/night phase switch,
++   then auto resumes. Toggling back to what auto would do clears
++   the override immediately. Phase is the auto level's side of
++   0.5, so dusk/dawn ramps count as the switch. */
++export interface LampOverride {
++  on: boolean;
++  phase: "day" | "night";
++}
++
++export function lampPhase(autoLevel: number): "day" | "night" {
++  return autoLevel > 0.5 ? "night" : "day";
++}
++
++export function lampOverrideExpired(
++  override: LampOverride,
++  autoLevel: number,
++): boolean {
++  return override.phase !== lampPhase(autoLevel);
++}
++
++/** Effective 0..1 level for one fixture. */
++export function lampEffectiveLevel(
++  autoLevel: number,
++  override: LampOverride | null | undefined,
++): number {
++  if (!override || lampOverrideExpired(override, autoLevel))
++    return autoLevel;
++  return override.on ? 1 : 0;
++}
++
++/** Toggle from the currently effective on/off state. Returns the
++ *  new override, or null when the toggle lands back on auto. */
++export function nextLampOverride(
++  effectiveOn: boolean,
++  autoLevel: number,
++): LampOverride | null {
++  const want = !effectiveOn;
++  const autoOn = lampPhase(autoLevel) === "night";
++  if (want === autoOn) return null;
++  return { on: want, phase: lampPhase(autoLevel) };
++}
++
++/* ---- door manual toggle ----
++   Manual open holds 5s then the existing closing logic takes over
++   (zone-occupied / arc-blocker safety unchanged); manual close
++   just clears the hold and asks to close — updateDoors still
++   refuses to close on someone in the doorway. */
++export const DOOR_MANUAL_HOLD_MS = 5000;
++
++export function doorManualToggle(
++  state: string,
++  now: number,
++): { action: "open" | "close"; manualUntil: number } {
++  if (state === "open" || state === "opening")
++    return { action: "close", manualUntil: 0 };
++  return { action: "open", manualUntil: now + DOOR_MANUAL_HOLD_MS };
++}
+diff --git a/client/src/office/scene.ts b/client/src/office/scene.ts
+index 302a862..051abb8 100644
+--- a/client/src/office/scene.ts
++++ b/client/src/office/scene.ts
+@@ -42,8 +42,14 @@ import { ACTOR_DEFS } from "./actors";
+ import { DEFAULT_LAYOUT_ITEMS } from "./default-layout";
+ import {
+   SEAT_KIND_SPECS, isSeatKind, seatSlotCount, seatSlotX,
+-  seatOwnerOf, seatZoneOwner, canSitOn, seatZoneName, seatScore, seatPoseFor
++  seatOwnerOf, seatZoneOwner, canSitOn, seatZoneName, seatScore, seatPoseFor,
++  playerSeatOwner, assignSeatOwner, isOwnershipKind, seatOwnerLabel
+ } from "./seats";
++import {
++  FI_PEOPLE, classifyInteraction, interactionEligibility,
++  lampEffectiveLevel, lampOverrideExpired, nextLampOverride,
++  doorManualToggle
++} from "./furniture-interaction";
+ /* Vivy's GLB arrives over the actions channel (server bundle
+    gzip+base64, one 6MB slice at 1024 textures); the client bundle
+    cannot hold it and ./assets fetches fail in the blob iframe. */
+@@ -577,6 +583,19 @@ var LAMP_POOL_N=6; /* nearest fixtures get real light; the rest glow.
+    Six keeps the fragment shader cheap on phones (and software WebGL)
+    while covering every lamp in the current scene. */
+ var lampFixtures=[],lampPool=[],lampLevel=0,lampPoolTimer=0;
++/* Manual lamp toggles (Leo 2026-12-31): itemId -> {on,phase}
++   override of the day/night auto level, expiring at the next
++   day/night phase switch (furniture-interaction.ts rules). */
++var lampOverrides={};
++function lampFixtureEffective(f){
++  return lampEffectiveLevel(lampLevel,
++    f.itemId?lampOverrides[f.itemId]:null);
++}
++function refreshLampFixtures(){
++  for(var i=0;i<lampFixtures.length;i++)
++    lampFixtureState(lampFixtures[i],lampLevel);
++  lampPoolTimer=1; /* pool reassignment on the next sky update */
++}
+ var lampVisibleCount=0,lampPoolActive=0;
+ var _lampGlowTex=null,_lampWorld=new THREE.Vector3();
+ function lampGlowTexture(){
+@@ -593,6 +612,8 @@ function lampGlowTexture(){
+   return _lampGlowTex;
+ }
+ function lampFixtureState(f,level){
++  /* per-fixture effective level: manual override beats auto */
++  level=lampEffectiveLevel(level,f.itemId?lampOverrides[f.itemId]:null);
+   if(f.bulbMat)f.bulbMat.color.copy(f.bulbOff).lerp(f.bulbOn,level);
+   if(f.shadeMat&&f.shadeMat.emissive)
+     f.shadeMat.emissiveIntensity=f.shadeEmissive*level;
+@@ -613,6 +634,7 @@ function registerLampFixture(parent,x,y,z,opts){
+   if(opts.shadeMat&&opts.shadeMat.emissive)
+     opts.shadeMat.emissive.setHex(0xffbe55);
+   var f={anchor:anchor,glow:glow,kind:opts.kind||'lamp',
++    itemId:opts.itemId||null,
+     bulbMat:opts.bulbMat||null,shadeMat:opts.shadeMat||null,
+     shadeEmissive:opts.shadeEmissive===undefined?0.85:opts.shadeEmissive,
+     bulbOff:new THREE.Color(0xd8d2c4),bulbOn:new THREE.Color(0xffe9bb),
+@@ -625,7 +647,14 @@ function registerLampFixture(parent,x,y,z,opts){
+ }
+ function setLampLevel(level){
+   level=Math.max(0,Math.min(1,level));
+-  if(Math.abs(level-lampLevel)<0.002&&lampFixtures.length)return;
++  /* manual overrides expire at the day/night phase switch */
++  var expired=false;
++  Object.keys(lampOverrides).forEach(function(id){
++    if(lampOverrideExpired(lampOverrides[id],level)){
++      delete lampOverrides[id];expired=true;
++    }
++  });
++  if(!expired&&Math.abs(level-lampLevel)<0.002&&lampFixtures.length)return;
+   lampLevel=level;
+   for(var i=0;i<lampFixtures.length;i++)
+     lampFixtureState(lampFixtures[i],level);
+@@ -664,14 +693,18 @@ function updateLampPool(){
+     visible.push(f);
+   }
+   lampVisibleCount=visible.length;
+-  visible.sort(function(a,b){return a.distSq-b.distSq;});
++  visible.forEach(function(f){f.eff=lampFixtureEffective(f);});
++  /* lit fixtures (night auto or manual-on) claim the pool before
++     dark ones, nearest first within each group */
++  visible.sort(function(a,b){
++    return ((b.eff>0.01)-(a.eff>0.01))||(a.distSq-b.distSq);});
+   lampPoolActive=0;
+   for(var k=0;k<lampPool.length;k++){
+     var light=lampPool[k],fix=visible[k];
+-    if(fix&&lampLevel>0.01){
++    if(fix&&fix.eff>0.01){
+       light.position.copy(fix.world);
+       light.distance=fix.distance;
+-      light.intensity=fix.intensity*lampLevel;
++      light.intensity=fix.intensity*fix.eff;
+       lampPoolActive++;
+     }else light.intensity=0;
+   }
+@@ -4306,7 +4339,7 @@ function bmBuildAdded(item,opts){
+       side:THREE.DoubleSide});
+     var lampBulb=sph(g,0.09,0xfff3d6,0,1.72,0,{cast:false,
+       material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
+-    if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',
++    if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',itemId:item.id,
+       bulbMat:lampBulb.material,shadeMat:shade.material,
+       shadeEmissive:0.95,intensity:20,distance:10,glowScale:1.7});
+   }else if(item.kind==='tv'){
+@@ -4709,7 +4742,7 @@ function bmBuildAdded(item,opts){
+       roughness:0.45,metalness:0.25,side:THREE.DoubleSide});
+     var pbulb=sph(g,0.1,0xffe2ae,0,2.52,0,{cast:false});
+     pbulb.material=new THREE.MeshBasicMaterial({color:0xffe2ae});
+-    if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',
++    if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',itemId:item.id,
+       bulbMat:pbulb.material,shadeMat:pshade.material,shadeEmissive:0.3,
+       intensity:26,distance:11,glowScale:1.8});
+   }else if(item.kind==='sign'){
+@@ -5018,6 +5051,7 @@ function doorSyncFromLayout(){
+         if(!grp.swingSide)grp.swingSide=1;}
+       else{grp.state='closed';grp.angle=0;grp.swingSide=0;}
+       grp.stateSince=performance.now();grp.holdSince=0;
++      grp.manualUntil=0;
+     }
+     groups[key]=grp;list.push(grp);
+     doorApplyAngle(grp);
+@@ -5310,7 +5344,8 @@ function updateDoors(dt){
+           grp.angle=DOOR_FULL;grp.state='open';grp.stateSince=now;
+         }
+       }
+-      if(!holderCount&&now-grp.stateSince>2500){
++      if(!holderCount&&now-grp.stateSince>2500
++        &&!(grp.manualUntil>now)){
+         grp.state='closing';grp.stateSince=now; /* timeout reset */
+       }
+     }else if(grp.state==='open'){
+@@ -5325,7 +5360,7 @@ function updateDoors(dt){
+       if(holderCount)grp.holdSince=0;
+       else{
+         if(!grp.holdSince)grp.holdSince=now;
+-        if(!zone&&!doorWaiterNear(grp)
++        if(!zone&&!doorWaiterNear(grp)&&!(grp.manualUntil>now)
+           &&(now-grp.holdSince>450||now-grp.stateSince>12000)){
+           grp.state='closing';grp.stateSince=now;
+         }
+@@ -6723,6 +6758,7 @@ function bmRenderSel(){
+       :'<button type="button" data-act="dup" aria-label="複製呢件物件" title="複製"><span aria-hidden="true">⧉</span><span class="bmBtnText"> 複製</span></button>')
+     +'<button type="button" data-act="del" class="bmDel" aria-label="刪除呢件物件" title="刪除"><span aria-hidden="true">🗑</span><span class="bmBtnText"> 刪除</span></button>'
+     +'</div></div>'
++    +fiOwnerRowHtml(item)
+     +'</div>'
+     +'<span class="bmReason" id="bmSelReason" role="status"></span>';
+   var nameInput=bmSelEl.querySelector('#bmName');
+@@ -6737,6 +6773,7 @@ function bmRenderSel(){
+   bmSelEl.querySelectorAll('button[data-act]').forEach(function(b){
+     b.addEventListener('click',function(){bmSelAction(b.dataset.act);});
+   });
++  fiWireOwnerRow(bmSelEl,item);
+   bmSelEl.querySelectorAll('button[data-nudge]').forEach(function(b){
+     b.addEventListener('click',function(){
+       var p=b.dataset.nudge.split(',');
+@@ -7296,6 +7333,7 @@ function bmSelAction(act){
+     var copy=bmClone([item])[0];
+     copy.id='add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999);
+     copy.exist=null;copy.hidden=false; /* duplicate is a fresh added piece */
++    delete copy.seatOwner; /* one main chair per person: copy is public */
+     var placed=false;
+     [[0.5,0.5],[-0.5,0.5],[0.5,-0.5],[-0.5,-0.5],[1,0],[-1,0],[0,1],[0,-1],
+      [1.5,0],[-1.5,0],[0,1.5],[0,-1.5],[2,0],[-2,0],[0,2],[0,-2]]
+@@ -8334,6 +8372,7 @@ function bmSetTopDown(on){
+   }
+ }
+ function bmSetOpen(open){
++  if(open)fiCloseCard();
+   bmOpen=open;
+   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!open);
+   bmKeysDown={};bmRightDown=null;bmActivePointers={};touch.reset();
+@@ -10275,12 +10314,18 @@ function usableSpots(who,filter){
+     if(item.hidden||!USABLE_KINDS[item.kind])return;
+     if(filter&&!filter(item))return;
+     /* owner-only pieces (main workstations, future team seats,
+-       private rest zones) are invisible to everyone else */
++       private rest zones) are invisible to everyone else; a player
++       seatOwner setting overrides all of it (public = anyone) */
+     if(isSeatKind(item.kind)){
+-      var ow=ownerOfCached(item);
+-      if(ow&&ow!==who)return;
+-      var zo=seatZoneOwner(item);
+-      if(zo&&zo!==who)return;
++      var setting=playerSeatOwner(item);
++      if(setting){
++        if(setting!=='public'&&setting!==who)return;
++      }else{
++        var ow=ownerOfCached(item);
++        if(ow&&ow!==who)return;
++        var zo=seatZoneOwner(item);
++        if(zo&&zo!==who)return;
++      }
+     }
+     var slots=[];
+     for(var s=0;s<seatSlotCount(item);s++)slots.push(s);
+@@ -10322,8 +10367,12 @@ function pickSpot(who,filter){
+    Never falls back to anyone else's desk or chair — with no own
+    seat in this scene the character does something else / stands. */
+ function deskSpot(who){
++  /* own chair/desk only: a player-assigned sofa is a rest seat,
++     never the work destination */
+   var own=usableSpots(who,function(i){
+-    return ownerOfCached(i)===who;});
++    return ownerOfCached(i)===who
++      &&(i.kind==='chair'||i.kind==='cat_chair'||i.kind==='armchair'
++        ||i.kind==='desk'||i.kind==='workstation');});
+   if(!own.length)return null;
+   own.sort(function(p,q){
+     var pc=(p.use==='desk'||p.use==='workstation')?1:0;
+@@ -10811,7 +10860,7 @@ function commandSpot(who,cmd){
+   if(cmd==='use')return pickSpot(who);
+   return null;
+ }
+-function executeCharCommand(who,cmd,cx,cz){
++function executeCharCommand(who,cmd,cx,cz,targetItemId){
+   var a=actorOf(who);
+   var setMode=function(m){charModes[who]=m;};
+   var setArrive=function(v){charArrives[who]=v;};
+@@ -10873,7 +10922,12 @@ function executeCharCommand(who,cmd,cx,cz){
+     return;
+   }
+   if(cmd==='coffee')showEmoji(who,'rest');
+-  var spot=commandSpot(who,cmd);
++  /* furniture card (Leo 2026-12-31): call this character to one
++     specific piece; same reserve/walk/arrive path as every other
++     command, only the spot resolution differs */
++  var spot=cmd==='use-item'&&targetItemId
++    ?itemSpotFor(who,visibleItem(targetItemId))
++    :commandSpot(who,cmd);
+   if(!spot){
+     /* destination does not exist in this scene: skip, wave, carry on */
+     setMode(null);setArrive(null);a.plan=null;
+@@ -10910,7 +10964,8 @@ function executeCharCommand(who,cmd,cx,cz){
+   setArrive({sitting:spot.sitting,atDesk:spot.atDesk,spot:spot,
+     faceYaw:spot.faceYaw,approach:spot.approach||null,
+     seatLift:spot.seatLift===undefined?null:spot.seatLift,
+-    wave:spot.use==='tv'||spot.use==='whiteboard',
++    wave:['tv','whiteboard','bookshelf','aquarium','fireplace',
++      'piano','task_board'].indexOf(spot.use)>=0,
+     use:spot.use,useLabel:spot.label,itemId:spot.itemId,
+     release:false});
+ }
+@@ -10926,6 +10981,327 @@ function handleCharCommand(who,c){
+   if(at&&Date.now()-at>(first?30000:120000))return;
+   executeCharCommand(who,c.command,c.x,c.z);
+ }
++
++/* ---------- furniture interaction card (Leo 2026-12-31) ----------
++   Non-build short-click on furniture (same 11px/600ms drag gate as
++   character clicks, so camera drags never trigger it): footprint
++   highlight + bottom card with the piece name, owner badge, three
++   call buttons (CEO/COO/Vivy, nearest first, greyed with the
++   reason when exclusive/occupied/gendered-toilet), the chair
++   ownership row, and lamp/door manual toggles. Calling someone
++   reuses executeCharCommand with a targetItemId — the same
++   reserve/walk/sit/arrive path as server commands, on this page
++   (seat locks are per-page simulation already). Ownership changes
++   outside build mode save immediately so a refresh keeps them;
++   inside build mode they mark dirty like every other edit. */
++var fiSelectedId=null,fiCardEl=null;
++var fiHighlightGroup=new THREE.Group();
++fiHighlightGroup.visible=false;scene.add(fiHighlightGroup);
++function fiEnsureStyles(){
++  if(document.getElementById('fiStyle'))return;
++  var st=document.createElement('style');st.id='fiStyle';
++  st.textContent=
++    '#fiCard{position:fixed;left:50%;transform:translateX(-50%);'
++    +'bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:60;'
++    +'width:min(430px,calc(100vw - 20px));box-sizing:border-box;'
++    +'background:rgba(255,251,243,.97);color:#2e2117;border-radius:16px;'
++    +'box-shadow:0 10px 34px rgba(46,33,23,.35);padding:12px 14px;'
++    +'font-family:'+FONT+'}'
++    +'#fiCard .fiHead{display:flex;align-items:center;gap:8px}'
++    +'#fiCard .fiName{font-size:17px;font-weight:800;flex:1;'
++    +'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
++    +'#fiCard .fiBadge{font-size:12px;font-weight:700;padding:2px 9px;'
++    +'border-radius:999px;background:#f6c453;color:#5b4300;'
++    +'white-space:nowrap}'
++    +'#fiCard .fiBadge.fiPublic{background:#d9ecdd;color:#27613a}'
++    +'#fiCard .fiClose{min-width:44px;min-height:44px;border:0;'
++    +'background:transparent;font-size:18px;cursor:pointer;color:#2e2117}'
++    +'#fiCard .fiSub{font-size:12.5px;opacity:.75;margin:2px 0 8px}'
++    +'#fiCard .fiRow{display:flex;gap:8px;flex-wrap:wrap}'
++    +'#fiCard .fiRow button,.fiOwnerRow button{flex:1;min-height:44px;'
++    +'border:2px solid #e3d5bd;border-radius:12px;background:#fff;'
++    +'font-size:14.5px;font-weight:700;cursor:pointer;color:#2e2117;'
++    +'padding:6px 8px}'
++    +'#fiCard .fiRow button:disabled{opacity:.45;cursor:default}'
++    +'#fiCard .fiRow button .fiWhy{display:block;font-size:11.5px;'
++    +'font-weight:600;opacity:.85}'
++    +'.fiOwnerRow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;'
++    +'margin-top:10px}'
++    +'.fiOwnerRow .fiOwnerLabel{font-size:12.5px;font-weight:800;'
++    +'opacity:.8;white-space:nowrap}'
++    +'.fiOwnerRow button{min-height:44px}'
++    +'.fiOwnerRow button[aria-pressed="true"]{background:#f6c453;'
++    +'border-color:#d9a521;color:#5b4300}'
++    +'#fiCard .fiNote{font-size:12.5px;margin-top:8px;opacity:.85}';
++  document.head.appendChild(st);
++}
++function fiItem(){
++  return fiSelectedId?visibleItem(fiSelectedId):null;
++}
++function fiShowHighlight(item){
++  if(typeof fiHighlightGroup==='undefined'||!fiHighlightGroup)return;
++  while(fiHighlightGroup.children.length)
++    fiHighlightGroup.remove(fiHighlightGroup.children[0]);
++  fiHighlightGroup.visible=!!item;
++  if(!item)return;
++  fiHighlightGroup.position.set(item.x,bmItemY(item),item.z);
++  fiHighlightGroup.rotation.y=(item.rot||0)*Math.PI/180;
++  var hw=item.w/2+0.06,hd=item.d/2+0.06;
++  [[item.w+0.12,0.09,0,-hd],[item.w+0.12,0.09,0,hd],
++   [0.09,item.d+0.12,-hw,0],[0.09,item.d+0.12,hw,0]]
++  .forEach(function(e){
++    var m=new THREE.Mesh(bmUnitBox,bmEdgeMat);
++    m.scale.set(e[0],0.09,e[1]);m.position.set(e[2],0.1,e[3]);
++    m.renderOrder=6;fiHighlightGroup.add(m);
++  });
++}
++function fiCloseCard(){
++  fiSelectedId=null;
++  if(fiCardEl)fiCardEl.style.display='none';
++  fiShowHighlight(null);
++}
++/* Current ownership value for the row highlight: player setting,
++   else effective owner, else public. A future-team owner highlights
++   nothing (the note says whose it is). */
++function fiOwnerValue(item){
++  var setting=playerSeatOwner(item);
++  if(setting)return setting;
++  var owner=seatOwnerOf(item,bmItems)||seatZoneOwner(item);
++  if(owner==='ceo'||owner==='coo'||owner==='vivy')return owner;
++  return owner?null:'public';
++}
++function fiOwnerRowHtml(item){
++  if(!item||!isOwnershipKind(item.kind))return '';
++  fiEnsureStyles();
++  var value=fiOwnerValue(item);
++  var btns=[['ceo','CEO'],['coo','COO'],['vivy','Vivy'],
++    ['public','公共']].map(function(o){
++    return '<button type="button" data-fi-owner="'+o[0]+'"'
++      +' aria-pressed="'+(value===o[0])+'"'
++      +' aria-label="工位歸屬：'+o[1]+'">'+o[1]+'</button>';
++  }).join('');
++  return '<div class="fiOwnerRow" role="group" aria-label="工位歸屬">'
++    +'<span class="fiOwnerLabel">工位歸屬</span>'+btns+'</div>';
++}
++function fiWireOwnerRow(root,item){
++  if(!root||!item)return;
++  root.querySelectorAll('button[data-fi-owner]').forEach(function(b){
++    b.addEventListener('click',function(){
++      fiSetOwner(item.id,b.dataset.fiOwner);
++    });
++  });
++}
++function fiSetOwner(itemId,setting){
++  var item=visibleItem(itemId);
++  if(!item||playerSeatOwner(item)===setting){fiRenderCard();return;}
++  var wasDirty=bmDirty;
++  bmPushHistory();
++  var res=assignSeatOwner(bmItems,itemId,setting);
++  if(!res)return;
++  seatMetaCache={at:0,owners:{},neighbours:{}};
++  bmMarkDirty();
++  var label=setting==='public'?'公共':seatOwnerLabel(setting);
++  var msg='工位歸屬已改做'+label;
++  if(res.demotedIds.length)
++    msg+='；'+label+' 舊主櫈已變公共';
++  /* someone sitting/reserved there keeps their seat; the new rule
++     bites at their next planning round */
++  var holder=null;
++  Object.keys(seatLocks).forEach(function(k){
++    if(k.indexOf(itemId+':')===0)holder=seatLocks[k];});
++  if(holder&&setting!=='public'&&setting!==holder)
++    msg+='；'+seatOwnerLabel(holder)+' 坐緊，起身後生效';
++  if(bmOpen){
++    bmRenderSel();
++    bmToast(msg+'（套用場景先儲存）');
++  }else if(wasDirty){
++    bmToast(msg+'；有未儲存變更，入建造模式套用場景先會存');
++  }else{
++    /* non-build: save now so refresh keeps the assignment */
++    bmToast(msg+'，儲存緊…');
++    bmSave(false);
++  }
++  fiRenderCard();
++}
++/* Spot for one specific piece: seat kinds take a free slot;
++   desk/table/workstation sit the neighbouring chair when there is
++   one (typing/meeting pose), else stand at the piece; everything
++   else stands in front of it. Null = no free seat slot. */
++function itemSpotFor(who,item){
++  if(!item)return null;
++  if(isSeatKind(item.kind)&&item.kind!=='desk'
++      &&item.kind!=='workstation'){
++    for(var s=0;s<seatSlotCount(item);s++){
++      var held=seatLocks[seatKeyOf(item,s)];
++      if(!held||held===who)return spotForItem(item,who,s);
++    }
++    return null;
++  }
++  if(item.kind==='desk'||item.kind==='workstation'
++      ||item.kind==='pc_desk'||item.kind==='table'){
++    var best=null;
++    bmItems.forEach(function(o){
++      if(o.hidden||o===item)return;
++      if(['chair','cat_chair','armchair','bench'].indexOf(o.kind)<0)return;
++      var dist=Math.hypot(o.x-item.x,o.z-item.z);
++      if(dist>1.9||!canSitOn(who,o,bmItems))return;
++      for(var s2=0;s2<seatSlotCount(o);s2++){
++        var held2=seatLocks[seatKeyOf(o,s2)];
++        if(!held2||held2===who){
++          if(!best||dist<best.dist)best={item:o,slot:s2,dist:dist};
++          break;
++        }
++      }
++    });
++    if(best){
++      var chairSpot=spotForItem(best.item,who,best.slot);
++      chairSpot.use=item.kind;chairSpot.label=item.label;
++      return chairSpot;
++    }
++    var stand=spotForItem(item,who,0);
++    stand.sitting=false;stand.atDesk=false;stand.seatPose=null;
++    stand.key=item.id+':stand';
++    return stand;
++  }
++  return spotForItem(item,who,0);
++}
++function fiCallToItem(who,item){
++  var elig=interactionEligibility(who,item,bmItems,seatLocks);
++  if(!elig.ok){bmToast(elig.reason);fiRenderCard();return;}
++  executeCharCommand(who,'use-item',null,null,item.id);
++  bmToast('叫咗 '+charName(who)+' 去「'+item.label+'」');
++  fiRenderCard(); /* locks changed: refresh grey-outs */
++}
++function fiLampOn(item){
++  var ov=lampOverrides[item.id];
++  return lampEffectiveLevel(lampLevel,ov)>0.5;
++}
++function fiToggleLamp(item){
++  var next=nextLampOverride(fiLampOn(item),lampLevel);
++  if(next)lampOverrides[item.id]=next;
++  else delete lampOverrides[item.id];
++  refreshLampFixtures();
++  bmToast(item.label+(fiLampOn(item)?' 開咗':' 關咗')
++    +(next?'（手動，日夜切換後跟返自動）':'（跟返日夜自動）'));
++  fiRenderCard();
++}
++function fiDoorGroup(item){
++  for(var i=0;i<doorGroupList.length;i++){
++    var g=doorGroupList[i];
++    if(g.id===item.id||g.id.split('+').indexOf(item.id)>=0)return g;
++  }
++  return null;
++}
++function fiToggleDoor(item){
++  var grp=fiDoorGroup(item);
++  if(!grp){bmToast('呢道門未連到門系統');return;}
++  var now=performance.now();
++  var t=doorManualToggle(grp.state,now);
++  grp.manualUntil=t.manualUntil;
++  if(t.action==='open'){
++    /* swing away from furniture when that arc is free */
++    var colliders=bmColliders();
++    grp.swingSide=!doorArcBlocked(grp,1,colliders)?1
++      :(!doorArcBlocked(grp,-1,colliders)?-1:(grp.swingSide||1));
++    grp.state='opening';grp.stateSince=now;
++    bmToast(item.label+' 開緊，5 秒後自動閂');
++  }else{
++    grp.state='closing';grp.stateSince=now;
++    bmToast(item.label+' 閂緊');
++  }
++  fiRenderCard();
++}
++function fiRenderCard(){
++  var item=fiItem();
++  if(!item||bmOpen){fiCloseCard();return;}
++  var act=classifyInteraction(item);
++  if(!act){fiCloseCard();return;}
++  fiEnsureStyles();
++  if(!fiCardEl){
++    fiCardEl=document.createElement('div');
++    fiCardEl.id='fiCard';
++    fiCardEl.setAttribute('role','dialog');
++    fiCardEl.setAttribute('aria-label','家具互動');
++    document.body.appendChild(fiCardEl);
++  }
++  fiShowHighlight(item);
++  var kindLabel=(BM_KINDS[item.kind]||{}).label||item.kind;
++  var owner=isSeatKind(item.kind)
++    ?(seatOwnerOf(item,bmItems)||seatZoneOwner(item)):null;
++  var badge=isSeatKind(item.kind)
++    ?'<span class="fiBadge'+(owner?'':' fiPublic')+'">'
++      +(owner?seatOwnerLabel(owner)+' 專屬':'公共')+'</span>':'';
++  var sub=(item.label&&item.label!==kindLabel?kindLabel:'')
++    +(playerSeatOwner(item)
++      ?((item.label&&item.label!==kindLabel)?' · ':'')+'歸屬係玩家設定'
++      :'');
++  var body='';
++  if(act.group==='lamp'){
++    var on=fiLampOn(item);
++    body='<div class="fiRow"><button type="button" data-fi-lamp="1">'
++      +(on?'關燈':'開燈')+'</button></div>'
++      +'<div class="fiNote">'+(lampOverrides[item.id]
++        ?'手動狀態，日夜切換後跟返自動'
++        :'跟日夜自動（夜晚開、日抖關）')+'</div>';
++  }else if(act.group==='door'){
++    var grp=fiDoorGroup(item);
++    var open=grp&&(grp.state==='open'||grp.state==='opening');
++    body='<div class="fiRow"><button type="button" data-fi-door="1">'
++      +(open?'關門':'開門（5 秒自動閂）')+'</button></div>';
++  }else{
++    /* all three call buttons, nearest character first */
++    var people=FI_PEOPLE.slice().sort(function(a,b){
++      var pa=actorOf(a.who).g.position,pb=actorOf(b.who).g.position;
++      return Math.hypot(pa.x-item.x,pa.z-item.z)
++        -Math.hypot(pb.x-item.x,pb.z-item.z);
++    });
++    body='<div class="fiRow">'+people.map(function(p){
++      var elig=interactionEligibility(p.who,item,bmItems,seatLocks);
++      return '<button type="button" data-fi-call="'+p.who+'"'
++        +(elig.ok?'':' disabled')
++        +' aria-label="叫 '+p.label+' '+act.verb
++        +(elig.ok?'':'（'+elig.reason+'）')+'">叫 '+p.label+' '
++        +act.verb+(elig.ok?''
++          :'<span class="fiWhy">'+elig.reason+'</span>')
++        +'</button>';
++    }).join('')+'</div>';
++  }
++  fiCardEl.innerHTML=
++    '<div class="fiHead"><span class="fiName"></span>'+badge
++    +'<button type="button" class="fiClose" data-fi-close="1"'
++    +' aria-label="關閉家具卡">✕</button></div>'
++    +'<div class="fiSub"></div>'+body+fiOwnerRowHtml(item);
++  fiCardEl.querySelector('.fiName').textContent=item.label||kindLabel;
++  fiCardEl.querySelector('.fiSub').textContent=sub;
++  fiCardEl.style.display='block';
++  fiCardEl.querySelector('[data-fi-close]')
++    .addEventListener('click',fiCloseCard);
++  fiCardEl.querySelectorAll('button[data-fi-call]').forEach(function(b){
++    b.addEventListener('click',function(){
++      var it=fiItem();if(it)fiCallToItem(b.dataset.fiCall,it);
++    });
++  });
++  var lampBtn=fiCardEl.querySelector('[data-fi-lamp]');
++  if(lampBtn)lampBtn.addEventListener('click',function(){
++    var it=fiItem();if(it)fiToggleLamp(it);});
++  var doorBtn=fiCardEl.querySelector('[data-fi-door]');
++  if(doorBtn)doorBtn.addEventListener('click',function(){
++    var it=fiItem();if(it)fiToggleDoor(it);});
++  fiWireOwnerRow(fiCardEl,item);
++}
++function fiOpenCard(item){
++  if(fiSelectedId===item.id){fiCloseCard();return;} /* tap again closes */
++  fiSelectedId=item.id;
++  fiRenderCard();
++}
++window.__officeFurnitureCard=function(){
++  var item=fiItem();
++  return{open:!!item,id:fiSelectedId,
++    kind:item?item.kind:null,
++    seatOwner:item?(item.seatOwner||null):null,
++    lampOverrides:Object.keys(lampOverrides)};
++};
++
+ function charState(who){
+   var a=actorOf(who);
+   return{mode:charModes[who],
+@@ -11097,7 +11473,8 @@ function commandArrive(who){
+   if(arrive.wave)setWave(who,2000);
+   if(arrive.use)burst(a.g.position.x,1.8,a.g.position.z,8);
+   if(['sofa','armchair','cat_chair','chair','bench','bed','smallbed',
+-      'coffee_machine'].indexOf(arrive.use)>=0)
++      'coffee_machine','fridge','vending','water_dispenser']
++      .indexOf(arrive.use)>=0)
+     showEmoji(who,'rest');
+   if(arrive.release)charModes[who]=null;
+   charArrives[who]=null;
+@@ -11183,7 +11560,9 @@ renderer.domElement.addEventListener('pointerup',function(e){
+   if(bmOpen||!downPos)return;
+   var dx=e.clientX-downPos[0],dy=e.clientY-downPos[1];
+   downPos=null;
+-  if(dx*dx+dy*dy>121||performance.now()-downTime>600)return; /* was a camera drag */
++  if(dx*dx+dy*dy>121||performance.now()-downTime>600){
++    fiCloseCard();return; /* was a camera drag: never a furniture tap */
++  }
+   var quotaWho=null,quotaDist=Infinity;
+   ['ceo','coo','vivy'].forEach(function(who){
+     var q=hudDebugState[who];
+@@ -11195,12 +11574,23 @@ renderer.domElement.addEventListener('pointerup',function(e){
+       if(d<quotaDist){quotaDist=d;quotaWho=who;}
+     }
+   });
+-  if(quotaWho){focusChar(quotaWho);return;}
++  if(quotaWho){fiCloseCard();focusChar(quotaWho);return;}
+   var rect=renderer.domElement.getBoundingClientRect();
+   pointer.set(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);
+   ray.setFromCamera(pointer,camera);
+   var hits=ray.intersectObjects(clickables,false);
+-  if(!hits.length){placeGuest(e);return;}
++  if(!hits.length){
++    /* furniture interaction (Leo 2026-12-31): same short-click gate
++       as above, build-mode pick raycast; non-interactive pieces
++       (floor/wall/decor) and blank ground close the card and keep
++       the existing guest behaviour */
++    var pk=bmPick(e);
++    if(pk&&pk.item&&classifyInteraction(pk.item)){
++      fiOpenCard(pk.item);return;
++    }
++    fiCloseCard();placeGuest(e);return;
++  }
++  fiCloseCard();
+   var action=hits[0].object.userData.action;
+   if(action==='ceo'){
+     waveUntil=performance.now()+1600;
+diff --git a/client/src/office/seats.ts b/client/src/office/seats.ts
+index ec97716..78558c8 100644
+--- a/client/src/office/seats.ts
++++ b/client/src/office/seats.ts
+@@ -19,6 +19,35 @@ export interface SeatItemLike {
+   rot?: number | null;
+   exist?: string | null;
+   hidden?: boolean;
++  /** Player-set main-chair owner (Leo 2026-12-31): 'ceo' | 'coo' |
++   *  'vivy' = that person's exclusive main chair, 'public' = player
++   *  explicitly made it public (overrides label/exist inference and
++   *  adjacency inheritance). Absent/null = unset, old inference.
++   *  Saved with the scene item; old scenes have no field. */
++  seatOwner?: SeatOwnerSetting | null;
++}
++
++export type SeatOwnerSetting = "ceo" | "coo" | "vivy" | "public";
++
++/** The player's explicit setting, or undefined when unset/invalid
++ *  (old scenes, hand-edited JSON) — inference then applies. */
++export function playerSeatOwner(
++  item: SeatItemLike,
++): SeatOwnerSetting | undefined {
++  const v = item.seatOwner;
++  return v === "ceo" || v === "coo" || v === "vivy" || v === "public"
++    ? v
++    : undefined;
++}
++
++/** Display label for an owner id (card badge / grey-out reason). */
++export function seatOwnerLabel(owner: string | null): string {
++  if (!owner) return "公共";
++  if (owner === "ceo") return "CEO";
++  if (owner === "coo") return "COO";
++  if (owner === "vivy") return "Vivy";
++  const m = /^future:[a-z]+-ai(\d+)$/.exec(owner);
++  return m ? `AI${m[1]}` : owner;
+ }
+ 
+ export type SeatStyle = "work" | "meeting" | "leisure";
+@@ -139,6 +168,12 @@ export function seatOwnerOf(
+   item: SeatItemLike,
+   items: readonly SeatItemLike[],
+ ): string | null {
++  /* Player setting wins over everything: a person setting is that
++     person's main chair even if the label says someone else, and
++     explicit 'public' beats label/exist inference, adjacency
++     inheritance and the private-zone label (see canSitOn). */
++  const setting = playerSeatOwner(item);
++  if (setting) return setting === "public" ? null : setting;
+   const named = namedSeatOwner(item);
+   if (named) return named;
+   if (!CHAIR_KINDS.has(item.kind) && !DESK_KINDS.has(item.kind)) return null;
+@@ -149,7 +184,11 @@ export function seatOwnerOf(
+       (DESK_KINDS.has(item.kind) && CHAIR_KINDS.has(other.kind));
+     if (!pair) continue;
+     if (Math.hypot(other.x - item.x, other.z - item.z) > 1.7) continue;
+-    const owner = namedSeatOwner(other);
++    /* A neighbour the player made public lends no owner; a neighbour
++       the player assigned lends that person. */
++    const otherSetting = playerSeatOwner(other);
++    if (otherSetting === "public") continue;
++    const owner = otherSetting ?? namedSeatOwner(other);
+     if (owner) return owner;
+   }
+   return null;
+@@ -173,6 +212,8 @@ export function canSitOn(
+   item: SeatItemLike,
+   items: readonly SeatItemLike[],
+ ): boolean {
++  const setting = playerSeatOwner(item);
++  if (setting) return setting === "public" || setting === who;
+   const owner = seatOwnerOf(item, items);
+   if (owner) return owner === who;
+   const zone = seatZoneOwner(item);
+@@ -222,3 +263,44 @@ export function seatPoseFor(
+   if ((item.label || "").includes("會議") || opts.nearTable) return "meeting";
+   return "leisure";
+ }
++
++/** Chair-like kinds a player can assign as a main chair. Desks keep
++ *  their inferred owner (the deskSpot pool prefers the chair), and
++ *  sofa/bench ownership is whole-item: every slot shares it. */
++export function isOwnershipKind(kind: string): boolean {
++  return isSeatKind(kind) && kind !== "desk" && kind !== "workstation";
++}
++
++/** Assign a main chair (Leo 2026-12-31): one main chair per person.
++ *  Setting a person demotes every other chair-like piece that person
++ *  effectively owned — player-set or label-inferred — to explicit
++ *  'public', so inference cannot resurrect it. Desks are untouched.
++ *  setting=null clears back to inference. Mutates items in place;
++ *  returns the demoted ids for the UI notice, or null if unknown id.
++ *  Someone sitting on a demoted/reassigned chair is not stood up:
++ *  the new rule bites at their next planning round. */
++export function assignSeatOwner(
++  items: SeatItemLike[],
++  itemId: string,
++  setting: SeatOwnerSetting | null,
++): { item: SeatItemLike; demotedIds: string[] } | null {
++  const item = items.find((i) => i.id === itemId);
++  if (!item) return null;
++  const demotedIds: string[] = [];
++  if (setting && setting !== "public") {
++    /* Resolve all owners before mutating: demoting one piece can
++       change a neighbour's inherited owner mid-scan. */
++    for (const other of items) {
++      if (other === item || other.hidden) continue;
++      if (!isOwnershipKind(other.kind)) continue;
++      if (seatOwnerOf(other, items) === setting) demotedIds.push(other.id);
++    }
++    for (const id of demotedIds) {
++      const other = items.find((i) => i.id === id);
++      if (other) other.seatOwner = "public";
++    }
++  }
++  if (setting) item.seatOwner = setting;
++  else delete item.seatOwner;
++  return { item, demotedIds };
++}
+diff --git a/scripts/check-furniture-interaction.mjs b/scripts/check-furniture-interaction.mjs
+new file mode 100644
+index 0000000..6fdbc6e
+--- /dev/null
++++ b/scripts/check-furniture-interaction.mjs
+@@ -0,0 +1,258 @@
++// Deterministic check: furniture interaction + chair ownership
++// (Leo 2026-12-31). Pure rules run for real against seats.ts and
++// furniture-interaction.ts; the server build-rule segment and the
++// client save-payload filter are extracted from source and run;
++// scene wiring is asserted as source contracts (raycast/card/DOM
++// need a real device — Leo's refresh is that test).
++// Copy to scripts/ in the Live source tree, then:
++//   bun scripts/check-furniture-interaction.mjs
++import { readFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
++import {
++  seatOwnerOf, canSitOn, assignSeatOwner, playerSeatOwner,
++  isOwnershipKind,
++} from "../client/src/office/seats.ts";
++import {
++  FI_PEOPLE, classifyInteraction, interactionEligibility,
++  toiletGender, lampEffectiveLevel, lampOverrideExpired,
++  nextLampOverride, doorManualToggle, DOOR_MANUAL_HOLD_MS,
++} from "../client/src/office/furniture-interaction.ts";
++
++const root = join(dirname(fileURLToPath(import.meta.url)), "..");
++const scene = readFileSync(join(root, "client/src/office/scene.ts"), "utf8");
++const actions = readFileSync(join(root, "server/src/actions.ts"), "utf8");
++
++let failures = 0;
++function check(name, ok, detail = "") {
++  console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
++  if (!ok) failures++;
++}
++const item = (id, kind, label, x = 0, z = 0, w = 1, d = 1, extra = {}) =>
++  ({ id, kind, label, x, z, w, d, rot: 0, exist: null, hidden: false, ...extra });
++
++// --- player setting priority (design: 玩家設定 > 推斷 > 鄰近繼承) ---
++const ceoDesk = item("d1", "desk", "CEO房枱", 0, 0, 2, 1);
++const ceoChair = item("c1", "chair", "CEO椅面向枱", 0, -1);
++const plainChair = item("c2", "chair", "會議椅", 10, 10);
++const ceoSofa = item("s1", "sofa", "CEO休息梳化", 20, 20, 2.5, 1);
++let items = [ceoDesk, ceoChair, plainChair, ceoSofa];
++
++check("old scene (no seatOwner) keeps inference",
++  seatOwnerOf(ceoChair, items) === "ceo"
++  && playerSeatOwner(ceoChair) === undefined);
++check("invalid seatOwner value is ignored (compat)",
++  playerSeatOwner({ ...plainChair, seatOwner: "boss" }) === undefined
++  && seatOwnerOf({ ...plainChair, seatOwner: "boss" }, items) === null);
++
++const assigned = { ...plainChair, seatOwner: "vivy" };
++check("player setting beats label inference",
++  seatOwnerOf({ ...ceoChair, seatOwner: "coo" }, items) === "coo"
++  && canSitOn("coo", { ...ceoChair, seatOwner: "coo" }, items)
++  && !canSitOn("ceo", { ...ceoChair, seatOwner: "coo" }, items));
++check("explicit public beats label + adjacency + private zone",
++  seatOwnerOf({ ...ceoChair, seatOwner: "public" }, items) === null
++  && canSitOn("vivy", { ...ceoChair, seatOwner: "public" }, items)
++  && canSitOn("coo", { ...ceoSofa, seatOwner: "public" }, items));
++const nearAssignedDesk = item("c3", "chair", "椅", 30, 31);
++const assignedDesk = item("d2", "desk", "枱", 30, 30, 2, 1,
++  { seatOwner: "vivy" });
++check("unlabelled chair inherits assigned neighbour's owner",
++  seatOwnerOf(nearAssignedDesk, [assignedDesk, nearAssignedDesk]) === "vivy");
++const publicDesk = { ...ceoDesk, seatOwner: "public" };
++check("public neighbour lends no owner",
++  seatOwnerOf(item("c4", "chair", "椅", 0, -1),
++    [publicDesk, item("c4", "chair", "椅", 0, -1)]) === null);
++
++// --- one main chair per person ---
++items = [ceoDesk, { ...ceoChair }, { ...plainChair },
++  item("c5", "armchair", "單人梳化", 14, 14)];
++let res = assignSeatOwner(items, "c2", "ceo");
++check("assigning a new main chair demotes the inferred old one",
++  res.demotedIds.join() === "c1"
++  && items.find((i) => i.id === "c1").seatOwner === "public"
++  && items.find((i) => i.id === "c2").seatOwner === "ceo"
++  && seatOwnerOf(items.find((i) => i.id === "c1"), items) === null);
++check("desk keeps its inferred owner beside the new chair",
++  seatOwnerOf(ceoDesk, items) === "ceo"
++  && !("seatOwner" in ceoDesk));
++res = assignSeatOwner(items, "c5", "ceo");
++check("reassigning again demotes the player-set chair too",
++  res.demotedIds.join() === "c2"
++  && items.filter((i) => i.seatOwner === "ceo").length === 1);
++res = assignSeatOwner(items, "c5", "public");
++check("setting public leaves the person with no player main chair",
++  items.every((i) => i.seatOwner !== "ceo"));
++res = assignSeatOwner(items, "c2", null);
++check("clearing a setting returns to inference",
++  !("seatOwner" in items.find((i) => i.id === "c2")));
++check("unknown id assigns nothing", assignSeatOwner(items, "nope", "ceo") === null);
++check("ownership kinds are chair-like, not desks",
++  isOwnershipKind("sofa") && isOwnershipKind("bench")
++  && !isOwnershipKind("desk") && !isOwnershipKind("workstation")
++  && !isOwnershipKind("wall"));
++
++// --- eligibility: exclusive / occupied / gender, with reasons ---
++const locks = { "c2:0": "coo" };
++check("exclusive chair greys others with reason",
++  interactionEligibility("coo", assigned, items, {}).ok === false
++  && interactionEligibility("coo", assigned, items, {}).reason
++    === "Vivy 專屬"
++  && interactionEligibility("vivy", assigned, items, {}).ok);
++check("occupied single chair greys everyone else",
++  interactionEligibility("ceo", plainChair, items, locks).reason
++    === "有人坐緊"
++  && interactionEligibility("coo", plainChair, items, locks).ok);
++const sofa = item("s2", "sofa", "梳化", 0, 0, 2.5, 1);
++check("sofa with a free slot stays callable (whole-item ownership)",
++  interactionEligibility("ceo", sofa, items, { "s2:0": "coo" }).ok
++  && !interactionEligibility("ceo", sofa, items,
++    { "s2:0": "coo", "s2:1": "vivy" }).ok);
++const ladies = item("t1", "toilet", "女廁馬桶", 0, 0, 0.5, 1);
++const gents = item("t2", "toilet", "男廁馬桶", 2, 0, 0.5, 1);
++const plainToilet = item("t3", "toilet", "馬桶", 4, 0, 0.5, 1);
++check("gendered toilets route Vivy / CEO+COO",
++  toiletGender(ladies) === "female" && toiletGender(gents) === "male"
++  && !interactionEligibility("ceo", ladies, items, {}).ok
++  && interactionEligibility("vivy", ladies, items, {}).ok
++  && !interactionEligibility("vivy", gents, items, {}).ok
++  && interactionEligibility("coo", gents, items, {}).ok
++  && interactionEligibility("ceo", plainToilet, items, {}).ok);
++
++// --- classification ---
++check("interaction groups cover seat/work/use/view/toilet/lamp/door",
++  classifyInteraction({ kind: "sofa" }).group === "seat"
++  && classifyInteraction({ kind: "desk" }).group === "work"
++  && classifyInteraction({ kind: "fridge" }).group === "use"
++  && classifyInteraction({ kind: "piano" }).verb === "去彈"
++  && classifyInteraction({ kind: "toilet" }).group === "toilet"
++  && classifyInteraction({ kind: "lamp" }).group === "lamp"
++  && classifyInteraction({ kind: "pendant_light" }).group === "lamp"
++  && classifyInteraction({ kind: "door" }).group === "door");
++check("walls/floors/decor/nook_lamp open no card",
++  classifyInteraction({ kind: "wall" }) === null
++  && classifyInteraction({ kind: "floor_oak" }) === null
++  && classifyInteraction({ kind: "nook_lamp" }) === null
++  && classifyInteraction({ kind: "rug" }) === null);
++check("all three character buttons", FI_PEOPLE.length === 3
++  && FI_PEOPLE.map((p) => p.who).join() === "ceo,coo,vivy");
++
++// --- lamp manual override state machine ---
++check("manual on in daytime, expires at nightfall",
++  (() => {
++    const ov = nextLampOverride(false, 0);
++    return ov.on === true && ov.phase === "day"
++      && lampEffectiveLevel(0, ov) === 1
++      && lampEffectiveLevel(0.4, ov) === 1
++      && lampOverrideExpired(ov, 0.9)
++      && lampEffectiveLevel(0.9, ov) === 0.9;
++  })());
++check("manual off at night, expires at dawn",
++  (() => {
++    const ov = nextLampOverride(true, 1);
++    return ov.on === false && ov.phase === "night"
++      && lampEffectiveLevel(1, ov) === 0
++      && lampEffectiveLevel(0.1, ov) === 0.1;
++  })());
++check("toggling back to auto clears the override",
++  nextLampOverride(true, 0) === null
++  && nextLampOverride(false, 1) === null);
++
++// --- door manual toggle ---
++check("door manual open holds 5s, toggle again closes",
++  doorManualToggle("closed", 1000).action === "open"
++  && doorManualToggle("closed", 1000).manualUntil
++    === 1000 + DOOR_MANUAL_HOLD_MS
++  && doorManualToggle("open", 2000).action === "close"
++  && doorManualToggle("closing", 2000).action === "open");
++
++// --- server: schema keeps seatOwner, rules enforce one main chair ---
++check("server schema accepts seatOwner (not stripped by zod)",
++  actions.includes(
++    'seatOwner: z.enum(["ceo", "coo", "vivy", "public"]).nullable().optional()'));
++const segStart = actions.indexOf("const BM_FINE =");
++const segEnd = actions.indexOf("function assertBuildRules(");
++if (segStart < 0 || segEnd < 0) throw new Error("server segment not found");
++const seg = actions.slice(segStart, segEnd)
++  .replace(/: Record<string, \{ w: number; d: number \}>/, "")
++  .replace(/: \[number, number\]\[\]/g, "")
++  .replace(/ as \[number, number\]/g, "")
++  .replace(/ as const/g, "")
++  .replace(/new (Set|Map)<[^>]+>\(\)/g, "new $1()")
++  .replace(/: (LayoutItems|LayoutItem|boolean|string\[\]|number)/g, "");
++const server = new Function(`${seg}\nreturn { buildRuleViolations };`)();
++const baseChair = (id, x) => item(id, "chair", "會議椅", x, 5);
++const baseline = [baseChair("a", -10), baseChair("b", -8)];
++check("server: one player main chair saves (owner-only change)",
++  server.buildRuleViolations(
++    [{ ...baseline[0], seatOwner: "ceo" }, baseline[1]], baseline,
++  ).length === 0);
++check("server: two main chairs for one person reject the save",
++  server.buildRuleViolations(
++    [{ ...baseline[0], seatOwner: "ceo" },
++     { ...baseline[1], seatOwner: "ceo" }], baseline,
++  ).some((m) => m.includes("一人只可以一張主櫈")));
++check("server: seatOwner on a wall rejects",
++  server.buildRuleViolations(
++    [item("w1", "wall", "牆", 0, 0, 2, 0.5, { seatOwner: "ceo" })],
++    [item("w1", "wall", "牆", 0, 0, 2, 0.5)],
++  ).some((m) => m.includes("唔可以 set seatOwner")));
++check("seatOwner survives the scene JSON round-trip",
++  JSON.parse(JSON.stringify({ ...baseline[0], seatOwner: "public" }))
++    .seatOwner === "public");
++
++// --- client save payload keeps seatOwner ---
++const fnStart = scene.indexOf("function bmSavePayload(){");
++let depth = 0, fnEnd = -1;
++for (let i = scene.indexOf("{", fnStart); i < scene.length; i++) {
++  if (scene[i] === "{") depth++;
++  else if (scene[i] === "}" && --depth === 0) { fnEnd = i + 1; break; }
++}
++const bmSavePayload = new Function("bmItems", "bmServerItemIds",
++  `${scene.slice(fnStart, fnEnd)}\nreturn bmSavePayload;`)(
++  [{ ...baseline[0], seatOwner: "vivy" }], {});
++check("bmSavePayload sends seatOwner with the scene items",
++  bmSavePayload()[0].seatOwner === "vivy");
++
++// --- scene wiring contracts ---
++check("short-click gate unchanged, drag closes card, no mis-trigger",
++  scene.includes("dx*dx+dy*dy>121||performance.now()-downTime>600")
++  && scene.includes("fiCloseCard();return; /* was a camera drag"));
++check("non-build click raycasts furniture via bmPick + classify",
++  scene.includes("var pk=bmPick(e);")
++  && scene.includes("classifyInteraction(pk.item)")
++  && scene.includes("fiOpenCard(pk.item)"));
++check("tap again / blank closes the card",
++  scene.includes("if(fiSelectedId===item.id){fiCloseCard();return;}")
++  && scene.includes("fiCloseCard();placeGuest(e);return;"));
++check("call reuses command path with targetItemId",
++  scene.includes("function executeCharCommand(who,cmd,cx,cz,targetItemId)")
++  && scene.includes("itemSpotFor(who,visibleItem(targetItemId))")
++  && scene.includes("executeCharCommand(who,'use-item',null,null,item.id)"));
++check("desk call sits neighbouring chair, else stands",
++  scene.includes("chairSpot.use=item.kind")
++  && scene.includes("stand.key=item.id+':stand'"));
++check("ownership row in card and build selected panel",
++  scene.includes("+fiOwnerRowHtml(item)\n    +'</div>'")
++  && scene.includes("fiWireOwnerRow(bmSelEl,item);")
++  && scene.includes("fiWireOwnerRow(fiCardEl,item);"));
++check("non-build ownership change saves immediately",
++  scene.includes("bmToast(msg+'，儲存緊…');\n    bmSave(false);"));
++check("duplicate chair does not inherit ownership",
++  scene.includes("delete copy.seatOwner;"));
++check("lamp fixtures carry itemId, override beats auto in pool",
++  scene.includes("{kind:'lamp',itemId:item.id,")
++  && scene.includes("{kind:'pendant_light',itemId:item.id,")
++  && scene.includes("light.intensity=fix.intensity*fix.eff;"));
++check("door manual hold respected by auto-close paths",
++  scene.includes("&&!(grp.manualUntil>now)")
++  && scene.includes("!doorWaiterNear(grp)&&!(grp.manualUntil>now)"));
++check("card buttons are touch-sized (>=44px) and bottom-anchored",
++  scene.includes("min-height:44px")
++  && scene.includes("bottom:calc(14px + env(safe-area-inset-bottom,0px))"));
++check("usableSpots honours player public/exclusive",
++  scene.includes("var setting=playerSeatOwner(item);")
++  && scene.includes("if(setting!=='public'&&setting!==who)return;"));
++
++if (failures) { console.error(`${failures} check(s) failed`); process.exit(1); }
++console.log("furniture interaction checks: all pass");
+diff --git a/server/src/actions.ts b/server/src/actions.ts
+index d411946..92df416 100644
+--- a/server/src/actions.ts
++++ b/server/src/actions.ts
+@@ -127,6 +127,12 @@ const layoutItemSchema = z.object({
+   rot: z.number().min(-360).max(360),
+   exist: z.string().max(32).nullable(),
+   hidden: z.boolean(),
++  // Player-set main-chair owner (Leo 2026-12-31, chair ownership
++  // popup): ceo/coo/vivy = exclusive main chair, public = player
++  // explicitly made it public (overrides label inference). Absent =
++  // unset, old scenes keep loading with no migration. Optional so
++  // the zod object does not strip it on save/parse.
++  seatOwner: z.enum(["ceo", "coo", "vivy", "public"]).nullable().optional(),
+ });
+ // Cap raised 800 -> 1000 (2026-12-31): the sealed v9 scene sits at
+ // exactly 800 items, so no new piece (incl. desk-nook props) could
+@@ -380,6 +386,10 @@ function bmOverlapViolations(item: LayoutItem, items: LayoutItems): string[] {
+ const isMultiple = (v: number, step: number) =>
+   Math.abs(v / step - Math.round(v / step)) < 1e-6;
+ const normRot = (r: number) => ((r % 360) + 360) % 360;
++// seatOwner is deliberately NOT compared: an owner-only change on a
++// grandfathered piece (designed overlap etc.) must still save; the
++// value itself is enum-validated by zod and the one-main-chair rule
++// is checked separately in buildRuleViolations.
+ function sameItem(a: LayoutItem, b: LayoutItem): boolean {
+   return (
+     a.kind === b.kind && a.label === b.label && a.x === b.x && a.z === b.z &&
+@@ -389,13 +399,42 @@ function sameItem(a: LayoutItem, b: LayoutItem): boolean {
+ }
+ // Returns build-rule violations for every new/changed item in `items`
+ // relative to the currently stored layout `baseline`.
++// Kinds that may carry a player-set seatOwner: every sittable kind
++// (mirrors seats.ts SEAT_KIND_SPECS). One main chair per person is
++// counted over chair-like kinds only — a desk keeps its inferred
++// owner beside the player's chosen chair.
++const SEAT_OWNER_KINDS = new Set([
++  "chair", "cat_chair", "armchair", "sofa", "bench", "bed",
++  "smallbed", "desk", "workstation",
++]);
++const MAIN_CHAIR_KINDS = new Set([
++  "chair", "cat_chair", "armchair", "sofa", "bench", "bed", "smallbed",
++]);
+ function buildRuleViolations(items: LayoutItems, baseline: LayoutItems): string[] {
+   const base = new Map(baseline.map((i) => [i.id, i]));
+   const out: string[] = [];
+   const seen = new Set<string>();
++  // One main chair per person (Leo 2026-12-31): the build UI demotes
++  // the old chair to public when a new one is assigned; the API may
++  // not create a second one either.
++  for (const who of ["ceo", "coo", "vivy"]) {
++    const mains = items.filter(
++      (i) => !i.hidden && i.seatOwner === who && MAIN_CHAIR_KINDS.has(i.kind),
++    );
++    if (mains.length > 1) {
++      out.push(
++        `${who} 有 ${mains.length} 張主櫈（${mains.map((i) => i.id).join("、")}）：一人只可以一張主櫈`,
++      );
++    }
++  }
+   for (const item of items) {
+     if (seen.has(item.id)) out.push(`${item.id} id 重複`);
+     seen.add(item.id);
++    if (item.seatOwner && !SEAT_OWNER_KINDS.has(item.kind)) {
++      out.push(
++        `${item.id}（${item.label}）kind=${item.kind} 唔可以 set seatOwner：只有櫈／梳化／枱先有工位歸屬`,
++      );
++    }
+     const prev = base.get(item.id);
+     if (prev && sameItem(prev, item)) continue; // grandfathered, untouched
+     // Size lock (Leo, 2026-12-30), checked before the hidden/exist
