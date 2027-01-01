@@ -18,6 +18,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
+import { buildCoastalOfficeFurniture, isCoastalOfficeFurniture } from "./coastalOfficeArt.js";
 /* CEO/COO/Vivy GLBs embedded in the bundle as gzip+base64
    (Leo 2026-12-30 urgent: blob iframe cannot fetch ./assets).
    Vivy's textures are 1024x1024 JPEG like CEO/COO (owner decision
@@ -4286,7 +4287,12 @@ function bmBuildAdded(item,opts){
     if(model){g.add(model);return g;}
     library.refresh([item]);
   }
-  // Other previews retain their lightweight procedural models.
+  // Phase 4B uses the cached GLB in thumbnails/ghosts when available.
+  // Before loading, the matching part descriptor below remains synchronous.
+  if(preview&&isCoastalOfficeFurniture(item.kind)){
+    const model=library.model(item);
+    if(model){g.add(model);return g;}
+  }
   if(!preview){
     /* desk-nook props render through the InstancedMesh batch
        (bmSyncPropBatches); the per-item group stays empty so
@@ -4334,15 +4340,7 @@ function bmBuildAdded(item,opts){
       p.position.set(0,3.35,d/2+off);if(i)p.rotation.y=Math.PI;g.add(p);
     });
   }else if(item.kind==='desk'){
-    box(g,w,0.1,d,C.oak,0,0.82,0,{round:0.03,rough:0.5});
-    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
-      box(g,0.08,0.78,0.08,0x9a7b5f,p[0]*(w/2-0.12),0.39,p[1]*(d/2-0.12),
-        {metal:0.6,rough:0.4});
-    });
-    box(g,Math.min(1.0,w*0.55),0.58,0.05,0x6b5138,0,1.22,-d/2+0.22,{round:0.02});
-    box(g,Math.min(0.92,w*0.5),0.5,0.02,0xbfe9f7,0,1.22,-d/2+0.26,{cast:false});
-    box(g,0.66,0.035,0.24,0xe9e4d8,0,0.89,0.08,{round:0.015});
-    mug(g,w/2-0.22,0.87,0.12,C.teal);
+    buildCoastalOfficeFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='workstation'){
     /* workstation-desk-5 GLB procedural approximation (thumbnail /
        ghost / load failure only — the old workstation look is
@@ -4487,40 +4485,12 @@ function bmBuildAdded(item,opts){
     [-0.075,0,0.075].forEach(function(tx){
       sph(g,0.026,0xf2a7b8,tx,railY+0.065,railZ-0.035,{sz:0.35,cast:false,rough:0.9});});
   }else if(item.kind==='sofa'){
-    /* sofa v2 GLB procedural approximation (thumbnail / ghost /
-       load failure only — the old sofa-sage look is deleted, Leo
-       2026-12-31 入Live PR14): cream蓬鬆 frame, mint cushions,
-       light-wood arm tops, authored 1.600x0.720x0.820m bottom
-       pivot x/z centred inside the locked 2.5x1 footprint.
-       Cushion top 0.44m (actual GLB surface); sitter faces
-       local -z, backrest at local +z. */
-    box(g,1.44,0.1,0.7,0xebbf8b,0,0.05,0,{round:0.03,rough:0.7});
-    box(g,1.6,0.28,0.82,0xf2e5cc,0,0.20,0,{round:0.1,rough:0.95});
-    box(g,1.6,0.42,0.24,0xf2e5cc,0,0.51,0.29,{round:0.1,rough:0.95});
-    [-1,1].forEach(function(sgn){
-      box(g,0.26,0.3,0.82,0xf2e5cc,sgn*0.67,0.5,0,{round:0.1,rough:0.95});
-      box(g,0.28,0.05,0.7,0xebbf8b,sgn*0.67,0.68,0,{round:0.02,rough:0.6});
-    });
-    var nC=seatSlotCount(item);
-    for(var ci=0;ci<nC;ci++){
-      var cx2=(ci-(nC-1)/2)*0.52;
-      box(g,0.5,0.10,0.52,0x9fcab7,cx2,0.39,-0.08,{round:0.08,rough:0.95});
-      var bc2=box(g,0.5,0.34,0.14,0x83baae,cx2,0.6,0.2,{round:0.08,rough:0.95});
-      bc2.rotation.x=0.14;
-    }
+    // Seat top 0.44, rendered sitter faces -Z. Authored GLB front +Z is flipped once.
+    buildCoastalOfficeFurniture(g,item,{T:THREE,box,sph,
+      slotCenters:Array.from({length:seatSlotCount(item)},(_,i)=>seatSlotX(item,i))});
   }else if(item.kind==='table'){
-    /* table-oak GLB procedural approximation (thumbnail / ghost /
-       load failure only — the old table look is deleted, Leo
-       2026-12-31): oak top 0x986d49 (top surface 0.845m, the
-       BM_SURFACE_Y host height), darker apron 0x795236, dark
-       metal legs 0x394a4d, authored 1.5x0.845x1.0 inside the
-       locked 1.5x1 footprint. */
-    box(g,w,0.09,d,0x986d49,0,0.8,0,{round:0.03,rough:0.45});
-    box(g,w-0.18,0.08,d-0.16,0x795236,0,0.72,0,{round:0.02,rough:0.7});
-    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
-      box(g,0.07,0.72,0.07,0x394a4d,p[0]*(w/2-0.14),0.36,p[1]*(d/2-0.14),
-        {metal:0.5,rough:0.45});
-    });
+    // BM_SURFACE_Y.table remains 0.845; entirely unobstructed top.
+    buildCoastalOfficeFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='tree'){
     buildCoastalTree(g,item,{cyl,sph});
   }else if(item.kind==='plant'){

@@ -6,6 +6,7 @@
 // and the compact sync panel are asserted in source.
 // Run: bun scripts/check-seat-system.mjs
 import { readFileSync } from "node:fs";
+import { stage4bParts } from "../client/src/office/stage4bFurnitureData.js";
 import {
   SEAT_KIND_SPECS, seatSlotCount, seatSlotX, seatOwnerOf,
   seatZoneOwner, canSitOn, isMainWorkstationOf, seatPoseFor,
@@ -98,9 +99,12 @@ check("chair cushion top 0.54 in GLB fallback builder",
   scene.includes("box(g,0.56,0.17,0.54,fabric,0,0.455,-0.02"));
 check("armchair cushion top 0.63 in builder",
   scene.includes("box(g,w-0.56,0.17,d-0.42,0xf7c489,0,0.545,-0.05"));
-check("sofa v2 cushion top 0.44 in builder",
-  scene.includes("box(g,0.5,0.10,0.52,0x9fcab7,cx2,0.39,-0.08")
-  && scene.includes("sofa v2 GLB procedural approximation"));
+const sofaSpec = stage4bParts.sofa;
+check("coastal sofa cushion top 0.44 and both slots covered",
+  sofaSpec.seat === SEAT_KIND_SPECS.sofa.seatTop &&
+  sofaSpec.parts.filter(p=>p[0]==="box"&&Math.abs(p[1][1]+p[2][1]/2-.44)<1e-6).length===2 &&
+  [0,1].every(slot=>sofaSpec.parts.some(p=>p[0]==="box"&&Math.abs(p[1][1]+p[2][1]/2-.44)<1e-6&&Math.abs(p[1][0]+seatSlotX(sofa,slot))<p[2][0]/2)) &&
+  scene.includes("slotCenters:Array.from({length:seatSlotCount(item)}"));
 check("bench seat top 0.50 in builder",
   scene.includes("box(g,w-0.08,0.07,0.095,0xc99a68,0,0.465"));
 check("chair GLB fallback armrests + casters present",

@@ -1,11 +1,15 @@
 import { toiletAssets, toiletPayload } from './toiletAsset.js';
 import { stage4Assets } from './stage4FurnitureData.js';
-const bundledAssets=[...toiletAssets,...stage4Assets];
+import { stage4bAssets } from './stage4bFurnitureData.js';
+const bundledAssets=[...toiletAssets,...stage4Assets,...stage4bAssets];
 const bundledIds=new Set(bundledAssets.map(a=>a.id));
 function bundledPayload(asset){
   if(asset.kind==='toilet')return toiletPayload(asset);
   if(asset.kind==='bookshelf')return import('../../../server/src/assets/furniture/coastal-bookshelf-v1.ts').then(m=>m.payload);
   if(asset.kind==='flowerbed')return import('../../../server/src/assets/furniture/coastal-flowerbed-v1.ts').then(m=>m.payload);
+  if(asset.kind==='desk')return import('../../../server/src/assets/furniture/coastal-executive-desk-v1.ts').then(m=>m.payload);
+  if(asset.kind==='table')return import('../../../server/src/assets/furniture/coastal-meeting-table-v1.ts').then(m=>m.payload);
+  if(asset.kind==='sofa')return import('../../../server/src/assets/furniture/coastal-lounge-sofa-v1.ts').then(m=>m.payload);
   return Promise.reject(new Error('Unknown bundled furniture'));
 }
 import { CREAM_KIND_CONTEXT, creamRemapLinearRgb, creamRemapRgb }
@@ -82,11 +86,14 @@ export function assetLibrary(T,api,decode,onChange){
       // character GLBs never pass through here. Context by kind:
       // teal/black chairs -> cream fabric, toilet-sign icons keep
       // their hue, screens keep saturated blue, plants -> sage.
-      const creamContext=CREAM_KIND_CONTEXT[asset.kind]||'furniture'
+      const baseCreamContext=CREAM_KIND_CONTEXT[asset.kind]||'furniture'
       const seenGeo=new Set(),seenMat=new Set()
       g.scene.traverse(n=>{
         if(!n.isMesh)return
         n.castShadow=true;n.receiveShadow=true
+        // The new desk's display is the only screen-colour exception;
+        // wood and painted surfaces still use the normal desk palette.
+        const creamContext=(asset.id==='coastal-executive-desk-v1'&&n.material?.name==='CoastalDisplay')?'screen':baseCreamContext
         const geo=n.geometry
         if(geo&&!seenGeo.has(geo)){
           seenGeo.add(geo)
