@@ -412,7 +412,7 @@ function bmFloorOK(item: LayoutItem, items: LayoutItems): boolean {
       o.id !== item.id &&
       !o.hidden &&
       (o.kind === "room" || o.exist === "prop1" ||
-        (BM_FLOOR_KINDS.has(o.kind) && o.kind !== "floor_grass")),
+        (BM_FLOOR_KINDS.has(o.kind) && !(o.kind === "floor" && o.style === "grass"))),
   );
   if (!floors.length) return false;
   if (BM_FINE.has(item.kind) || item.kind === "stairs") {
@@ -628,7 +628,8 @@ function routeWalkable(
     if (doorAtts.length) {
       /* wall blocks except its door openings (1.05m clear each) */
       const th = ((item.rot || 0) * Math.PI) / 180;
-      const gaps = doorAtts.map((a) => [a.along - 0.525, a.along + 0.525])
+      const gaps: [number, number][] = doorAtts
+        .map((a): [number, number] => [a.along - 0.525, a.along + 0.525])
         .sort((p, q) => p[0] - q[0]);
       const segs: [number, number][] = [];
       let cur = -item.w / 2;
@@ -1801,31 +1802,40 @@ export const Actions = {
       const mk = (
         id: string, kind: LayoutItem["kind"], label: string,
         x: number, z: number, w: number, d: number, rot: number,
-      ): LayoutItem => ({ id, kind, label, x, z, w, d, rot, exist: null, hidden: false });
+        extra: Partial<LayoutItem> = {},
+      ): LayoutItem => ({ id, kind, label, x, z, w, d, rot, exist: null, hidden: false, ...extra });
+      const doorWall = (id: string) => ({
+        style: "cream_panel",
+        attachments: [{ id: `${id}:door`, type: "door" as const,
+          style: "double_glass", along: 0, w: 1, h: 2.15, sill: 0 }],
+      });
+      const doorLeaf = (wallId: string) => ({
+        wallId, attachId: `${wallId}:door`, doorStyle: "double_glass",
+      });
       const additions: LayoutItem[] = [
         // CEO tower north glass, closing x-16..-12 at z=-11 straight
-        mk("w-tower-north", "glasswall", "CEO塔北玻璃", -14, -11, 4, 0.5, 0),
+        mk("w-tower-north", "wall", "CEO塔北玻璃", -14, -11, 4, 0.5, 0, { style: "mint_glass" }),
         // courtyard wing doors in the glass gaps (z-1..2)
-        mk("dw-west-court", "doorwall", "門框牆", -10, 0.5, 3, 0.5, 90),
-        mk("door-west-court", "door", "門", -10, 0.5, 1, 0.5, 90),
-        mk("dw-east-court", "doorwall", "門框牆", 10, 0.5, 3, 0.5, 90),
-        mk("door-east-court", "door", "門", 10, 0.5, 1, 0.5, 90),
+        mk("dw-west-court", "wall", "門框牆", -10, 0.5, 3, 0.5, 90, doorWall("dw-west-court")),
+        mk("door-west-court", "door", "門", -10, 0.5, 1, 0.5, 90, doorLeaf("dw-west-court")),
+        mk("dw-east-court", "wall", "門框牆", 10, 0.5, 3, 0.5, 90, doorWall("dw-east-court")),
+        mk("door-east-court", "door", "門", 10, 0.5, 1, 0.5, 90, doorLeaf("dw-east-court")),
         // north-wing south glass gap (x-1..1) and east-north gap (x13..16)
-        mk("dw-north", "doorwall", "門框牆", 0, -6, 2, 0.5, 0),
-        mk("door-north", "door", "門", 0, -6, 1, 0.5, 0),
-        mk("dw-east-north", "doorwall", "門框牆", 14.5, -6, 3, 0.5, 0),
-        mk("door-east-north", "door", "門", 14.5, -6, 1, 0.5, 0),
+        mk("dw-north", "wall", "門框牆", 0, -6, 2, 0.5, 0, doorWall("dw-north")),
+        mk("door-north", "door", "門", 0, -6, 1, 0.5, 0, doorLeaf("dw-north")),
+        mk("dw-east-north", "wall", "門框牆", 14.5, -6, 3, 0.5, 0, doorWall("dw-east-north")),
+        mk("door-east-north", "door", "門", 14.5, -6, 1, 0.5, 0, doorLeaf("dw-east-north")),
         // south wing ends: straight wall run becomes doorwall+door
-        mk("dw-west-south", "doorwall", "門框牆", -11.5, 6, 3, 0.5, 0),
-        mk("door-west-south", "door", "門", -11.5, 6, 1, 0.5, 0),
-        mk("dw-east-south", "doorwall", "門框牆", 11.5, 6, 3, 0.5, 0),
-        mk("door-east-south", "door", "門", 11.5, 6, 1, 0.5, 0),
+        mk("dw-west-south", "wall", "門框牆", -11.5, 6, 3, 0.5, 0, doorWall("dw-west-south")),
+        mk("door-west-south", "door", "門", -11.5, 6, 1, 0.5, 0, doorLeaf("dw-west-south")),
+        mk("dw-east-south", "wall", "門框牆", 11.5, 6, 3, 0.5, 0, doorWall("dw-east-south")),
+        mk("door-east-south", "door", "門", 11.5, 6, 1, 0.5, 0, doorLeaf("dw-east-south")),
         // floor decks under both outdoor corners + paths from the
         // south doors, so corner furniture stands on floor, not grass
-        mk("f-deck-w", "floor_tatami", "小憩角地板", -14, 10, 4, 4, 0),
-        mk("f-deck-e", "floor_tatami", "閱讀角地板", 14, 10, 4, 4, 0),
-        mk("f-path-w", "floor_stone", "小憩角路", -11.5, 7, 2, 2, 0),
-        mk("f-path-e", "floor_stone", "閱讀角路", 11.5, 7, 2, 2, 0),
+        mk("f-deck-w", "floor", "小憩角地板", -14, 10, 4, 4, 0, { style: "tatami" }),
+        mk("f-deck-e", "floor", "閱讀角地板", 14, 10, 4, 4, 0, { style: "tatami" }),
+        mk("f-path-w", "floor", "小憩角路", -11.5, 7, 2, 2, 0, { style: "stone" }),
+        mk("f-path-e", "floor", "閱讀角路", 11.5, 7, 2, 2, 0, { style: "stone" }),
       ];
       for (const item of additions) {
         if (!byId(item.id)) {

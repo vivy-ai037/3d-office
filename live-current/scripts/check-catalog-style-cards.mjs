@@ -57,6 +57,14 @@ const wallCards = entries.filter(e => e.kind === "wall");
 const floorCards = entries.filter(e => e.kind === "floor");
 check("one card per wall style", wallCards.length === Object.keys(WALL_STYLES).length,
   wallCards.map(e => e.key).join(","));
+// Leo 2027-01-01: 7 wall texture cards in the catalogue
+// (design-sheet picks 1,2,3,4,6,7,9), one per WALL_STYLES entry.
+check("7 wall cards", wallCards.length === 7, String(wallCards.length));
+check("wall card keys are the 7 picked styles",
+  wallCards.map(e => e.key).join(",") ===
+    "wall:cream_panel,wall:mint_glass,wall:wood_slat,wall:cream_padded," +
+    "wall:cream_brick,wall:oak_plank,wall:grey_microcement",
+  wallCards.map(e => e.key).join(","));
 check("one card per floor style", floorCards.length === Object.keys(FLOOR_STYLES).length,
   floorCards.map(e => e.key).join(","));
 check("wall cards labelled", wallCards.every(e => e.label.endsWith("牆")));

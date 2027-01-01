@@ -7,12 +7,21 @@
     <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
          lives outside the space's routes and fails auth. -->
     <link rel="icon" href="data:," />
-    <title>3D Office Live Leo</title>
+    <!-- GitHub main 269cf80: no text selection anywhere (dragging the
+         camera must not select HUD text); editable fields stay selectable.
+         Mirrored in theme.css @layer base. -->
     <style>
-      /* Disable text selection globally (game UI) */
-      * { user-select: none; -webkit-user-select: none; }
-      input, textarea, [contenteditable] { user-select: text; -webkit-user-select: text; }
+      html, body, * {
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      input, textarea,
+      [contenteditable]:not([contenteditable="false"]) {
+        -webkit-user-select: text;
+        user-select: text;
+      }
     </style>
+    <title>3D Office Live Leo</title>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>

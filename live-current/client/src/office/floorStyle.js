@@ -1,6 +1,7 @@
-// Office-style shell appearance (Leo approved 2026-12-31, design
-// sheets: grey carpet tile / light wood floor, warm-white panel +
-// glass partition with aluminium frame, double glass meeting door).
+// Office-style shell appearance (Leo approved 2026-12-31; recoloured
+// to the cream style 2027-01-01: oat carpet tile / light wood floor,
+// cream panel + glass partition with warm-oat frame, double glass
+// meeting door — see creamStyle.js for the central mapping).
 // Same technique as the GLB furniture skill — procedural assembled
 // pieces with vertex colours — applied to the parts that must stay
 // build-editable, so no texture dependency and no GLB swap.
@@ -13,25 +14,29 @@
 // instance identical pieces instead of drawing every tile — draw
 // calls stay bounded by spatial bins x variants, never per tile.
 
+import { creamRemapHex } from './creamStyle.js';
+
 export const OFFICE_STYLE = {
-  warmWhite: 0xf6f1e7,      // wall / lower partition panel
-  panelLine: 0xd8d0bf,      // vertical + horizontal panel seams
-  alu: 0xc6ccd1,            // aluminium frame
-  aluDark: 0x9aa2a9,        // handles, hinges, threshold
-  skirting: 0x9aa1a6,       // grey skirting board
-  carpetSeam: 0x7e838a,
-  carpetTones: [0xbfc2c6, 0xbabec2, 0xc4c7ca, 0xb6babf],
-  carpetAccent: 0x159a9c,   // restrained teal accent tile
-  plateCarpet: 0xb4b7ba,    // base plate under the floor pieces
+  warmWhite: 0xfff9e8,      // wall / lower partition panel (cream)
+  panelLine: 0xe3d3b8,      // vertical + horizontal panel seams
+  alu: 0xd8c9ae,            // warm-oat metal frame (was aluminium)
+  aluDark: 0xa98f6f,        // handles, hinges, threshold
+  skirting: 0xcbbfa8,       // oat skirting board
+  carpetSeam: 0xbfae94,
+  carpetTones: [0xf2e6d3, 0xead9c2, 0xf6ecd9, 0xe7d7bd],
+  carpetAccent: 0xc9d2b8,   // restrained sage accent tile
+  plateCarpet: 0xe9dcc4,    // base plate under the floor pieces
 };
 
 const WOOD = {
-  floor: { seam: 0xb98d5a, grain: 0xc79a5e,
-    tones: [0xe6c493, 0xdcb57f, 0xeed09e, 0xd8ad74] },
-  floor_oak: { seam: 0xa87c4c, grain: 0xba8a54,
-    tones: [0xdfb47c, 0xd3a468, 0xe8c28c, 0xcea06a] },
-  floor_dark: { seam: 0x4e3420, grain: 0x5f4028,
-    tones: [0x7a5230, 0x6e482a, 0x845a36, 0x664226] },
+  floor: { seam: 0xc9a87c, grain: 0xd9b98f,
+    tones: [0xeed9b8, 0xe8d3ae, 0xf2e2c4, 0xe3cb9f] },
+  floor_oak: { seam: 0xbf9c70, grain: 0xd0af82,
+    tones: [0xe8d0a8, 0xe0c49c, 0xeed9b8, 0xdcbf94] },
+  // 'dark' stays the darkest floor (style distinction preserved)
+  // but inside the cream family: warm walnut-cream, not brown-black.
+  floor_dark: { seam: 0x8a6f55, grain: 0x9a7b5f,
+    tones: [0xb08d64, 0xa5835e, 0xba986e, 0x9c7c58] },
 };
 
 export const MERGED_FLOOR_KINDS = {
@@ -78,7 +83,7 @@ export function mergedBoxGeometry(T, boxes) {
   const pos = [], nor = [], col = [], idx = [];
   const c = new T.Color();
   for (const b of boxes) {
-    c.setHex(b.color);
+    c.setHex(creamRemapHex(b.color, { context: 'floor' }));
     for (const [n, corners] of FACES) {
       const base = pos.length / 3;
       for (const s of corners) {
@@ -104,7 +109,7 @@ function carpetBoxes(w, d, variant) {
     color: OFFICE_STYLE.carpetSeam }];
   const nx = Math.max(1, Math.round(w / 0.5));
   const nz = Math.max(1, Math.round(d / 0.5));
-  // 4 of 6 variants carry exactly one teal tile (~4% of tiles).
+  // 4 of 6 variants carry exactly one sage tile (~4% of tiles).
   const accentAt = [[1, 1], [2, 2], [0, 3], [3, 0], null, null][variant % 6];
   for (let fx = 0; fx < nx; fx++) for (let fz = 0; fz < nz; fz++) {
     // Pseudo-random tone per tile (a modular formula reads as a

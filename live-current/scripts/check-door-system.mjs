@@ -38,6 +38,10 @@ function makeWorld(doorItem, leaves) {
     },
     charCollidePush() {},
     executeCharCommand() {},
+    // gender routing imports (characterGender.js) referenced by the
+    // extracted door block; stub with the real rule (Vivy female).
+    getCharacterGender: ({ id }) => (id === "vivy" ? "female" : "male"),
+    chooseToiletDestination: () => null,
     console,
   };
   vm.createContext(ctx);
@@ -410,6 +414,8 @@ function checkLeafCount(g, expected, scenario) {
     THREE: { Vector3: class { getWorldPosition() {} } },
     bmPointInRect: () => false,
     charCollidePush() {}, executeCharCommand() {}, console,
+    getCharacterGender: ({ id }) => (id === "vivy" ? "female" : "male"),
+    chooseToiletDestination: () => null,
     setTimeout, document: undefined,
   };
   vm.createContext(ctx);

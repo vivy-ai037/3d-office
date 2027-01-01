@@ -393,9 +393,9 @@ export function isOwnershipKind(kind: string): boolean {
   return CHAIR_KINDS.has(kind) || DESK_KINDS.has(kind) || kind === "sofa" || kind === "bench" || kind === "armchair";
 }
 
-/** Legacy assignment entry point: whatever was requested, the
- *  piece becomes explicitly public. This prevents old UI/API
- *  callers resurrecting exclusivity. Returns null for unknown id. */
+/** Assign a main workstation: explicit ceo/coo/vivy honoured
+ *  (their previous main seat demotes to public); null/public
+ *  stays public, the default. Returns null for unknown id. */
 export function assignSeatOwner(
   items: SeatItemLike[],
   itemId: string,

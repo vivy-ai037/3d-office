@@ -49,7 +49,7 @@ const bmSavePayloadSrc = scene.slice(fnStart, fnEnd);
 
 // --- simulate v9: 800 stored items + merged hidden defaults + nook ---
 const baseline = Array.from({ length: 800 }, (_, i) => ({
-  id: `v9-${String(i + 1).padStart(3, "0")}`, kind: "floor_oak",
+  id: `v9-${String(i + 1).padStart(3, "0")}`, kind: "floor", style: "oak",
   label: "地板", x: -22 + (i % 40), z: -16 + Math.floor(i / 40),
   w: 2, d: 2, rot: 0, exist: null, hidden: false,
 }));

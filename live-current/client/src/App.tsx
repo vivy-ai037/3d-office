@@ -88,9 +88,7 @@ type PushPayload = {
 type LayoutItem = {
   id: string;
   kind:
-    | "room" | "wall" | "doorwall" | "floor" | "floor_oak" | "floor_dark"
-    | "floor_white" | "floor_marble" | "floor_tatami" | "floor_stone"
-    | "floor_grass" | "floor_sand" | "floor_concrete" | "floor_carpet"
+    | "room" | "wall" | "floor"
     | "fountain" | "bench" | "cherry_tree" | "flowerbed" | "telescope"
     | "reception_counter" | "task_board" | "coffee_machine" | "microwave"
     | "water_dispenser" | "snack_rack" | "pendant_light" | "sign"
@@ -98,11 +96,10 @@ type LayoutItem = {
     | "desk" | "chair" | "sofa" | "table"
     | "plant" | "bookshelf" | "rug" | "lamp" | "tv" | "whiteboard"
     | "fridge" | "counter" | "tree" | "decor"
-    | "glasswall" | "door" | "stairs" | "railing" | "curtain" | "bed" | "wardrobe" | "armchair" | "piano" | "sink" | "toilet" | "bathtub" | "aquarium" | "fireplace" | "vending" | "screen" | "painting" | "mirror" | "clock"
+    | "door" | "stairs" | "railing" | "curtain" | "bed" | "wardrobe" | "armchair" | "piano" | "sink" | "toilet" | "bathtub" | "aquarium" | "fireplace" | "vending" | "screen" | "painting" | "mirror" | "clock"
     | "pooltable" | "smallbed" | "printer" | "cat_chair"
     | "nook_lamp" | "nook_coffee" | "nook_planter" | "nook_journal"
-    | "toilet_men_sign" | "toilet_women_sign"
-    | "wall_cream_panel" | "wall_glass_mint" | "wall_wood_slat";
+    | "toilet_men_sign" | "toilet_women_sign";
   label: string;
   x: number;
   z: number;
@@ -167,6 +164,29 @@ declare global {
   }
 }
 
+// GitHub main 269cf80: local-runtime WebSocket client. The local
+// (Omarchy/Vite) server pushes state/layout changes over /ws; the
+// Muse Space host has no /ws endpoint (its realtime channel already
+// drives useSpaceViewer above), so connecting there would only
+// reconnect-loop against a 404 and spam console/network. Connect
+// ONLY on a local host — localhost, loopback, private LAN ranges and
+// Tailscale's 100.64.0.0/10 — and skip entirely everywhere else
+// (including the Space's blob: page, whose hostname is empty).
+function isLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return false;
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "::1") return true;
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p)))
+    return false;
+  const [a = -1, b = -1] = parts.map(Number);
+  if (a === 127 || a === 10 || (a === 192 && b === 168)) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale CGNAT
+  return false;
+}
+
 function tabClientId(): string {
   const key = "3d-office-live-client-id";
   try {
@@ -228,42 +248,63 @@ export function App() {
   const heartbeatRef = useRef(heartbeat.mutate);
   heartbeatRef.current = heartbeat.mutate;
 
-  // Local WebSocket push (/ws): invalidate queries so the UI refetches on server changes.
+  // Local-runtime /ws push (GitHub main 269cf80), local hosts only —
+  // see isLocalHost. On the Space host this effect is a no-op and the
+  // host realtime channel remains the push path. Message kinds:
+  // state/init/sync refresh office-state, layout refreshes
+  // office-layout; anything else is ignored. Reconnect backs off
+  // 1s -> 30s and resets on a successful open.
   useEffect(() => {
-    let ws: WebSocket | null = null;
-    let closed = false;
-    let retry = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!isLocalHost(window.location.hostname)) return;
+    let stopped = false;
+    let socket: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let backoffMs = 1000;
     const connect = () => {
+      if (stopped) return;
+      const scheme = window.location.protocol === "https:" ? "wss" : "ws";
       try {
-        const proto = location.protocol === "https:" ? "wss:" : "ws:";
-        ws = new WebSocket(`${proto}//${location.host}/ws`);
-        ws.onopen = () => { retry = 0; };
-        ws.onmessage = (ev) => {
-          try {
-            const msg = JSON.parse(ev.data);
-            if (msg.event === "state" || msg.event === "init" || msg.event === "sync") {
-              void queryClient.invalidateQueries({ queryKey: ["office-state"] });
-            }
-            if (msg.event === "layout") {
-              void queryClient.invalidateQueries({ queryKey: ["office-layout"] });
-            }
-          } catch {}
-        };
-        ws.onclose = () => {
-          if (!closed) {
-            const delay = Math.min(30000, 2000 * Math.pow(1.5, retry++));
-            timer = setTimeout(connect, delay);
+        socket = new WebSocket(`${scheme}://${window.location.host}/ws`);
+      } catch {
+        scheduleRetry();
+        return;
+      }
+      socket.onopen = () => { backoffMs = 1000; };
+      socket.onmessage = (event) => {
+        let kind = "";
+        try {
+          const data: unknown = JSON.parse(String(event.data));
+          if (typeof data === "string") kind = data;
+          else if (data && typeof data === "object") {
+            const rec = data as Record<string, unknown>;
+            kind = String(rec.type ?? rec.reason ?? rec.event ?? "");
           }
-        };
-        ws.onerror = () => { try { ws?.close(); } catch {} };
-      } catch {}
+        } catch {
+          kind = String(event.data);
+        }
+        if (kind === "state" || kind === "init" || kind === "sync") {
+          void queryClient.invalidateQueries({ queryKey: ["office-state"] });
+        } else if (kind === "layout") {
+          void queryClient.invalidateQueries({ queryKey: ["office-layout"] });
+        }
+      };
+      socket.onclose = () => { socket = null; scheduleRetry(); };
+      socket.onerror = () => { socket?.close(); };
+    };
+    const scheduleRetry = () => {
+      if (stopped || retryTimer) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        connect();
+      }, backoffMs);
+      backoffMs = Math.min(backoffMs * 2, 30_000);
     };
     connect();
     return () => {
-      closed = true;
-      if (timer) clearTimeout(timer);
-      try { ws?.close(); } catch {}
+      stopped = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      socket?.close();
+      socket = null;
     };
   }, [queryClient]);
 

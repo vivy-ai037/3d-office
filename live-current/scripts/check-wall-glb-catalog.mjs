@@ -1,7 +1,8 @@
 // Deterministic check for Vivy's 0.1m textured walls in Live
-// (Leo 2026-12-31 入live): three buildable catalogue kinds
-// (奶白牆 wall_cream_panel / 薄荷玻璃牆 wall_glass_mint /
-// 木條牆 wall_wood_slat), each with standard+lite GLBs through
+// (Leo 2026-12-31 入live; style-cards round): three wall styles
+// on the unified wall kind (奶白牆 cream_panel / 薄荷玻璃牆
+// mint_glass / 木條牆 wood_slat) as catalogue cards, each with
+// standard+lite texture-source GLBs through
 // the existing asset-library path. Asserts GLB sha/bytes, bounds
 // exactly 2.0w x 2.5h x 0.1 thick (z -0.05..0.05, pivot bottom
 // centre), single mesh/material with embedded texture, payload
@@ -9,6 +10,8 @@
 // on client and server, structural rules (BM_FINE 0/90 + 0.25
 // snap, floor-required) on both sides, and that no existing
 // scene wall was swapped (kinds are additive only).
+// Leo 2027-01-01: 7 added office texture styles -> 10 total; the
+// three GLB-sourced styles above stay registered unchanged.
 // Run: bun scripts/check-wall-glb-catalog.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -22,32 +25,39 @@ let n = 0;
 const ok = (c, m) => { assert(c, m); console.log("ok", m); n++; };
 
 const WALLS = [
-  { kind: "wall_cream_panel", label: "奶白牆", ids: ["wall-cream-panel", "wall-cream-panel-lite"] },
-  { kind: "wall_glass_mint", label: "薄荷玻璃牆", ids: ["wall-glass-mint", "wall-glass-mint-lite"] },
-  { kind: "wall_wood_slat", label: "木條牆", ids: ["wall-wood-slat", "wall-wood-slat-lite"] },
+  { style: "cream_panel", texKind: "wall_cream_panel", label: "奶白牆", ids: ["wall-cream-panel", "wall-cream-panel-lite"] },
+  { style: "mint_glass", texKind: "wall_glass_mint", label: "薄荷玻璃牆", ids: ["wall-glass-mint", "wall-glass-mint-lite"] },
+  { style: "wood_slat", texKind: "wall_wood_slat", label: "木條牆", ids: ["wall-wood-slat", "wall-wood-slat-lite"] },
 ];
+const wallSystem = read("client/src/office/wallSystem.js");
 const C = JSON.parse(read("server/src/assets/furniture.ts")
   .match(/furnitureCatalog = (.*?) as const;/)[1]);
 const actions = read("server/src/actions.ts");
 const scene = read("client/src/office/scene.ts");
 const app = read("client/src/App.tsx");
 
-for (const { kind, label, ids } of WALLS) {
-  const spec = BM_KINDS[kind];
-  ok(spec && spec.label === label && spec.w === 2 && spec.d === 0.5
-    && spec.cat === "結構", `${kind} catalogue ${label} 2.0x0.5 結構`);
-  ok(BM_FINE[kind] === 1 && BM_FLOOR_REQ[kind] === 1,
-    `${kind} client structural (0/90, 0.25 snap, floor-required)`);
-  ok(actions.includes(`"${kind}"`), `${kind} server kind enum/catalogue`);
-  ok(actions.includes(`${kind}: { w: 2, d: 0.5 }`),
-    `${kind} server size-lock 2.0x0.5`);
-  ok(app.includes(`"${kind}"`), `${kind} client layout kind union`);
-  ok(scene.includes(`item.kind==='${kind}'`),
-    `${kind} procedural preview/ghost builder in scene.ts`);
-  const variants = C.filter((a) => a.kind === kind);
+for (const { style, texKind, label, ids } of WALLS) {
+  const spec = BM_KINDS.wall;
+  ok(spec && spec.w === 2 && spec.d === 0.5 && spec.cat === "結構"
+    && !BM_KINDS[texKind],
+    `${style} unified wall catalogue 2.0x0.5 結構, no legacy kind`);
+  // Texture keys are hyphenated ('wall-cream-panel'); the underscore
+  // legacy kind name silently missed WALL_TEXTURE_DATA (2027-01-01).
+  const texKey = texKind.replaceAll('_', '-');
+  ok(wallSystem.includes(`${style}:`) && wallSystem.includes(`texture: '${texKey}'`),
+    `${style} registered in WALL_STYLES with ${texKey} texture`);
+  ok(BM_FINE.wall === 1 && BM_FLOOR_REQ.wall === 1,
+    `${style} client structural (0/90, 0.25 snap, floor-required)`);
+  ok(actions.includes(`wall: { w: 2, d: 0.5 }`),
+    `${style} server size-lock 2.0x0.5 on unified wall`);
+  ok(app.includes(`"wall"`) && !app.includes(`"${texKind}"`),
+    `${style} client layout union has wall, not legacy kind`);
+  ok(scene.includes("item.kind==='wall'"),
+    `${style} procedural preview/ghost builder in scene.ts`);
+  const variants = C.filter((a) => a.kind === texKind);
   ok(variants.length === 2
     && variants.map((a) => a.variant).sort().join() === "lite,standard",
-    `${kind} standard+lite variants in asset catalogue`);
+    `${style} standard+lite variants in asset catalogue`);
   for (const a of variants) {
     ok(ids.includes(a.id) && a.w === 2 && a.d === 0.5 && a.always === false
       && a.instanced === false, `${a.id} catalogue entry 2.0x0.5 texture-source (unified panel renders)`);
@@ -74,18 +84,18 @@ for (const { kind, label, ids } of WALLS) {
       && Math.abs(z0 + 0.05) < 1e-6 && Math.abs(z1 - 0.05) < 1e-6
       && Math.abs(y0) < 1e-6 && Math.abs(x0 + 1) < 1e-6,
       `${a.id} bounds 2.0x2.5x0.1 z[${z0.toFixed(2)},${z1.toFixed(2)}] pivot bottom centre`);
-    ok(assetFits(a, { kind, w: 2, d: 0.5, label }, a.variant)
-      && !assetFits(a, { kind, w: 2.5, d: 0.5, label }, a.variant),
+    ok(assetFits(a, { kind: texKind, w: 2, d: 0.5, label }, a.variant)
+      && !assetFits(a, { kind: texKind, w: 2.5, d: 0.5, label }, a.variant),
       `${a.id} assetFits only at locked 2.0x0.5`);
   }
 }
-ok(Object.keys(BM_KINDS).length === 74,
-  `catalogue 74 kinds (${Object.keys(BM_KINDS).length})`);
+ok(Object.keys(BM_KINDS).length === 59,
+  `catalogue 59 kinds (${Object.keys(BM_KINDS).length})`);
 ok(C.length === 31, `asset catalogue 31 GLBs (${C.length})`);
-// Additive only: existing wall kinds keep their builders/footprints.
-ok(BM_KINDS.wall.w === 2 && BM_KINDS.glasswall.label === "玻璃牆"
-  && scene.includes("item.kind==='wall'") && scene.includes("item.kind==='glasswall'"),
-  "existing wall/glasswall untouched (no scene wall swap)");
+// Unified model only: legacy wall kinds gone from catalogue.
+ok(BM_KINDS.wall.w === 2 && !BM_KINDS.glasswall && !BM_KINDS.doorwall
+  && scene.includes("item.kind==='wall'"),
+  "unified wall only (legacy wall kinds deleted, scenes migrate)");
 
 // Save round-trip rules: run the REAL server buildRuleViolations
 // (extracted from actions.ts, same technique as
@@ -102,21 +112,21 @@ let seg = actions.slice(segStart, segEnd)
   .replace(/: (LayoutItems|LayoutItem|boolean|string\[\]|number)/g, "");
 const { buildRuleViolations } = new Function(
   `${seg}\nreturn { buildRuleViolations };`)();
-const floor = { id: "f1", kind: "floor_oak", label: "地板", x: 0, z: 0,
+const floor = { id: "f1", kind: "floor", style: "oak", label: "地板", x: 0, z: 0,
   w: 2, d: 2, rot: 0, exist: null, hidden: false };
-for (const { kind, label } of WALLS) {
-  const wall = { id: "w1", kind, label, x: 0, z: -0.75, w: 2, d: 0.5,
+for (const { style, label } of WALLS) {
+  const wall = { id: "w1", kind: "wall", style, label, x: 0, z: -0.75, w: 2, d: 0.5,
     rot: 0, exist: null, hidden: false };
   ok(buildRuleViolations([floor, wall], [floor]).length === 0,
-    `${kind} new wall 2.0x0.5 rot0 on floor saves clean`);
+    `${style} new wall 2.0x0.5 rot0 on floor saves clean`);
   ok(buildRuleViolations([floor, { ...wall, rot: 90, x: -0.75, z: 0 }],
-    [floor]).length === 0, `${kind} rot90 saves clean`);
+    [floor]).length === 0, `${style} rot90 saves clean`);
   ok(buildRuleViolations([floor, { ...wall, w: 2.5 }], [floor])
     .some((v) => v.includes("大小已鎖死")),
-    `${kind} resized wall rejected by size lock`);
+    `${style} resized wall rejected by size lock`);
   ok(buildRuleViolations([floor, { ...wall, rot: 45 }], [floor])
     .some((v) => v.includes("0/90")),
-    `${kind} 45-degree wall rejected (structural 0/90 only)`);
+    `${style} 45-degree wall rejected (structural 0/90 only)`);
 }
 
 console.log(`\nall ${n} wall GLB catalogue checks passed`);
