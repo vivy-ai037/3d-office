@@ -82,6 +82,7 @@ import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
   from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
 import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './humanoidRig.js';
+import { createFinishLighting } from './finishLighting.js';
 import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
    to an existing wall, wall geometry digs the hole, leaf animates
@@ -152,7 +153,7 @@ renderer.setPixelRatio(pixelRatioForStep(0));
 renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=THREE.PCFShadowMap;
-renderer.shadowMap.autoUpdate=false; /* refreshed every 2nd frame in animate() */
+renderer.shadowMap.autoUpdate=false; /* refreshed on the current quality cadence or a layout change */
 renderer.shadowMap.needsUpdate=true;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -597,9 +598,16 @@ scene.add(sun);
 var fill=new THREE.DirectionalLight(0xffe9c9,0.5); /* cream style: warm fill */fill.position.set(10,9,13);scene.add(fill);
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
 const frameMonitor=createFrameMonitor();
-const visualQuality=createRenderQuality(THREE,renderer,sun,{contactOpacity:v=>{
-  if(contactShadowBatch)contactShadowBatch.material.opacity=v;
-}});
+const finishes=createFinishLighting(THREE);
+const visualQuality=createRenderQuality(THREE,renderer,sun,{
+  device:()=>({width:innerWidth,height:innerHeight,
+    touch:window.matchMedia?.('(pointer:coarse)').matches||navigator.maxTouchPoints>1,
+    cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,
+    maxTextureSize:renderer.capabilities.maxTextureSize,software:!!qualityPinned}),
+  contactOpacity:v=>{
+    if(contactShadowBatch)contactShadowBatch.material.opacity=v;
+  }
+});
 /* ---------- lamp fixtures: every 燈具 gets real light at night ----------
    All lamp fixtures register here: the built-in office pendants, the
    floor lamp and desk lamp, and every build-catalogue 燈 (lamp) /
@@ -1410,6 +1418,7 @@ function plateMesh(scale,depth,material,y){
    floor pieces themselves (merged vertex-colour planks). */
 var floor=plateMesh(1,0.5,mat(STYLE.plateCarpet,0.98),-0.5);
 floor.name='floor';
+finishes.apply(floor.material,'floor','carpet');
 plateMesh(1.025,0.34,mat(STYLE.skirting,0.85),-0.84); /* plinth */
 
 /* frameless floor-to-ceiling glass around the plate (no mullion grid:
@@ -1431,6 +1440,7 @@ var frostedGlassMat=new THREE.MeshPhysicalMaterial({color:0xf3ead8,
 var doorGlassMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,
   roughness:0.22,metalness:0,transparent:true,opacity:0.36,
   side:THREE.DoubleSide,depthWrite:false});
+[glassMat,frostedGlassMat,doorGlassMat].forEach(function(m){finishes.apply(m,'glass');});
 /* Near-wall fade (owner approved 2026-12-30; deepened same day
    after the owner screenshot "透明咗但仲係睇唔到隻人"): only
    building shell pieces on the camera side of the orbit target
@@ -1496,7 +1506,7 @@ function nearWallRegister(group,root,id){
         if(a2===unit)break;
       }
       if(n.isMesh&&n.material&&n.material.clone){
-        n.material=n.material.clone();
+        n.material=finishes.clone(n.material);
         mats.push({mesh:n,mat:n.material,baseOp:n.material.opacity,
           baseTr:n.material.transparent,baseDw:n.material.depthWrite,
           baseCast:n.castShadow});
@@ -1760,6 +1770,7 @@ var builtinDoors=[]; /* {pivot,handle,len,closed,parts,exist} */
 function collect(obj){if(collectParts)collectParts.push(obj);}
 var roomGlassMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,roughness:0.05,
   transparent:true,opacity:0.16,side:THREE.DoubleSide,depthWrite:false});
+finishes.apply(roomGlassMat,'glass');
 /* One leaf of the double glass meeting door (Leo picked style 2,
    2026-12-31): aluminium stiles/rails, frosted glass, long vertical
    pull handle on both faces near the centre seam, hinge barrels on
@@ -2042,6 +2053,7 @@ var MX0=3.7,MX1=8.85,MZ0=0.7,MZ1=5.85;
 (function meetingRoom(){
   var glassWallMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,roughness:0.05,transparent:true,
     opacity:0.15,side:THREE.DoubleSide,depthWrite:false});
+  finishes.apply(glassWallMat,'glass');
   function glassPanel(w,x,z,ry){
     /* office partition: warm-white lower panel, glass above,
        aluminium rails, grey skirting (same as glassPartition) */
@@ -4157,6 +4169,7 @@ function wallMaterial(style,uv){
          floors/walls the glass frame pattern washed out */
       transparent:!!def.transparent,opacity:def.transparent?0.68:1,
       side:THREE.DoubleSide});
+    finishes.apply(wallMatCache[key],def.transparent?'glass':'wall',style);
   }
   return wallMatCache[key];
 }
@@ -4258,6 +4271,7 @@ function buildUnifiedFloor(g,item){
     tx.repeat.set(uv.u1-uv.u0,uv.v1-uv.v0);tx.offset.set(uv.u0,uv.v0);
     floorMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
       roughness:spec.material.roughness,metalness:0});
+    finishes.apply(floorMatCache[key],'floor',style);
   }
   var geoKey=item.w+'x'+item.d;
   if(!floorGeoCache[geoKey])
@@ -5811,6 +5825,7 @@ function bmApplyToScene(){
   library.refresh(bmItems);
   doorSyncFromLayout();
   bmSyncContactShadows();
+  finishes.sync(bmItems);
   bmSyncHitPlanes();bmSyncSelection();bmSyncGridMode();
   if(typeof refreshZoneRoomButtons==='function')refreshZoneRoomButtons();
   if(typeof charLayoutChangedSoon==='function')charLayoutChangedSoon();
@@ -11953,11 +11968,11 @@ const placeGuest=dashboard(api,controls,()=>{
   stats:()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
     propBatches:propBatchStats.batches,propInstances:propBatchStats.instances,
     calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep,
-    ...visualQuality.stats(),...frameMonitor.stats(),
+    ...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),
     geometries:renderer.info?.memory?.geometries??null,textures:renderer.info?.memory?.textures??null,
     contactDrawCalls:contactShadowBatch.count?1:0})
 });
-window.__officeQualityDebug=()=>({...visualQuality.stats(),...frameMonitor.stats(),qualityStep,
+window.__officeQualityDebug=()=>({...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),qualityStep,
   calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
   textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,
   contactDrawCalls:contactShadowBatch.count?1:0});
@@ -12123,6 +12138,7 @@ function adaptRenderQuality(costMs){
    (ratio 1.25, never the old 0.75). */
 if(isSoftwareRenderer()){
   qualityPinned=true;
+  visualQuality.refreshDevice();
   applyQualityStep(QUALITY_RATIO_CAPS.length-1);
 }
 /* three version-drift guard (Leo local 2026-12-31): newer three
@@ -12191,8 +12207,9 @@ function animate(now){
     }
     updateStatusDots();
     updateSky(dt,t);
-    visualQuality.apply(qualityStep,camera.position.distanceTo(controls.target),controls.target,bmOpen||bmTopDown);
-    visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun);
+    const profile=visualQuality.apply(qualityStep,camera.position.distanceTo(controls.target),controls.target,bmOpen||bmTopDown);
+    visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun,skyElevNow);
+    finishes.update(profile,scene.background,hemi,sun,skyDayF,!!bmDrag);
     updateGlb(dt,t);
     updateCeoGlb(dt,t);
     updateVivyGlb(dt,t);
@@ -12278,6 +12295,7 @@ animate(); /* first frame synchronously, then rAF loop */
    and nothing flies away from it on load. Tapping 高速ババア still
    opens her preview. */
 
+window.addEventListener('resize',visualQuality.refreshDevice);
 window.addEventListener('resize',layoutScene);
 window.addEventListener('orientationchange',function(){
   layoutScene();

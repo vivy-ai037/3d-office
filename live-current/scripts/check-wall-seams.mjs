@@ -9,6 +9,8 @@
 //   - the doorwall doorway is clear (no skirting across the opening)
 //   - an L corner + straight run union has no gap along the seam
 import { readFileSync } from "node:fs";
+import { isCoastalOfficeFurniture } from '../client/src/office/coastalOfficeArt.js';
+import { isCoastalPantryFurniture } from '../client/src/office/coastalPantryArt.js';
 import { OFFICE_STYLE } from "../client/src/office/floorStyle.js";
 
 const src = readFileSync(new URL("../client/src/office/scene.ts", import.meta.url), "utf8");
@@ -78,13 +80,13 @@ const build = new Function("THREE", "box", "cyl", "sph", "C", "frameMat",
   "buildUnifiedWall", "buildUnifiedFloor", "isWallKind", "library",
   "roomGlassMat", "registerLampFixture", "mug", "canvasTex", "rr", "FONT",
   "STYLE", "frostedGlassMat", "floorMeshFor", "doubleDoorLeafSpecs",
-  "glassDoorLeaf",
+  "glassDoorLeaf", "isCoastalOfficeFurniture", "isCoastalPantryFurniture",
   `${fnText}\nreturn bmBuildAdded;`)(
   THREE, box, cyl, sph, C, {}, buildUnifiedWall, buildUnifiedFloor,
   () => true, { meshFor: () => null, model: () => null },
   {}, () => {}, () => {},
   () => ({ tex: {}, redraw() {} }), () => {}, "sans-serif",
-  OFFICE_STYLE, {}, () => null, () => [], () => ({}));
+  OFFICE_STYLE, {}, () => null, () => [], () => ({}), isCoastalOfficeFurniture, isCoastalPantryFurniture);
 
 function buildPiece(kind, w, d, extra = {}) {
   records = [];

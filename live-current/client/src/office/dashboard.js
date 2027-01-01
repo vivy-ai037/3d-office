@@ -22,7 +22,9 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <p>單指或滑鼠左鍵拖曳旋轉，雙指平移、捏合縮放。建造時拖地板或未選物件轉視角，點選家具後再拖可搬動，地板可用方向鍵或 Alt 拖動，俯視圖拖動平移。</p>
     <h2>模型及效能</h2>
     <label>畫面質素 <select id="visualQuality" aria-label="畫面質素">
-      <option value="classic">原有畫質</option><option value="refined">精緻畫質（測試）</option><option value="efficient">流暢畫質</option>
+      <option value="auto">自動</option><option value="refined">精緻</option>
+      <option value="balanced">均衡</option><option value="efficient">流暢</option>
+      <option value="classic">原有畫質</option>
     </select></label>
     <button id="visualPreview" type="button">預覽 CEO 辦公區</button>
     <p id="visualNote" role="status">只影響你嘅畫面，唔改場景。</p>
@@ -74,11 +76,23 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
       }
     }
     const quality=get('visualQuality'),qualityNote=get('visualNote')
+    const tierName={refined:'精緻',balanced:'均衡',efficient:'流暢',classic:'原有畫質'}
+    let lastQuality=''
+    function describeQuality(){
+      const s=performanceOptions.stats()
+      const next=quality.value+'/'+s.effectiveTier
+      if(lastQuality===next)return
+      lastQuality=next
+      const label=tierName[s.effectiveTier]||'調整中'
+      qualityNote.textContent=quality.value==='auto'?'自動調節中 · 目前用緊'+label+'。只影響呢部裝置。':
+        quality.value===s.effectiveTier?'目前用緊'+label+'。只影響呢部裝置。':'因應效能，暫時用緊'+label+'。'
+    }
     if(performanceOptions.setVisualMode){
       quality.value=performanceOptions.visualMode()
       quality.onchange=()=>{
         performanceOptions.setVisualMode(quality.value)
-        qualityNote.textContent='畫質已切換（本機預覽）'
+        lastQuality=''
+        requestAnimationFrame(()=>requestAnimationFrame(describeQuality))
       }
       get('visualPreview').onclick=()=>{
         const found=performanceOptions.previewQuality?.()
@@ -94,7 +108,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
       if(!showStats||!panel.classList.contains('open')||extras.hidden)return
       const s=performanceOptions.stats()
       const fmt=v=>Number.isFinite(v)?v.toLocaleString():'—'
-      monitor.textContent='FPS '+fmt(s.fps)+' · CPU 幀耗時 '+fmt(s.cpuMs)+' ms · Draw Calls '+fmt(s.calls)+' · 三角面 '+fmt(s.triangles)+' · 貼圖 '+fmt(s.textures)+' · 幾何 '+fmt(s.geometries)+' · 陰影 '+fmt(s.shadowSize)+' px · 接觸陰影 '+fmt(s.contactDrawCalls)+' 批次 · 自適應級別 '+fmt(s.qualityStep)
+      monitor.textContent=(tierName[s.effectiveTier]||'')+' · FPS '+fmt(s.fps)+' · CPU 幀耗時 '+fmt(s.cpuMs)+' ms · Draw Calls '+fmt(s.calls)+' · 三角面 '+fmt(s.triangles)+' · 貼圖 '+fmt(s.textures)+' · 幾何 '+fmt(s.geometries)+' · 陰影 '+fmt(s.shadowSize)+' px · 接觸陰影 '+fmt(s.contactDrawCalls)+' 批次 · 自適應級別 '+fmt(s.qualityStep)
     }
     statsButton.onclick=()=>{
       showStats=!showStats;monitor.hidden=!showStats
@@ -102,7 +116,11 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
       statsButton.setAttribute('aria-pressed',String(showStats))
       refreshStats()
     }
-    setInterval(refreshStats,1000)
+    setInterval(()=>{
+      if(!panel.classList.contains('open')||extras.hidden)return
+      if(performanceOptions.setVisualMode)describeQuality()
+      refreshStats()
+    },1000)
   }
   const speed=get('orbitSpeed')
   try{speed.value=localStorage.getItem('office.orbit')||'62'}catch{}

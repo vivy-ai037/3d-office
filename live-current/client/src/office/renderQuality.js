@@ -1,16 +1,35 @@
-// Optional local visual preview; never reads/writes layout or server data.
-// Three r160-compatible shadow controls and measured presentation statistics.
-export const QUALITY_MODES = ['classic','refined','efficient']
-export function normalizeQualityMode(mode){return QUALITY_MODES.includes(mode)?mode:'classic'}
-export function qualityProfile(mode,step,maxTextureSize=2048){
+// Appearance preferences are local. Leave the saved scene and asset LOD alone.
+export const QUALITY_MODES = ['auto','classic','refined','balanced','efficient']
+export function normalizeQualityMode(mode){
+  return QUALITY_MODES.includes(mode)?mode:'auto'
+}
+// Use device hints only to choose the initial budget. Actual frame times
+// govern subsequent reductions and recovery. Unknown memory is common on iOS.
+export function automaticTier({width=1280,height=800,touch=false,cores=0,memory=0,software=false,maxTextureSize=4096}={}){
+  if(software || maxTextureSize<2048 || (memory>0&&memory<=2) || (cores>0&&cores<=2))return 'efficient'
+  const compact=touch&&Math.min(width,height)<600
+  if(compact && ((memory>0&&memory<=4)||(cores>0&&cores<=4)))return 'efficient'
+  if(touch || Math.min(width,height)<650 || (memory>0&&memory<=4) || (cores>0&&cores<=4))return 'balanced'
+  return 'refined'
+}
+export function qualityProfile(mode,step,maxTextureSize=2048,deviceTier='balanced'){
   mode=normalizeQualityMode(mode)
-  const refined=mode==='refined'&&step<2
+  let tier=mode==='auto'?deviceTier:mode
+  if(tier!=='classic'){
+    if(step>=2)tier='efficient'
+    else if(step===1&&tier==='refined')tier='balanced'
+  }
+  const refined=tier==='refined',balanced=tier==='balanced',eco=tier==='efficient'
   return {
-    refined,
-    size:Math.min(maxTextureSize,mode==='efficient'?512:refined&&step===0?2048:1024),
-    radius:refined?2.2:1,
-    normalBias:refined?.025:0,
-    opacity:mode==='efficient'?.16:refined?.28:.20
+    tier,refined,
+    size:Math.min(maxTextureSize,eco?512:refined?2048:1024),
+    radius:refined?2.35:balanced?1.5:1,
+    normalBias:refined ? .018 : balanced ? .022 : eco ? .03 : 0,
+    opacity:eco ? .16 : refined ? .255 : balanced ? .225 : .20,
+    grain:refined ? 1 : balanced ? .76 : 0,
+    ao:refined ? 1 : balanced ? .78 : 0,
+    glass:refined ? 1 : balanced ? .78 : 0,
+    relight:tier!=='classic'
   }
 }
 export function shadowFraming(refined,distance,target,isBuild){
@@ -22,8 +41,11 @@ export function shadowFraming(refined,distance,target,isBuild){
   return {x:snap(target.x),z:snap(target.z),hx:half,hz:half}
 }
 export function createRenderQuality(T,renderer,sun,visualOptions={}){
-  let mode='classic', profile=null,frameKey='',framing=null
-  const neutralBounce=new T.Color(0xcac3ae)
+  let mode='auto', profile=null,frameKey='',framing=null
+  const bounce=new T.Color(0xe8d7bd), dusk=new T.Color(0xffbd8e)
+  const nightSky=new T.Color(0xadc6ed), softFill=new T.Color(0xffe9c9)
+  let tier=automaticTier(visualOptions.device?.())
+  let previousStep=-1,previousMode='',previousTier=''
   try{mode=normalizeQualityMode(localStorage.getItem('office.visualQuality'))}catch{}
   const target=sun.target
   // Directional light target must be attached to the scene for updates.
@@ -33,8 +55,11 @@ export function createRenderQuality(T,renderer,sun,visualOptions={}){
     try{localStorage.setItem('office.visualQuality',mode)}catch{}
     return mode
   }
+  function refreshDevice(){tier=automaticTier(visualOptions.device?.())}
   function apply(step,distance,center,isBuild){
-    const p=qualityProfile(mode,step,renderer.capabilities.maxTextureSize||1024)
+    const changed=previousStep!==step||previousTier!==tier||previousMode!==mode
+    const p=changed?qualityProfile(mode,step,renderer.capabilities.maxTextureSize||1024,tier):profile
+    previousStep=step;previousTier=tier;previousMode=mode
     if(!profile||p.size!==profile.size||p.radius!==profile.radius||p.normalBias!==profile.normalBias){
       if(sun.shadow.mapSize.x!==p.size){
         // Resize only when necessary, never on every frame.
@@ -46,7 +71,7 @@ export function createRenderQuality(T,renderer,sun,visualOptions={}){
     }
     if(!profile||profile.opacity!==p.opacity)visualOptions.contactOpacity?.(p.opacity)
     profile=p
-    const f=shadowFraming(p.refined,distance,center,isBuild)
+    const f=shadowFraming(p.refined||p.tier==='balanced',distance,center,isBuild)
     const key=[f.x,f.z,f.hx,f.hz].join('/')
     if(key!==frameKey){
       target.position.set(f.x,0,f.z)
@@ -60,15 +85,28 @@ export function createRenderQuality(T,renderer,sun,visualOptions={}){
     sun.position.add(target.position)
     return p
   }
-  function styleSky(day,cloud,hemi,fill,light){
-    if(!profile?.refined)return
-    // Less flat fill; keep character visibility at night and add directional contrast by day.
-    hemi.intensity*=1-.12*day
-    fill.intensity*=1-.16*day
-    light.intensity*=1+.12*day*(1-cloud)
-    hemi.groundColor.lerp(neutralBounce,.38*day)
+  function styleSky(day,cloud,hemi,fill,light,elev=30){
+    // updateSky resets sun + hemispheric colour/intensity each frame.
+    // Reset fill colour too, so toggling classic leaves no tint behind.
+    fill.color.copy(softFill)
+    if(!profile?.relight)return
+    const golden=Math.max(0,1-Math.abs(elev-3)/12)*(1-.64*cloud)
+    const night=1-day
+    const clarity=day*(1-cloud)
+    hemi.groundColor.lerp(bounce,.64*day).lerp(dusk,.24*golden)
+    hemi.color.lerp(nightSky,.25*night).lerp(dusk,.12*golden)
+    hemi.intensity*=1-.075*clarity+.10*night+.09*cloud
+    fill.color.lerp(nightSky,.68*night).lerp(dusk,.38*golden)
+    fill.intensity*=1-.16*clarity+.18*night
+    light.color.lerp(dusk,.34*golden)
+    light.intensity*=1+.115*clarity+.16*golden
+    renderer.toneMappingExposure+=.025*night-.022*clarity-.018*golden
   }
-  return {setMode,mode:()=>mode,apply,styleSky,stats:()=>({mode,shadowSize:profile?.size??1024,shadowFraming:framing,effectiveRefined:profile?.refined??false})}
+  return {setMode,refreshDevice,mode:()=>mode,apply,styleSky,stats:()=>({
+    mode,deviceTier:tier,effectiveTier:profile?.tier??tier,shadowSize:profile?.size??1024,
+    shadowFraming:framing,effectiveRefined:profile?.refined??false,
+    ambientOcclusion:!!profile?.ao,glassReflections:!!profile?.glass
+  })}
 }
 export function createFrameMonitor(now=()=>performance.now()){
   let start=null,n=0,total=0,latest={fps:null,cpuMs:null,sampleCount:0}
