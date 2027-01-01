@@ -7,16 +7,27 @@
 
 // Texture variants: adding a style = adding one entry (texture + tint),
 // geometry/panels/collision are shared. No hardcoded count.
-// Texture keys are hyphenated and must match WALL_TEXTURE_DATA keys
-// exactly (scripts/check-wall-textures.mjs fails on any mismatch).
+// texture values are keys into WALL_TEXTURE_DATA
+// (client/src/assets/wall-textures-data.ts) and must match exactly —
+// hyphenated ('wall-wood-slat'), NOT the underscore legacy kind names
+// ('wall_wood_slat'). The underscore form silently missed every lookup
+// and all walls rendered textureless (Leo 2027-01-01);
+// scripts/check-wall-textures.mjs guards the match.
+// Leo 2027-01-01: 7 wall texture styles on the one unified wall
+// model — his picks 1,2,3,4,6,7,9 from the 10-design sheet
+// (5/8/10 dropped, earlier generated set removed). 1/2/3 keep the
+// original style ids (cream_panel/mint_glass/wood_slat) with new
+// textures, so existing scene walls keep style/position/rot/
+// attachments and just render the new texture; 4/6/7/9 are new ids.
+// Order here = catalogue card order in the 結構 tab.
 export const WALL_STYLES = {
   cream_panel:      { texture: 'wall-cream-panel',      tint: '#ffffff', roughness: 0.8 },
-  mint_glass:       { texture: 'wall-glass-mint',       tint: '#dff3ec', roughness: 0.25, transparent: true },
+  mint_glass:       { texture: 'wall-glass-mint',       tint: '#ffffff', roughness: 0.25, transparent: true },
   wood_slat:        { texture: 'wall-wood-slat',        tint: '#ffffff', roughness: 0.65 },
   cream_padded:     { texture: 'wall-cream-padded',     tint: '#ffffff', roughness: 0.9 },
   cream_brick:      { texture: 'wall-cream-brick',      tint: '#ffffff', roughness: 0.85 },
   oak_plank:        { texture: 'wall-oak-plank',        tint: '#ffffff', roughness: 0.65 },
-  grey_microcement: { texture: 'wall-grey-microcement', tint: '#ffffff', roughness: 0.8 },
+  grey_microcement: { texture: 'wall-grey-microcement', tint: '#ffffff', roughness: 0.9 },
 };
 export function registerWallStyle(id, def) {
   if (!def?.texture) throw new Error(`wall style ${id}: texture required`);

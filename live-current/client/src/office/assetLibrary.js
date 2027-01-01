@@ -1,3 +1,6 @@
+import { CREAM_KIND_CONTEXT, creamRemapLinearRgb, creamRemapRgb }
+  from './creamStyle.js';
+
 // The server catalogue is authoritative; no fixed asset URLs are required.
 // All furniture GLBs are always:true (Leo 2026-12-31: 所有 GLB 推上
 // Live replace 原有物品，舊物品刪除): every placed piece whose kind
@@ -12,7 +15,9 @@
 export function assetFits(asset,item,variant){
   // Chair colourway: meeting / explicitly black chairs take the
   // black GLB, every other chair the teal one (same kind, same
-  // locked 1x1 footprint, saved layout untouched).
+  // locked 1x1 footprint, saved layout untouched). Both render
+  // cream fabric under the cream-style remap at load; the
+  // colourway only picks which authored model loads.
   const blackChair=item.kind==='chair'&&/會議|黑|black/i.test(item.label||'')
   return !item.exist && asset.kind===item.kind &&
     Math.abs(asset.w-item.w)<.0001 && Math.abs(asset.d-item.d)<.0001 &&
@@ -51,10 +56,83 @@ export function assetLibrary(T,api,decode,onChange){
         Math.abs(bounds.min.y)>.03)
         throw Error('模型尺寸超出家具範圍')
       if(wallSign)g.scene.position.y=1.35
-      // Materials stay exactly as authored: desk-nook GLBs carry
-      // COLOR_0 vertex colours and no baseColorFactor, so replacing
-      // the material (e.g. plain white) would erase their colours.
-      g.scene.traverse(n=>{if(n.isMesh){n.castShadow=true;n.receiveShadow=true}})
+      // Cream style (Leo 2027-01-01): remap authored colours into
+      // the cream family at load, once, on the cached scene — every
+      // clone and the InstancedMesh batch share the remapped
+      // geometry/material. COLOR_0 vertex colours and material
+      // baseColorFactor are linear-sRGB (creamRemapLinearRgb);
+      // geometry, pivots and (absent) animation are untouched, and
+      // character GLBs never pass through here. Context by kind:
+      // teal/black chairs -> cream fabric, toilet-sign icons keep
+      // their hue, screens keep saturated blue, plants -> sage.
+      const creamContext=CREAM_KIND_CONTEXT[asset.kind]||'furniture'
+      const seenGeo=new Set(),seenMat=new Set()
+      g.scene.traverse(n=>{
+        if(!n.isMesh)return
+        n.castShadow=true;n.receiveShadow=true
+        const geo=n.geometry
+        if(geo&&!seenGeo.has(geo)){
+          seenGeo.add(geo)
+          const col=geo.attributes?.color
+          if(col){
+            for(let i=0;i<col.count;i++){
+              const [r,g2,b]=creamRemapLinearRgb(
+                col.getX(i),col.getY(i),col.getZ(i),
+                {context:creamContext})
+              col.setXYZ(i,r,g2,b)
+            }
+            col.needsUpdate=true
+          }
+        }
+        for(const m of [n.material].flat()){
+          if(!m||seenMat.has(m))continue
+          seenMat.add(m)
+          // Textured GLB: remap the base-colour texture pixels
+          // into the cream family once at load (pattern/contrast
+          // preserved, alpha untouched), same as wall textures in
+          // scene.ts. Current furniture GLBs are vertex-colour
+          // only and wall GLBs render via wallTexture(), but a
+          // future textured furniture model must not bypass the
+          // cream style. Emissive maps stay (functional glow).
+          if(m.map?.image?.width){
+            try{
+              const img=m.map.image
+              const cv=document.createElement('canvas')
+              cv.width=img.width;cv.height=img.height
+              const cx=cv.getContext('2d',{willReadFrequently:true})
+              cx.drawImage(img,0,0)
+              const id=cx.getImageData(0,0,cv.width,cv.height)
+              const px=id.data
+              for(let i=0;i<px.length;i+=4){
+                if(px[i+3]===0)continue
+                const [r,g2,b]=creamRemapRgb(
+                  px[i]/255,px[i+1]/255,px[i+2]/255,
+                  {context:creamContext})
+                px[i]=Math.round(r*255);px[i+1]=Math.round(g2*255)
+                px[i+2]=Math.round(b*255)
+              }
+              cx.putImageData(id,0,0)
+              const tex=new T.CanvasTexture(cv)
+              tex.wrapS=m.map.wrapS;tex.wrapT=m.map.wrapT
+              tex.offset.copy(m.map.offset);tex.repeat.copy(m.map.repeat)
+              tex.center.copy(m.map.center);tex.rotation=m.map.rotation
+              tex.colorSpace=m.map.colorSpace;tex.flipY=m.map.flipY
+              tex.channel=m.map.channel;tex.anisotropy=m.map.anisotropy
+              tex.needsUpdate=true
+              m.map=tex;m.needsUpdate=true
+            }catch{/* tainted canvas: authored texture still shows */}
+          }
+          // Material colour is linear working-space in three.js;
+          // white (vertex-colour GLBs) remaps to cream-white tint
+          // only when there is no vertex colour carrying the look,
+          // otherwise it must stay white or it would double-tint.
+          if(m.color&&!geo?.attributes?.color){
+            const [r,g2,b]=creamRemapLinearRgb(
+              m.color.r,m.color.g,m.color.b,{context:creamContext})
+            m.color.setRGB(r,g2,b)
+          }
+        }
+      })
       cache.set(asset.id,g.scene)
       return g.scene
     })().finally(()=>pending.delete(asset.id))

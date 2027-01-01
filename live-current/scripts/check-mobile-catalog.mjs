@@ -2,7 +2,8 @@
 // (CEO relay of the owner's phone complaint): catalogue defaults
 // open on phone build-mode entry, preview fills the card, the
 // footprint badge shrinks clear of the preview, and every one of
-// the 74 catalogue kinds has a thumbnail builder branch (missing
+// the 58 catalogue kinds (pillar removed) (wall/floor style cards expand per style)
+// has a thumbnail builder branch (missing
 // thumbnails target 0; runtime count/missing list come from
 // window.__officeCatalogThumbs() in the audit probe).
 import { readFileSync } from "node:fs";
@@ -20,9 +21,9 @@ function ok(cond, label) {
   if (!cond) failures++;
 }
 
-// 74 kinds, each with a bmBuildAdded preview branch => thumbnail.
+// 58 kinds, each with a bmBuildAdded preview branch => thumbnail.
 const kinds = [...catalog.matchAll(/^  (\w+):\{label:/gm)].map((m) => m[1]);
-ok(kinds.length === 74, `catalogue kinds = ${kinds.length} (expect 74)`);
+ok(kinds.length === 58, `catalogue kinds = ${kinds.length} (expect 58)`);
 const buildStart = scene.indexOf("function bmBuildAdded");
 const buildEnd = scene.indexOf("\nfunction ", buildStart + 10);
 const builder = scene.slice(buildStart, buildEnd);
@@ -32,21 +33,21 @@ ok(noBuilder.length === 0,
   (noBuilder.length ? ` (${noBuilder.join(",")})` : ""));
 
 // Card markup: thumbnail img + footprint badge + name per kind.
-ok(scene.includes(`'<span class="bmThumb"><img data-thumb="'+kind+'"`),
-  "every card carries a data-thumb preview img");
-ok(scene.includes(`+'<span class="bmBadge">'+badge+'</span>'`),
-  "every card carries the footprint badge");
-ok(scene.includes("Object.keys(BM_KINDS).forEach(function(kind){"),
-  "cards are built for every BM_KINDS entry");
+ok(scene.includes(`'<span class="bmThumb"><img data-thumb="'+entry.key+'"`),
+  "every card carries a data-thumb preview img keyed by card entry");
+ok(!scene.includes('class="bmBadge"'),
+  "no size-tag badge DOM on cards (Leo 2027-01-01)");
+ok(scene.includes("bmCatalogEntries().forEach(function(entry){"),
+  "cards are built for every catalogue entry (style cards included)");
 
 // Thumbnail generation: all kinds queued, one retry, missing named.
-ok(scene.includes("var pending=Object.keys(BM_KINDS).filter(function(k){"),
-  "bmEnsureThumbs queues every kind without a cached thumbnail");
-ok(scene.includes("else if(!attempts[kind]){attempts[kind]=1;pending.push(kind);}"),
+ok(scene.includes("var pending=bmCatalogEntries().filter(function(e){"),
+  "bmEnsureThumbs queues every card entry without a cached thumbnail");
+ok(scene.includes("else if(!attempts[entry.key]){attempts[entry.key]=1;pending.push(entry);}"),
   "a failed thumbnail render is retried once, never left blank silently");
-ok(scene.includes("missing:kinds.filter(function(k){return !bmThumbCache[k];})"),
-  "__officeCatalogThumbs() names any missing-thumbnail kinds");
-ok(scene.includes("var dist=radius/Math.sin(19*Math.PI/180)*1.05/1.13;"),
+ok(scene.includes("missing:entries.filter(function(e){return !bmThumbCache[e.key];})"),
+  "__officeCatalogThumbs() names any missing-thumbnail cards");
+ok(scene.includes("var dist=radius/Math.sin(19*Math.PI/180)*1.02;"),
   "thumbnail framing is a bounding-sphere fit (piece fills preview)");
 
 // Phone defaults open; desktop/tablet path unchanged.

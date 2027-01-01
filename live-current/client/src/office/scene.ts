@@ -89,6 +89,14 @@ import { WALL_STYLES, buildWall } from './wallSystem.js';
 import { FLOOR_STYLES, LEGACY_FLOOR_KIND_STYLE, buildFloor,
   groupFloorTiles } from './floorSystem.js';
 import { WALL_TEXTURE_DATA } from '../assets/wall-textures-data';
+/* Cream style (Leo 2027-01-01): central colour mapping — every
+   procedural material, wall-texture pixel, floor palette and
+   catalogue thumbnail/ghost colour routes through creamStyle.js;
+   furniture GLBs remap in assetLibrary.js. Characters, health
+   bars, UI and screen content never pass through it. */
+import { CREAM_STYLE_VERSION, CREAM_WALL_CONTEXT, creamRemapHex,
+  creamRemapRgb, creamRemapCss, creamPatternContrast }
+  from './creamStyle.js';
 import { BEHAVIOUR, pickBehaviour, behaviourDuration,
   pickDeskActivity, departureAllowed, routeJitter } from './behaviour.js';
 export function initOffice(api) {
@@ -573,7 +581,7 @@ function layoutScene(){
 layoutScene();
 
 /* ---------- lights ---------- */
-var hemi=new THREE.HemisphereLight(0xfff6dd,0xa8d08d,0.95);scene.add(hemi);
+var hemi=new THREE.HemisphereLight(0xfff6dd,0xc9d2b8,0.95);scene.add(hemi);
 var sun=new THREE.DirectionalLight(0xfff3d0,2.2);
 sun.position.set(-10,20,-12);sun.castShadow=true;
 sun.shadow.mapSize.set(1024,1024);
@@ -581,7 +589,7 @@ sun.shadow.camera.left=-28;sun.shadow.camera.right=28;
 sun.shadow.camera.top=24;sun.shadow.camera.bottom=-24;
 sun.shadow.camera.far=85;sun.shadow.bias=-0.0004;
 scene.add(sun);
-var fill=new THREE.DirectionalLight(0xd8f2ff,0.5);fill.position.set(10,9,13);scene.add(fill);
+var fill=new THREE.DirectionalLight(0xffe9c9,0.5); /* cream style: warm fill */fill.position.set(10,9,13);scene.add(fill);
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
 /* ---------- lamp fixtures: every 燈具 gets real light at night ----------
    All lamp fixtures register here: the built-in office pendants, the
@@ -736,7 +744,13 @@ window.__officeLampDebug=function(){
 };
 
 /* ---------- helpers ---------- */
-function mat(c,r,m){return new THREE.MeshStandardMaterial({color:c,roughness:r===undefined?0.72:r,metalness:m||0});}
+/* Every procedural model colour routes through the cream mapping
+   here (box/cyl/sph all build via mat), so no furniture/structure
+   kind can keep a teal/black/saturated colour by accident. Direct
+   MeshStandardMaterial constructions below either use an already
+   cream colour or a documented functional exception (screen
+   faces, water, flame, indicator lights). */
+function mat(c,r,m){return new THREE.MeshStandardMaterial({color:creamRemapHex(c),roughness:r===undefined?0.72:r,metalness:m||0});}
 function RB(w,h,d,r){
   if(THREE.RoundedBoxGeometry)return new THREE.RoundedBoxGeometry(w,h,d,3,Math.min(r||0.04,Math.min(w,h,d)/2.01));
   return new THREE.BoxGeometry(w,h,d);
@@ -806,14 +820,14 @@ function islandShape(k){
   shp.closePath();return shp;
 }
 var grassTex=canvasTex(256,256,function(ctx,w,h){
-  ctx.fillStyle='#8fd07a';ctx.fillRect(0,0,w,h);
+  ctx.fillStyle='#c9d2b8';ctx.fillRect(0,0,w,h); /* cream style: sage lawn */
   var cell=64;
   for(var gy=0;gy<4;gy++)for(var gx=0;gx<4;gx++){
     var ox=gx*cell,oy=gy*cell;
     ctx.beginPath();ctx.moveTo(ox+32,oy+6);ctx.lineTo(ox+58,oy+58);ctx.lineTo(ox+6,oy+58);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?'rgba(255,255,255,.05)':'rgba(60,130,60,.05)';ctx.fill();
+    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?'rgba(255,249,232,.10)':'rgba(122,139,95,.10)';ctx.fill();
     ctx.beginPath();ctx.moveTo(ox+32,oy+58);ctx.lineTo(ox+58,oy+6);ctx.lineTo(ox+6,oy+6);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?'rgba(60,130,60,.05)':'rgba(255,255,255,.05)';ctx.fill();
+    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?'rgba(122,139,95,.10)':'rgba(255,249,232,.10)';ctx.fill();
   }
 });
 grassTex.tex.wrapS=grassTex.tex.wrapT=THREE.RepeatWrapping;
@@ -972,7 +986,7 @@ function updateSeaWaves(t,amp){
       var shape=new THREE.Shape();
       shape.moveTo(0,0);shape.lineTo(0,hgt);shape.lineTo(wid,0.1);shape.closePath();
       var m=new THREE.Mesh(new THREE.ShapeGeometry(shape),
-        new THREE.MeshStandardMaterial({color:sailCol,roughness:0.85,side:THREE.DoubleSide}));
+        new THREE.MeshStandardMaterial({color:creamRemapHex(sailCol),roughness:0.85,side:THREE.DoubleSide}));
       m.position.set(x0,0.58,0.02);m.castShadow=true;g.add(m);
     }
     sail(0.02,1.58,0.98);sail(-0.14,1.25,-0.72);
@@ -1191,7 +1205,7 @@ function updateSky(dt,t){
   hemi.intensity=(0.42+0.53*dayF)*(1-cloud*0.22)+nightF*0.05; /* day ~0.95, night floor ~0.47 so GLB characters stay lit */
   hemi.color.setHex(0xfff6dd).lerp(_c2.setHex(0x8fa8d8),nightF*0.85)
     .lerp(_c2.setHex(0xffc9a0),golden*0.4);
-  hemi.groundColor.setHex(0xa8d08d).lerp(_c2.setHex(0x24382e),nightF*0.85);
+  hemi.groundColor.setHex(0xc9d2b8).lerp(_c2.setHex(0x24382e),nightF*0.85);
   fill.intensity=0.22+0.28*dayF*(1-cloud*0.4); /* day 0.5, night floor 0.22 */
 
   /* stars + moon at night, hidden by cloud */
@@ -1227,7 +1241,7 @@ function updateSky(dt,t){
   moonLight.intensity=0.1+nightF*0.8+golden*0.12;
   if(typeof glassMat!=='undefined'){
     glassMat.opacity=0.13+nightF*0.09;
-    glassMat.color.setHex(0xdff4f7).lerp(_c2.setHex(0xffe0b0),nightF*0.55);
+    glassMat.color.setHex(0xf6efdd).lerp(_c2.setHex(0xffe0b0),nightF*0.55); /* cream glass */
   }
 
   /* rain */
@@ -1423,7 +1437,7 @@ plateMesh(1.025,0.34,mat(STYLE.skirting,0.85),-0.84); /* plinth */
 /* frameless floor-to-ceiling glass around the plate (no mullion grid:
    dense posts made the building look fenced in). South side is cut
    away low for the dollhouse view. */
-var glassMat=new THREE.MeshPhysicalMaterial({color:0xdff4f7,roughness:0.06,metalness:0,
+var glassMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd, /* cream glass */roughness:0.06,metalness:0,
   transparent:true,opacity:0.13,side:THREE.DoubleSide,depthWrite:false});
 /* Aluminium partition/door frame (office style 2026-12-31): every
    frameMat consumer — curtain wall, glass partitions, glasswall,
@@ -1433,10 +1447,10 @@ var frameMat=mat(STYLE.alu,0.4,0.35);
 /* Frosted glass for the wall top band + door leaves: translucent
    enough to read as glass, opaque enough to read as frosted.
    Base opacity < 0.5, so near-wall fade treats it as glass. */
-var frostedGlassMat=new THREE.MeshPhysicalMaterial({color:0xdceef0,
+var frostedGlassMat=new THREE.MeshPhysicalMaterial({color:0xf3ead8,
   roughness:0.38,metalness:0,transparent:true,opacity:0.42,
   side:THREE.DoubleSide,depthWrite:false});
-var doorGlassMat=new THREE.MeshPhysicalMaterial({color:0xe2f1f2,
+var doorGlassMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,
   roughness:0.22,metalness:0,transparent:true,opacity:0.36,
   side:THREE.DoubleSide,depthWrite:false});
 /* Near-wall fade (owner approved 2026-12-30; deepened same day
@@ -1602,9 +1616,9 @@ curtain(-18,9,-18,-12,WH,'start');  /* west: post at SW free end only */
 /* skirting + rug */
 var rugTex=canvasTex(512,512,function(ctx,w,h){
   ctx.fillStyle='#f6d7b8';ctx.fillRect(0,0,w,h);
-  ctx.strokeStyle='#ef8f6b';ctx.lineWidth=7;ctx.strokeRect(26,26,w-52,h-52);
-  ctx.strokeStyle='rgba(95,184,166,.55)';ctx.lineWidth=3;ctx.strokeRect(52,52,w-104,h-104);
-  ctx.fillStyle='rgba(95,184,166,.32)';
+  ctx.strokeStyle='#d98a72';ctx.lineWidth=7;ctx.strokeRect(26,26,w-52,h-52);
+  ctx.strokeStyle='rgba(154,170,128,.60)'; /* sage */ctx.lineWidth=3;ctx.strokeRect(52,52,w-104,h-104);
+  ctx.fillStyle='rgba(154,170,128,.38)';
   for(var i=0;i<8;i++)for(var j=0;j<8;j++){ctx.beginPath();ctx.arc(84+i*50,84+j*50,6,0,7);ctx.fill();}
 });
 var rug=new THREE.Mesh(new THREE.CircleGeometry(2.55,44),
@@ -1766,7 +1780,7 @@ var collectParts=null,ceoRoomParts=[],coffeeRoomParts=[],pantryParts=[];
    closed -> opening -> open -> closing state machine per door. */
 var builtinDoors=[]; /* {pivot,handle,len,closed,parts,exist} */
 function collect(obj){if(collectParts)collectParts.push(obj);}
-var roomGlassMat=new THREE.MeshPhysicalMaterial({color:0xe4f6f8,roughness:0.05,
+var roomGlassMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,roughness:0.05,
   transparent:true,opacity:0.16,side:THREE.DoubleSide,depthWrite:false});
 /* One leaf of the double glass meeting door (Leo picked style 2,
    2026-12-31): aluminium stiles/rails, frosted glass, long vertical
@@ -1865,9 +1879,13 @@ function roomDoor(x,z,theta,len,action){
   return g;
 }
 function roomSign(text,bg,x,z,w){
+  /* cream style: cream plate, the room accent survives as a soft
+     sage/apricot border, ink-brown text stays readable */
+  var accent=creamRemapCss(bg);
   var ct=canvasTex(760,170,function(ctx,cw,h){
-    ctx.fillStyle=bg;rr(ctx,6,6,cw-12,h-12,34);ctx.fill();
-    ctx.fillStyle='#ffffff';ctx.textAlign='center';ctx.font='900 72px '+FONT;
+    ctx.fillStyle='#fff9e8';rr(ctx,6,6,cw-12,h-12,34);ctx.fill();
+    ctx.strokeStyle=accent;ctx.lineWidth=10;rr(ctx,11,11,cw-22,h-22,30);ctx.stroke();
+    ctx.fillStyle='#5b4636';ctx.textAlign='center';ctx.font='900 72px '+FONT;
     ctx.fillText(text,cw/2,114);
   });
   var g=new THREE.Group();g.position.set(x,3.66,z);office.add(g);
@@ -1962,7 +1980,7 @@ plant(office,1.15,-7.65,0.9,0x63b18e);
 (function(){
   var ct=canvasTex(300,520,function(ctx,w,h){
     ctx.fillStyle='#f7f2e4';ctx.fillRect(0,0,w,h);
-    ctx.strokeStyle='#ef6f6c';ctx.lineWidth=14;ctx.strokeRect(16,16,w-32,h-32);
+    ctx.strokeStyle='#d98a72';ctx.lineWidth=14;ctx.strokeRect(16,16,w-32,h-32);
     ctx.fillStyle='#5b4636';ctx.textAlign='center';ctx.font='900 118px '+FONT;
     ctx.fillText('千',w/2,160);ctx.fillText('万',w/2,310);ctx.fillText('両',w/2,460);
   });
@@ -1998,7 +2016,7 @@ box(leoDesk,0.64,0.05,0.52,0xb58e57,0.95,1.49,-0.28,{ry:-0.15,rough:0.9});
   cyl(g,0.13,0.15,0.04,0x9a7b5f,0,0.02,0,{});
   var arm=cyl(g,0.025,0.025,0.62,0x9a7b5f,0.1,0.3,0,{});arm.rotation.z=-0.35;
   var shade=cyl(g,0.06,0.14,0.2,C.blue,0.24,0.62,0,{});shade.rotation.z=0.7;
-  shade.material=new THREE.MeshStandardMaterial({color:C.blue,
+  shade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(C.blue),
     roughness:0.5,side:THREE.DoubleSide});
   var bulb=sph(g,0.045,0xffe2ae,0.3,0.56,0,{cast:false,
     material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
@@ -2044,7 +2062,7 @@ pendant(office,3.4,-5.4,3.05);
 var meet=new THREE.Group();meet.position.set(3.9,0,-1.5);office.add(meet); /* east meeting room */
 var MX0=3.7,MX1=8.85,MZ0=0.7,MZ1=5.85;
 (function meetingRoom(){
-  var glassWallMat=new THREE.MeshPhysicalMaterial({color:0xe4f6f8,roughness:0.05,transparent:true,
+  var glassWallMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,roughness:0.05,transparent:true,
     opacity:0.15,side:THREE.DoubleSide,depthWrite:false});
   function glassPanel(w,x,z,ry){
     /* office partition: warm-white lower panel, glass above,
@@ -2083,8 +2101,9 @@ var MX0=3.7,MX1=8.85,MZ0=0.7,MZ1=5.85;
     closed:-Math.PI/2,leaves:meetLeaves,parts:null,exist:'meetRoom'});
   /* sign */
   var signTex=canvasTex(640,150,function(ctx,w,h){
-    ctx.fillStyle='#4e9678';rr(ctx,6,6,w-12,h-12,30);ctx.fill();
-    ctx.fillStyle='#ffffff';ctx.textAlign='center';ctx.font='900 64px '+FONT;
+    ctx.fillStyle='#fff9e8';rr(ctx,6,6,w-12,h-12,30);ctx.fill();
+    ctx.strokeStyle='#b7c4a4';ctx.lineWidth=9;rr(ctx,10,10,w-20,h-20,26);ctx.stroke();
+    ctx.fillStyle='#5b4636';ctx.textAlign='center';ctx.font='900 64px '+FONT;
     ctx.fillText('會議室',w/2,98);
   });
   var sign=new THREE.Mesh(new THREE.PlaneGeometry(1.7,0.4),
@@ -2117,9 +2136,9 @@ var whiteboard=canvasTex(1200,760,function(ctx,w,h){
   ctx.strokeStyle='rgba(81,99,110,.16)';ctx.lineWidth=2;
   for(var gx=80;gx<w;gx+=80){ctx.beginPath();ctx.moveTo(gx,0);ctx.lineTo(gx,h);ctx.stroke();}
   for(var gy=80;gy<h;gy+=80){ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(w,gy);ctx.stroke();}
-  ctx.fillStyle='#4e9678';ctx.textAlign='left';ctx.font='900 72px '+FONT;
+  ctx.fillStyle='#7a8b5f';ctx.textAlign='left';ctx.font='900 72px '+FONT; /* sage ink */
   ctx.fillText('開會傾咩好？',64,110);
-  ctx.strokeStyle='#ef6f6c';ctx.lineWidth=9;ctx.lineCap='round';
+  ctx.strokeStyle='#d98a72';ctx.lineWidth=9;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(66,140);ctx.quadraticCurveTo(320,162,560,138);ctx.stroke();
   ctx.font='700 52px '+FONT;ctx.fillStyle='#5b4636';
   ctx.fillText('1. 今日做邊樣先',80,248);
@@ -2132,12 +2151,12 @@ var whiteboard=canvasTex(1200,760,function(ctx,w,h){
   ctx.beginPath();ctx.moveTo(1015,235);ctx.lineTo(1032,140);ctx.lineTo(958,195);ctx.stroke();
   ctx.beginPath();ctx.arc(918,295,9,0,7);ctx.fillStyle='#5b4636';ctx.fill();
   ctx.beginPath();ctx.arc(985,295,9,0,7);ctx.fill();
-  ctx.strokeStyle='#ef6f6c';ctx.lineWidth=8;
+  ctx.strokeStyle='#d98a72';ctx.lineWidth=8;
   ctx.beginPath();ctx.moveTo(700,560);ctx.quadraticCurveTo(850,480,1010,545);ctx.stroke();
   ctx.beginPath();ctx.moveTo(1010,545);ctx.lineTo(962,528);ctx.moveTo(1010,545);ctx.lineTo(972,580);ctx.stroke();
-  ctx.fillStyle='#c46a1b';ctx.font='900 58px '+FONT;
+  ctx.fillStyle='#b57a52';ctx.font='900 58px '+FONT;
   ctx.fillText('快、準、招財',64,640);
-  ctx.fillStyle='#7d94a6';ctx.font='700 40px '+FONT;
+  ctx.fillStyle='#a98f6f';ctx.font='700 40px '+FONT;
   ctx.fillText('— 高速ババア · CEO',64,706);
 });
 (function(){
@@ -2161,10 +2180,10 @@ var whiteboard=canvasTex(1200,760,function(ctx,w,h){
     ctx.fillStyle='#fffdf4';ctx.fillRect(0,0,w,h);
     ctx.fillStyle='#5b4636';ctx.textAlign='left';ctx.font='900 58px '+FONT;
     ctx.fillText('Brainstorm',48,84);
-    ctx.strokeStyle='#ef8f6b';ctx.lineWidth=8;ctx.lineCap='round';
+    ctx.strokeStyle='#d98a72';ctx.lineWidth=8;ctx.lineCap='round';
     ctx.beginPath();ctx.moveTo(50,112);ctx.quadraticCurveTo(240,132,430,110);ctx.stroke();
-    var notes=[['新諗法','#ffe3a3',60,160,-0.05],['點做先好','#ffd6e0',330,150,0.04],
-      ['邊個負責','#cdeaf7',600,165,-0.03],['幾時交','#d8f3c5',180,380,0.05],
+    var notes=[['新諗法','#f6e3b8',60,160,-0.05],['點做先好','#f2d7c9',330,150,0.04],
+      ['邊個負責','#dde3cc',600,165,-0.03],['幾時交','#e4ead2',180,380,0.05],
       ['唔好諗太多，做咗先','#fff0c9',470,385,-0.04]];
     notes.forEach(function(n){
       ctx.save();ctx.translate(n[2]+105,n[3]+80);ctx.rotate(n[4]);
@@ -2237,8 +2256,9 @@ mug(coffeeG,0.22,1.1,0.18,C.red);mug(coffeeG,0.22,1.1,-0.12,C.blue);
 box(office,0.4,0.06,2.2,C.oak,-12.7,2.5,3.2,{});
 for(var cupI=0;cupI<4;cupI++)mug(office,-12.7,2.53,2.45+cupI*0.5,[C.red,C.teal,C.gold,C.blue][cupI]);
 var coffeeSignTex=canvasTex(700,170,function(ctx,w,h){
-  ctx.fillStyle='#173a41';rr(ctx,6,6,w-12,h-12,32);ctx.fill();
-  ctx.fillStyle='#ffd98a';ctx.textAlign='center';ctx.font='900 68px '+FONT;
+  ctx.fillStyle='#fff9e8';rr(ctx,6,6,w-12,h-12,32);ctx.fill();
+  ctx.strokeStyle='#d9b98f';ctx.lineWidth=8;rr(ctx,10,10,w-20,h-20,28);ctx.stroke();
+  ctx.fillStyle='#5b4636';ctx.textAlign='center';ctx.font='900 68px '+FONT;
   ctx.fillText('咖啡角',w/2,112);
 });
 var coffeeSign=new THREE.Mesh(new THREE.PlaneGeometry(1.9,0.46),
@@ -2271,7 +2291,7 @@ tagClickable(coffeeG,'coffee');
   cyl(g,0.26,0.3,0.06,0x9a7b5f,0,0.03,0,{});
   cyl(g,0.03,0.03,1.75,0x9a7b5f,0,0.9,0,{});
   var shade=cyl(g,0.24,0.34,0.46,0xf6c453,0,1.95,0,{rough:0.8});
-  shade.material=new THREE.MeshStandardMaterial({color:0xf6d488,roughness:0.85,
+  shade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0xf6d488),roughness:0.85,
     emissive:0xffbe55,emissiveIntensity:0.55,side:THREE.DoubleSide});
   registerLampFixture(g,0,1.9,0,{kind:'floor_lamp',
     shadeMat:shade.material,shadeEmissive:0.95,intensity:20,distance:10,
@@ -2370,7 +2390,7 @@ tagClickable(coffeeG,'coffee');
   box(disp,0.09,0.07,0.08,C.red,-0.1,0.86,-0.26,{});
   box(disp,0.09,0.07,0.08,C.blue,0.1,0.86,-0.26,{});
   var bottle=cyl(disp,0.17,0.19,0.54,0x7fc4e8,0,1.27,0,{rough:0.2});
-  bottle.material=new THREE.MeshPhysicalMaterial({color:0x9fd8f2,roughness:0.15,
+  bottle.material=new THREE.MeshPhysicalMaterial({color:0xcfe0d8,roughness:0.15,
     transparent:true,opacity:0.65});
   cyl(disp,0.07,0.12,0.12,0x7fc4e8,0,1.58,0,{rough:0.2});
 
@@ -2417,16 +2437,16 @@ var tasks=[
 var STATUS={todo:'待做',doing:'做緊',done:'完成'};
 var boardTex=canvasTex(1600,1050,function(ctx,w,h){
   ctx.fillStyle='#fdfaf0';ctx.fillRect(0,0,w,h);
-  ctx.fillStyle='#63b18e';ctx.fillRect(0,0,w,156);
-  ctx.fillStyle='#ffffff';ctx.textAlign='left';ctx.font='900 104px '+FONT;
+  ctx.fillStyle='#c9d2b8';ctx.fillRect(0,0,w,156); /* sage header */
+  ctx.fillStyle='#5b4636';ctx.textAlign='left';ctx.font='900 104px '+FONT;
   ctx.fillText('共享任務板',48,116);
-  ctx.fillStyle='#ffe3a3';ctx.font='900 78px '+FONT;ctx.textAlign='right';
+  ctx.fillStyle='#8a6f55';ctx.font='900 78px '+FONT;ctx.textAlign='right';
   ctx.fillText('今日要做',w-48,112);
-  var cols=[['todo','待做','#7d94a6'],['doing','做緊','#c46a1b'],['done','完成','#2e9e63']];
+  var cols=[['todo','待做','#a98f6f'],['doing','做緊','#c99068'],['done','完成','#7a8b5f']]; /* status hues softened, still distinct */
   var colW=(w-80)/3;
   cols.forEach(function(col,i){
     var x=40+i*colW;
-    ctx.fillStyle='rgba(99,177,142,.12)';rr(ctx,x+10,180,colW-20,h-220,22);ctx.fill();
+    ctx.fillStyle='rgba(201,210,184,.25)';rr(ctx,x+10,180,colW-20,h-220,22);ctx.fill();
     ctx.fillStyle=col[2];ctx.textAlign='center';ctx.font='900 76px '+FONT;
     ctx.fillText(col[1],x+colW/2,272);
     var items=tasks.filter(function(t){return t.status===col[0];});
@@ -2440,7 +2460,7 @@ var boardTex=canvasTex(1600,1050,function(ctx,w,h){
         ctx.fillText(ln,x+44,y+(lines.length>1?82+li*78:128));
       });
       if(col[0]==='done'){
-        ctx.strokeStyle='rgba(46,158,99,.8)';ctx.lineWidth=8;
+        ctx.strokeStyle='rgba(122,139,95,.85)';ctx.lineWidth=8;
         ctx.beginPath();ctx.moveTo(x+42,y+100);ctx.lineTo(x+colW-42,y+100);ctx.stroke();
       }
     });
@@ -2507,8 +2527,9 @@ plant(office,-4.15,5.25,0.8,0xe08a6d);
   box(g,3.7,0.09,1.05,C.oak,3,1.12,7.55,{round:0.03,rough:0.45});
   box(g,3.1,0.62,0.06,C.teal,3,0.58,8.02,{round:0.03,rough:0.7});
   var signTex=canvasTex(720,170,function(ctx,w,h){
-    ctx.fillStyle='#173a41';rr(ctx,6,6,w-12,h-12,34);ctx.fill();
-    ctx.fillStyle='#ffd98a';ctx.textAlign='center';ctx.font='900 76px '+FONT;
+    ctx.fillStyle='#fff9e8';rr(ctx,6,6,w-12,h-12,34);ctx.fill();
+    ctx.strokeStyle='#d9b98f';ctx.lineWidth=8;rr(ctx,10,10,w-20,h-20,30);ctx.stroke();
+    ctx.fillStyle='#5b4636';ctx.textAlign='center';ctx.font='900 76px '+FONT;
     ctx.fillText('接待區',w/2,114);
   });
   var sign=new THREE.Mesh(new THREE.PlaneGeometry(1.9,0.45),
@@ -3996,11 +4017,10 @@ function bmItemY(item){
 /* ---------- unified wall + floor renderer (Leo 2026-12-31) ----------
    Wall: ONE panel geometry (wood-slat wall model, 2.0x2.5x0.1m at
    catalogue size; legacy widths keep their footprint width, height
-   2.5, thickness 0.1), kind 'wall' only — cream_panel / mint_glass /
-   wood_slat / cream_padded / cream_brick / oak_plank /
-   grey_microcement are texture styles (WALL_STYLES registry, one
-   line per new style, one catalogue card per style). Flat panel
-   only: no end posts at either side (Leo 2027-01-01). Door/window attachments dig holes via
+   2.5, thickness 0.1), kind 'wall' only — wood_slat / cream_panel /
+   mint_glass are texture styles (WALL_STYLES registry, one line per
+   new style, one catalogue card per style), textures extracted from
+   the three wall GLBs. Door/window attachments dig holes via
    wallPanels (continuous UV). Old wall kinds are deleted from the
    catalogue and migrate to wall+style on load; doorwall migrates to
    wall + door attachment. Near-wall fade, 0/90 rule, size-lock and
@@ -4010,6 +4030,10 @@ function bmItemY(item){
    per style), old floor_* kinds migrate via LEGACY_FLOOR_KIND_STYLE.
    World-space UV (tatami per-tile), grouped InstancedMesh via
    floorBatches, size-lock 2x2, nonsolid, walkable, never fades. */
+/* GitHub main 269cf80 (2027-01-01): default wall style is wood_slat
+   (wall_cream_panel / wall / doorwall legacy kinds and the no-style
+   fallback all resolve to wood_slat; an explicit item.style — e.g.
+   a placed 奶白牆 card — is untouched). */
 var WALL_KIND_STYLE={wall_wood_slat:'wood_slat',wall_cream_panel:'wood_slat',
   wall_glass_mint:'mint_glass',glasswall:'mint_glass',wall:'wood_slat',
   doorwall:'wood_slat'};
@@ -4027,9 +4051,8 @@ function floorStyleOf(item){
    with no catalogue code change. Legacy scenes migrate on load
    (bmMigrateLegacyItems) and on the server read path. */
 var WALL_STYLE_LABELS={cream_panel:'奶白直紋牆',mint_glass:'薄荷玻璃牆',
-  wood_slat:'淺木直條牆',cream_padded:'奶白軟包牆',
-  cream_brick:'奶白磚牆',oak_plank:'橡木板牆',
-  grey_microcement:'灰微水泥牆'};
+  wood_slat:'淺木直條牆',cream_padded:'奶白軟包牆',cream_brick:'奶白磚牆',
+  oak_plank:'淺橡木橫板牆',grey_microcement:'暖灰微水泥牆'};
 /* Leo 2027-01-01: door/window style cards, one per wall style,
    style key = wall style key (doorAttach DOOR/WINDOW_STYLES).
    Door leaf texture = wall texture; window frame colour below;
@@ -4042,9 +4065,9 @@ var WINDOW_STYLE_LABELS={cream_panel:'奶白直紋窗',mint_glass:'薄荷玻璃�
   wood_slat:'淺木直條窗',cream_padded:'奶白軟包窗',
   cream_brick:'奶白磚窗',oak_plank:'淺橡木橫板窗',
   grey_microcement:'暖灰微水泥窗'};
-var DOOR_WINDOW_FRAME={cream_panel:0xe9dcc3,mint_glass:0xc6ccd1,
-  wood_slat:0xc99a68,cream_padded:0xefe6d4,cream_brick:0xe6d9c4,
-  oak_plank:0xd9b382,grey_microcement:0xa8a29a};
+var DOOR_WINDOW_FRAME={cream_panel:0xe9dcc3,mint_glass:0xd8c9ae,
+  wood_slat:0xc9a87c,cream_padded:0xefe6d4,cream_brick:0xe6d9c4,
+  oak_plank:0xd9b98f,grey_microcement:0xcbbfa8}; /* cream frames */
 function doorWindowFrame(style){
   return DOOR_WINDOW_FRAME[style]!=null?DOOR_WINDOW_FRAME[style]:STYLE.alu;}
 var FLOOR_STYLE_LABELS={oak:'橡木地板',dark:'深色木地板',white:'白瓷磚',
@@ -4104,18 +4127,85 @@ function bmMigrateLegacyItems(items){
   });
 }
 var wallTexCache={},wallMatCache={},wallTexLoaded={};
+/* Embedded wall textures are all 512x640 (check-wall-textures
+   asserts the JPEG dimensions against these constants). */
+var WALL_TEX_W=512,WALL_TEX_H=640;
 function wallTexture(style){
   if(!wallTexCache[style]){
-    var texKey=WALL_STYLES[style]&&WALL_STYLES[style].texture;
-    var texData=texKey&&WALL_TEXTURE_DATA[texKey];
-    if(!texData)console.error('wallTexture: no texture data for style'
-      +' "'+style+'" (key "'+texKey+'") — check WALL_STYLES texture'
-      +' key matches WALL_TEXTURE_DATA');
-    var tx=new THREE.TextureLoader().load(texData||'',function(){wallTexLoaded[style]=true;tx.needsUpdate=true;Object.keys(wallMatCache).forEach(function(k){if(k.indexOf(style+'|')===0&&wallMatCache[k].map)wallMatCache[k].map.needsUpdate=true;});if(typeof bmThumbCache!=='undefined'&&bmThumbCache)delete bmThumbCache['wall:'+style];delete bmThumbCache['door:'+style];if(typeof bmEnsureThumbs==='function')bmEnsureThumbs();});
+    var texKey=WALL_STYLES[style].texture;
+    var texUri=WALL_TEXTURE_DATA[texKey];
+    if(!texUri)console.error('[wall] texture lookup failed: style='
+      +style+' key='+texKey+' not in WALL_TEXTURE_DATA (keys: '
+      +Object.keys(WALL_TEXTURE_DATA).join(', ')+') — wall renders untextured');
+    /* Cream style: the embedded texture pixels are remapped into
+       the cream family once at load, drawn into a canvas the
+       CanvasTexture and every wallMaterial clone share. The
+       texture key contract is unchanged (check-wall-textures).
+       ROOT CAUSE of Leo's 2027-01-01 「d wall 又冇晒貼圖」: this
+       canvas used to start 4x4 and resize to 512x640 in onload.
+       three r160 on WebGL2 allocates immutable texStorage at the
+       FIRST upload size, so if a frame rendered before the JPEG
+       decoded (the normal case on a real device), the later
+       512x640 texSubImage2D into 4x4 storage failed and the map
+       stayed the blank placeholder forever — map present, pattern
+       gone, and every source-level check still passed. The canvas
+       is therefore born at final size with a cream placeholder
+       fill and is NEVER resized; onload only redraws pixels into
+       the same-size canvas, so the first upload already allocates
+       512x640 storage and needsUpdate re-uploads in place. */
+    var cv=document.createElement('canvas');
+    cv.width=WALL_TEX_W;cv.height=WALL_TEX_H;
+    var cx0=cv.getContext('2d',{willReadFrequently:true});
+    cx0.fillStyle='#f2e6d3';cx0.fillRect(0,0,WALL_TEX_W,WALL_TEX_H);
+    var tx=new THREE.CanvasTexture(cv);
     tx.colorSpace=THREE.SRGBColorSpace;
     tx.wrapS=tx.wrapT=THREE.ClampToEdgeWrapping;
     tx.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy()||1);
     wallTexCache[style]=tx;
+    var img=new Image();
+    img.onload=function(){
+      var cx=cv.getContext('2d',{willReadFrequently:true});
+      cx.drawImage(img,0,0,WALL_TEX_W,WALL_TEX_H);
+      try{
+        var id=cx.getImageData(0,0,WALL_TEX_W,WALL_TEX_H),px=id.data;
+        var ctxName=CREAM_WALL_CONTEXT[style]||'wall';
+        var sum=[0,0,0],nPx=0;
+        for(var i=0;i<px.length;i+=4){
+          if(px[i+3]===0)continue;
+          var rgb=creamRemapRgb(px[i]/255,px[i+1]/255,px[i+2]/255,
+            {context:ctxName});
+          px[i]=Math.round(rgb[0]*255);px[i+1]=Math.round(rgb[1]*255);
+          px[i+2]=Math.round(rgb[2]*255);
+          sum[0]+=rgb[0];sum[1]+=rgb[1];sum[2]+=rgb[2];nPx++;
+        }
+        /* pattern contrast stretch around the remapped mean: the
+           cream mean is unchanged, grooves/slats/joints/frames get
+           their figure back (creamStyle CREAM_WALL_CONTRAST) */
+        if(nPx){
+          var mean=[sum[0]/nPx,sum[1]/nPx,sum[2]/nPx];
+          for(var j=0;j<px.length;j+=4){
+            if(px[j+3]===0)continue;
+            var out=creamPatternContrast(
+              [px[j]/255,px[j+1]/255,px[j+2]/255],mean,ctxName);
+            px[j]=Math.round(out[0]*255);
+            px[j+1]=Math.round(out[1]*255);
+            px[j+2]=Math.round(out[2]*255);
+          }
+        }
+        cx.putImageData(id,0,0);
+      }catch(e){/* tainted canvas: unremapped texture still shows */}
+      wallTexLoaded[style]=true;tx.needsUpdate=true;
+      Object.keys(wallMatCache).forEach(function(k){if(k.indexOf(style+'|')===0&&wallMatCache[k].map)wallMatCache[k].map.needsUpdate=true;});
+      /* stale-colour thumbnails must not survive: wall, door and
+         window cards for this style all re-render */
+      if(typeof bmThumbCache!=='undefined'&&bmThumbCache){
+        delete bmThumbCache[CREAM_STYLE_VERSION+':wall:'+style];
+        delete bmThumbCache[CREAM_STYLE_VERSION+':door:'+style];
+        delete bmThumbCache[CREAM_STYLE_VERSION+':window:'+style];}
+      if(typeof bmEnsureThumbs==='function')bmEnsureThumbs();
+    };
+    img.onerror=function(){console.error('[wall] texture decode failed: style='+style);};
+    img.src=texUri||'';
   }
   return wallTexCache[style];
 }
@@ -4130,7 +4220,9 @@ function wallMaterial(style,uv){
     var def=WALL_STYLES[style];
     wallMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
       roughness:def.roughness||0.8,metalness:0,
-      transparent:!!def.transparent,opacity:def.transparent?0.55:1,
+      /* mint_glass opacity 0.68 (was 0.55): at 0.55 over cream
+         floors/walls the glass frame pattern washed out */
+      transparent:!!def.transparent,opacity:def.transparent?0.68:1,
       side:THREE.DoubleSide});
   }
   return wallMatCache[key];
@@ -4148,7 +4240,9 @@ function buildUnifiedWall(g,item){
     mesh.position.set(pn.x+pn.w/2,pn.y+pn.h/2,0);
     mesh.castShadow=true;mesh.receiveShadow=true;g.add(mesh);
   });
-  /* flat panel only — no end posts (Leo 2027-01-01: 唔要兩邊牆) */
+  /* Leo 2027-01-01: no end posts — flat panel only
+     (2.0x2.5x0.1m inside the unchanged 2.0x0.5m footprint,
+     4x1 grid cells; check-wall-seams asserts no post geometry) */
   wallPanes(item).forEach(function(pn){
     var pane=new THREE.Mesh(new THREE.PlaneGeometry(pn.w,pn.h),
       roomGlassMat);
@@ -4173,18 +4267,22 @@ var floorTexCache={},floorMatCache={},floorGeoCache={};
 function floorTexture(style){
   if(floorTexCache[style])return floorTexCache[style];
   var draw=function(ctx,w,h){
-    var P={oak:['#d9b382','#c79a63','#b98a52'],dark:['#8a6242','#755134','#654628'],
-      white:['#f7f9f9','#eef2f2','#d3dadb'],marble:['#f7fafb','#e2e8ec','#c9d4da'],
-      tatami:['#d6ce93','#cbc282','#8a9a62'],stone:['#a7aeb2','#979fa4','#83898d'],
-      grass:['#8fd07a','#7cc46a','#6fbf73'],sand:['#f6e3b8','#eed9a8','#e2c98f'],
-      concrete:['#c6c9cb','#b9bcbe','#adb1b4'],carpet:['#9aa3a8','#8b959c','#7d878f'],
-      plain:['#e8e2d4','#ded4c2','#cfc2ab']}[style]||['#e8e2d4','#ded4c2','#cfc2ab'];
+    /* cream style palettes: every floor style in the cream family,
+       pattern/tone distinction between styles preserved (dark =
+       warm walnut-cream, still darkest; grass = sage; carpet =
+       oat with a sage accent tile; marble = cream terrazzo) */
+    var P={oak:['#e8d0a8','#dcbf94','#c9a87c'],dark:['#b08d64','#a5835e','#8a6f55'],
+      white:['#fff9e8','#f6ecd9','#e3d3b8'],marble:['#fdf6e9','#f2e6d3','#d9c9a8'],
+      tatami:['#e9dfc0','#ded2ac','#a9ba7d'],stone:['#e0d4bc','#d3c4a4','#bfae94'],
+      grass:['#c9d2b8','#b7c4a4','#9aab84'],sand:['#f6e3b8','#eed9a8','#e2c98f'],
+      concrete:['#e9dcc4','#ded0b4','#cbbfa8'],carpet:['#f2e6d3','#ead9c2','#d9c9a8'],
+      plain:['#f6ecd9','#ead9c2','#d9c9a8']}[style]||['#f6ecd9','#ead9c2','#d9c9a8'];
     ctx.fillStyle=P[0];ctx.fillRect(0,0,w,h);
     if(style==='oak'||style==='dark'||style==='plain'){
       for(var r=0;r<4;r++){ctx.fillStyle=r%2?P[1]:P[0];
         ctx.fillRect(0,r*h/4,w,h/4-3);
         ctx.fillStyle=P[2];ctx.fillRect((r%2)*w/2,r*h/4,3,h/4-3);
-        for(var i=0;i<14;i++){ctx.fillStyle='rgba(90,60,30,.12)';
+        for(var i=0;i<14;i++){ctx.fillStyle='rgba(138,111,85,.14)';
           ctx.fillRect(0,r*h/4+4+i*(h/4-8)/14,w,1);}}
     }else if(style==='tatami'){
       ctx.strokeStyle=P[2];ctx.lineWidth=14;ctx.strokeRect(7,7,w-14,h-14);
@@ -4197,14 +4295,14 @@ function floorTexture(style){
         ctx.fillRect(gx*w/8,gy*h/8,w/8,h/8);}
       for(var i3=0;i3<500;i3++){ctx.fillStyle=P[2];
         ctx.fillRect((i3*73)%w,(i3*149)%h,2,2);}
-      if(style==='carpet'){ctx.fillStyle='#5da8a0';
+      if(style==='carpet'){ctx.fillStyle='#c9d2b8'; /* sage accent tile */
         ctx.fillRect(w*0.62,h*0.62,w/8,h/8);}
     }else{
       var n=style==='marble'||style==='concrete'?2:4;
       for(var ty=0;ty<n;ty++)for(var tx2=0;tx2<n;tx2++){
         ctx.fillStyle=(tx2+ty)%2?P[1]:P[0];
         ctx.fillRect(tx2*w/n+2,ty*h/n+2,w/n-4,h/n-4);}
-      if(style==='marble'){ctx.strokeStyle='rgba(140,160,175,.5)';
+      if(style==='marble'){ctx.strokeStyle='rgba(201,168,124,.55)'; /* terrazzo vein */
         ctx.lineWidth=2;for(var i4=0;i4<6;i4++){ctx.beginPath();
           ctx.moveTo((i4*61)%w,0);ctx.lineTo((i4*61+80)%w,h);ctx.stroke();}}
     }
@@ -4285,8 +4383,9 @@ function bmBuildAdded(item,opts){
       box(pg,0.14,3.1,0.14,0,{material:frameMat},0,1.55,0);
     });
     var signTex=canvasTex(760,170,function(ctx,cw,h){
-      ctx.fillStyle='#4e9678';rr(ctx,6,6,cw-12,h-12,34);ctx.fill();
-      ctx.fillStyle='#ffffff';ctx.textAlign='center';ctx.font='900 72px '+FONT;
+      ctx.fillStyle='#fff9e8';rr(ctx,6,6,cw-12,h-12,34);ctx.fill();
+      ctx.strokeStyle='#b7c4a4';ctx.lineWidth=10;rr(ctx,11,11,cw-22,h-22,30);ctx.stroke();
+      ctx.fillStyle='#5b4636';ctx.textAlign='center';ctx.font='900 72px '+FONT;
       ctx.fillText(item.label,cw/2,114);
     });
     [0.04,-0.04].forEach(function(off,i){
@@ -4360,7 +4459,11 @@ function bmBuildAdded(item,opts){
       box(g,0.05,0.14,0.24,0xf6efe2,p[0],0.83,-0.3,{rough:0.6});
     });
     box(g,0.72,0.44,0.04,0x3a4149,0.12,1.16,-0.32,{round:0.02,rough:0.4});
-    box(g,0.66,0.38,0.015,0x2fbfae,0.12,1.16,-0.295,{cast:false,rough:0.25});
+    /* screen face: functional exception, soft blue kept readable
+       (bezel above remaps to warm brown via mat) */
+    var pcScr=box(g,0.66,0.38,0.015,0x2fbfae,0.12,1.16,-0.295,{cast:false,rough:0.25});
+    pcScr.material=new THREE.MeshStandardMaterial({color:0x9fc8d8,
+      roughness:0.25,emissive:0x5da8c4,emissiveIntensity:0.45});
     box(g,0.08,0.1,0.05,0x3a4149,0.12,0.95,-0.32,{rough:0.4});
     box(g,0.46,0.025,0.16,0xf6efe2,0.1,0.775,0.18,{round:0.01,rough:0.5});
     sph(g,0.045,0xf6efe2,0.48,0.78,0.18,{sy:0.45,sz:1.4,rough:0.4});
@@ -4369,13 +4472,14 @@ function bmBuildAdded(item,opts){
   }else if(item.kind==='chair'){
     /* office-chair GLB procedural approximation (thumbnail / ghost /
        load failure only — the old chair look is deleted, Leo
-       2026-12-31): teal, or black for meeting/black-labelled chairs
-       (same rule as assetFits), seat cushion top exactly 0.54m
+       2026-12-31): cream fabric + light-wood/oat frame for both
+       colourways (cream style 2027-01-01; the teal/black GLB
+       choice still follows assetFits), seat cushion top 0.54m
        (seats.ts contract), backrest at local +z, sitter faces -z,
        authored 0.705x1.009x0.769 inside the locked 1x1 footprint. */
     var isBlack=/會議|黑|black/i.test(item.label||'');
-    var fabric=isBlack?0x2b2f36:0x71afa3;
-    var frame=isBlack?0x1d2026:0xf3e3cb;
+    var fabric=isBlack?0xf2e6d3:0xe9dcc4;
+    var frame=isBlack?0xd9b98f:0xf3e3cb;
     box(g,0.5,0.04,0.48,frame,0,0.368,-0.02,{round:0.02,rough:0.6});
     box(g,0.56,0.17,0.54,fabric,0,0.455,-0.02,{round:0.06,rough:0.92});
     var bk=box(g,0.48,0.56,0.15,fabric,0,0.74,0.26,{round:0.06,rough:0.92});
@@ -4536,7 +4640,7 @@ function bmBuildAdded(item,opts){
     cyl(g,0.26,0.3,0.06,0x9a7b5f,0,0.03,0,{});
     cyl(g,0.03,0.03,1.6,0x9a7b5f,0,0.85,0,{});
     var shade=cyl(g,0.24,0.36,0.48,0xf6c453,0,1.85,0,{rough:0.85});
-    shade.material=new THREE.MeshStandardMaterial({color:0xf6d488,
+    shade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0xf6d488),
       roughness:0.85,emissive:0xffbe55,emissiveIntensity:0.7,
       side:THREE.DoubleSide});
     var lampBulb=sph(g,0.09,0xfff3d6,0,1.72,0,{cast:false,
@@ -4681,9 +4785,9 @@ function bmBuildAdded(item,opts){
   }else if(item.kind==='aquarium'){
     box(g,w,0.62,d,C.walnut,0,0.31,0,{round:0.03,rough:0.7});
     var tank=box(g,w-0.08,0.72,d-0.06,0x7fd4f2,0,1.0,0,{cast:false});
-    tank.material=new THREE.MeshStandardMaterial({color:0x7fd4f2,
+    tank.material=new THREE.MeshStandardMaterial({color:0xcfe0d8,
       roughness:0.15,transparent:true,opacity:0.55,
-      emissive:0x2d7ea6,emissiveIntensity:0.35});
+      emissive:0x8fb8a8,emissiveIntensity:0.3}); /* pale aqua-cream water */
     box(g,w,0.06,d,0x2b2f36,0,1.39,0,{round:0.02});
     sph(g,0.09,0xf28c3c,-w*0.25,1.02,0,{cast:false,sx:1.5,sy:0.8,sz:0.6});
     sph(g,0.07,0xf6c453,w*0.18,0.88,0.05,{cast:false,sx:1.5,sy:0.8,sz:0.6});
@@ -4724,7 +4828,7 @@ function bmBuildAdded(item,opts){
   }else if(item.kind==='mirror'){
     box(g,w,1.7,0.07,0xb08968,0,1.05,0,{round:0.05,rough:0.6});
     var mir=box(g,w-0.16,1.54,0.03,0xd8f2ff,0,1.05,0.045,{cast:false});
-    mir.material=new THREE.MeshStandardMaterial({color:0xd8f2ff,
+    mir.material=new THREE.MeshStandardMaterial({color:0xf6efdd,
       roughness:0.08,metalness:0.85});
     box(g,w*0.7,0.07,0.3,C.walnut,0,0.04,0.1,{round:0.02});
   }else if(item.kind==='clock'){
@@ -4768,16 +4872,16 @@ function bmBuildAdded(item,opts){
     cyl(g,fr,fr*1.04,0.42,0xd8cfc0,0,0.21,0,{rough:0.85,seg:36});
     cyl(g,fr*0.88,fr*0.88,0.1,0xb9ac96,0,0.44,0,{rough:0.85,seg:36});
     var fwater=cyl(g,fr*0.82,fr*0.82,0.07,0x4fc3e8,0,0.46,0,{cast:false,seg:36});
-    fwater.material=new THREE.MeshStandardMaterial({color:0x4fc3e8,
-      roughness:0.15,emissive:0x1d7ea6,emissiveIntensity:0.55});
+    fwater.material=new THREE.MeshStandardMaterial({color:0xbcd8d2,
+      roughness:0.15,emissive:0x7fa8a0,emissiveIntensity:0.4});
     cyl(g,fr*0.16,fr*0.24,0.85,0xd8cfc0,0,0.85,0,{rough:0.85,seg:20});
     cyl(g,fr*0.42,fr*0.2,0.22,0xe6dcc8,0,1.32,0,{rough:0.85,seg:28});
     var fwater2=cyl(g,fr*0.36,fr*0.36,0.05,0x7fd4f2,0,1.44,0,{cast:false,seg:28});
     fwater2.material=fwater.material;
     cyl(g,fr*0.07,fr*0.1,0.4,0xd8cfc0,0,1.6,0,{rough:0.85,seg:14});
-    var jetMat=new THREE.MeshStandardMaterial({color:0xbfe9f7,
+    var jetMat=new THREE.MeshStandardMaterial({color:0xe8f0e4,
       roughness:0.1,transparent:true,opacity:0.75,
-      emissive:0x3d9bc4,emissiveIntensity:0.5});
+      emissive:0x9ab8a4,emissiveIntensity:0.4});
     var jet=cyl(g,0.035,0.09,0.85,0,{material:jetMat,cast:false,seg:12},0,2.15,0);
     sph(g,0.11,0,{material:jetMat,cast:false},0,2.62,0,{sy:1.25});
     for(var fj=0;fj<8;fj++){var fa=fj/8*Math.PI*2;
@@ -4843,7 +4947,7 @@ function bmBuildAdded(item,opts){
     box(g,w*0.82,0.62,0.04,0x63b18e,0,0.52,d/2+0.01,{cast:false,rough:0.65});
     var recTex=canvasTex(720,170,function(ctx,cw2,ch2){
       ctx.fillStyle='#fff8e7';rr(ctx,6,6,cw2-12,ch2-12,30);ctx.fill();
-      ctx.fillStyle='#4e9678';ctx.textAlign='center';
+      ctx.fillStyle='#5f7050';ctx.textAlign='center'; /* sage ink on cream */
       ctx.font='900 82px '+FONT;ctx.fillText('接待區',cw2/2,118);});
     var recSign2=new THREE.Mesh(new THREE.PlaneGeometry(Math.min(1.7,w*0.68),0.4),
       new THREE.MeshBasicMaterial({map:recTex.tex,transparent:true}));
@@ -4892,9 +4996,9 @@ function bmBuildAdded(item,opts){
     sph(g,0.045,C.red,-w*0.18,0.76,d/2+0.04,{cast:false});
     sph(g,0.045,0x5da8d8,w*0.18,0.76,d/2+0.04,{cast:false});
     var wbottle=cyl(g,w*0.36,w*0.4,0.56,0x7fc4e8,0,1.3,0,{rough:0.2,seg:20});
-    wbottle.material=new THREE.MeshStandardMaterial({color:0x7fc4e8,
+    wbottle.material=new THREE.MeshStandardMaterial({color:0xcfe0d8,
       roughness:0.2,transparent:true,opacity:0.8,
-      emissive:0x2d7ea6,emissiveIntensity:0.3});
+      emissive:0x8fb8a8,emissiveIntensity:0.25});
     cyl(g,w*0.14,w*0.14,0.1,0x5da8d8,0,1.62,0,{rough:0.4});
   }else if(item.kind==='snack_rack'){
     box(g,w,1.8,0.07,C.walnut,0,0.95,-d/2+0.04,{round:0.02,rough:0.65});
@@ -4913,7 +5017,7 @@ function bmBuildAdded(item,opts){
     cyl(g,0.018,0.018,1.35,0xb08968,0,3.55,0,{cast:false,rough:0.5});
     cyl(g,0.09,0.13,0.1,0x5b4636,0,4.18,0,{rough:0.5});
     var pshade=cyl(g,0.09,0.34,0.36,0x63b18e,0,2.72,0,{rough:0.45,metal:0.25,seg:24});
-    pshade.material=new THREE.MeshStandardMaterial({color:0x63b18e,
+    pshade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0x63b18e),
       roughness:0.45,metalness:0.25,side:THREE.DoubleSide});
     var pbulb=sph(g,0.1,0xffe2ae,0,2.52,0,{cast:false});
     pbulb.material=new THREE.MeshBasicMaterial({color:0xffe2ae});
@@ -4926,7 +5030,7 @@ function bmBuildAdded(item,opts){
     box(g,w,0.72,0.08,0x4e9678,0,1.62,0,{round:0.05,rough:0.6});
     var signTex2=canvasTex(760,300,function(ctx,cw4,ch4){
       ctx.fillStyle='#fff8e7';rr(ctx,10,10,cw4-20,ch4-20,42);ctx.fill();
-      ctx.fillStyle='#4e9678';ctx.textAlign='center';
+      ctx.fillStyle='#5f7050';ctx.textAlign='center'; /* sage ink on cream */
       ctx.font='900 104px '+FONT;
       ctx.fillText(String(item.label||'招牌').slice(0,6),cw4/2,ch4/2+38);});
     [0.05,-0.05].forEach(function(off,si){
@@ -4986,13 +5090,17 @@ function bmBuildAdded(item,opts){
   }else if(item.kind==='toilet_men_sign'||item.kind==='toilet_women_sign'){
     /* Toilet sign GLB procedural approximation (thumbnail / ghost /
        load failure only): 0.5x0.5 wall plate mounted at 1.6m,
-       blue 男 / pink 女. The GLB (standard/lite, always) is the
+       cream plate, dusty-blue 男 / rose 女. The GLB is the
        real piece; assetLibrary mounts it at the same height. */
     var women=item.kind==='toilet_women_sign';
-    box(g,0.5,0.5,0.05,women?0xf2a7b8:0x5da8d8,0,1.6,0,{round:0.03,rough:0.55});
+    /* cream plate; icon hue kept (softened dusty blue / rose) so
+       男/女 stays readable at a glance, matching the GLB remap */
+    box(g,0.5,0.5,0.05,0xfff9e8,0,1.6,0,{round:0.03,rough:0.55});
     var signTex2=canvasTex(256,256,function(ctx,cw,h){
-      ctx.fillStyle=women?'#f2a7b8':'#5da8d8';ctx.fillRect(0,0,cw,h);
-      ctx.fillStyle='#ffffff';ctx.textAlign='center';
+      ctx.fillStyle='#fff9e8';ctx.fillRect(0,0,cw,h);
+      ctx.strokeStyle=women?'#df9a9a':'#5ea8a8';ctx.lineWidth=10;
+      ctx.strokeRect(8,8,cw-16,h-16);
+      ctx.fillStyle=women?'#c97a7a':'#4a8a8a';ctx.textAlign='center';
       ctx.font='900 150px '+FONT;ctx.fillText(women?'女':'男',cw/2,175);
     });
     [0.028,-0.028].forEach(function(off,i){
@@ -6006,9 +6114,9 @@ function bmSyncHitPlanes(){
 }
 var bmSelGroup=new THREE.Group();bmSelGroup.visible=false;scene.add(bmSelGroup);
 var bmUnitBox=new THREE.BoxGeometry(1,1,1);
-var bmFillMat=new THREE.MeshBasicMaterial({color:0xf6c453,transparent:true,
+var bmFillMat=new THREE.MeshBasicMaterial({color:0xe3b57e,transparent:true,
   opacity:0.2,depthWrite:false,depthTest:false});
-var bmEdgeMat=new THREE.MeshBasicMaterial({color:0xf6c453,depthTest:false});
+var bmEdgeMat=new THREE.MeshBasicMaterial({color:0xe3b57e,depthTest:false});
 var bmDarkMat=new THREE.MeshBasicMaterial({color:0x111111,depthTest:false});
 var bmWhiteMat=new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false});
 function bmSelBox(sx,sy,sz,x,y,z,mat){
@@ -6575,7 +6683,7 @@ document.addEventListener('pointerdown',function(e){
 var bmThumbCache={},bmThumbRenderer=null,bmThumbScene=null,
     bmThumbCam=null,bmThumbGround=null;
 function bmItemThumbnail(entry){
-  var kind=entry.kind,key=entry.key;
+  var kind=entry.kind,key=CREAM_STYLE_VERSION+':'+entry.key;
   if(bmThumbCache[key])return bmThumbCache[key];
   if((kind==='wall'||kind==='door')&&entry.style&&WALL_STYLES[entry.style]&&!wallTexLoaded[entry.style]){wallTexture(entry.style);return '';}
   try{
@@ -6587,10 +6695,10 @@ function bmItemThumbnail(entry){
       bmThumbRenderer.toneMapping=THREE.ACESFilmicToneMapping;
       bmThumbRenderer.toneMappingExposure=1.12;
       bmThumbScene=new THREE.Scene();
-      bmThumbScene.add(new THREE.HemisphereLight(0xfff6dd,0xa8d08d,1.05));
+      bmThumbScene.add(new THREE.HemisphereLight(0xfff6dd,0xc9d2b8,1.05));
       var dl=new THREE.DirectionalLight(0xfff3d0,2.1);
       dl.position.set(-3,6,4);bmThumbScene.add(dl);
-      var fl=new THREE.DirectionalLight(0xd8f2ff,0.55);
+      var fl=new THREE.DirectionalLight(0xffe9c9,0.55);
       fl.position.set(4,3,5);bmThumbScene.add(fl);
       bmThumbGround=new THREE.Mesh(new THREE.CircleGeometry(1,36),
         new THREE.MeshStandardMaterial({color:0xf3e8cd,roughness:0.95}));
@@ -6649,7 +6757,7 @@ function bmEnsureThumbs(){
      are named by __officeCatalogThumbs().missing. */
   if(bmThumbsQueued)return Object.keys(bmThumbCache).length;
   var pending=bmCatalogEntries().filter(function(e){
-    return !bmThumbCache[e.key];});
+    return !bmThumbCache[CREAM_STYLE_VERSION+':'+e.key];});
   if(!pending.length)return Object.keys(bmThumbCache).length;
   bmThumbsQueued=true;
   var attempts={};
@@ -6668,7 +6776,7 @@ function bmEnsureThumbs(){
 window.__officeCatalogThumbs=function(){
   var entries=bmCatalogEntries();
   return{count:Object.keys(bmThumbCache).length,total:entries.length,
-    missing:entries.filter(function(e){return !bmThumbCache[e.key];})
+    missing:entries.filter(function(e){return !bmThumbCache[CREAM_STYLE_VERSION+':'+e.key];})
       .map(function(e){return e.key;}),
     queued:bmThumbsQueued,tab:bmTab,cards:bmCards.length};
 };
@@ -7587,7 +7695,7 @@ function bmGhostRefresh(){
     +seatYawOf({id:'ghost',kind:g.kind,label:'',x:g.x,z:g.z,
       w:g.w,d:g.d,rot:g.rot,exist:null,hidden:false});
   g.mats.forEach(function(m){if(m.color)m.color.setHex(g.ok?m.userData.orig:0xff8080);});
-  if(g.outlineMat){g.outlineMat.color.setHex(g.ok?0x2e7d4f:0xc0392b);
+  if(g.outlineMat){g.outlineMat.color.setHex(g.ok?0x7a8b5f:0xc0392b);
     g.outlineMat.dashSize=g.ok?100:0.18;g.outlineMat.gapSize=g.ok?0:0.12;
     g.outlineMat.needsUpdate=true;}
   bmGhostReasonSync();
@@ -7627,7 +7735,7 @@ function bmKindSpec(kind){
    same 1.0x1.2 opening at sill 0.9 as WINDOW_DEFAULT. */
 function bmWindowPreview(style){
   var group=new THREE.Group(),frame=doorWindowFrame(style);
-  box(group,1,1.2,0.08,0xbfe6d8,0,1.5,0,{rough:0.25});
+  box(group,1,1.2,0.08,0xf6efdd,0,1.5,0,{rough:0.25}); /* cream glass pane */
   [-1,1].forEach(function(sx){
     box(group,0.08,1.28,0.12,frame,sx*0.46,1.5,0,
       {metal:0.35,rough:0.35});});
@@ -7663,7 +7771,7 @@ function bmGhostStart(kind,style,label){
   var outlineGeo=new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(-ow2,0.06,-od2),new THREE.Vector3(ow2,0.06,-od2),
     new THREE.Vector3(ow2,0.06,od2),new THREE.Vector3(-ow2,0.06,od2)]);
-  var outlineMat=new THREE.LineDashedMaterial({color:0x2e7d4f,
+  var outlineMat=new THREE.LineDashedMaterial({color:0x7a8b5f,
     dashSize:0.18,gapSize:0.12,transparent:true,opacity:0.95,depthTest:false});
   var outline=new THREE.LineLoop(outlineGeo,outlineMat);
   outline.computeLineDistances();outline.renderOrder=9;group.add(outline);
@@ -7764,7 +7872,7 @@ var bmSpawnRing=null,bmSpawnUntil=0;
 function bmSpawnFlash(item){
   if(!bmSpawnRing){
     bmSpawnRing=new THREE.Mesh(new THREE.RingGeometry(0.82,1,40),
-      new THREE.MeshBasicMaterial({color:0xf6c453,transparent:true,
+      new THREE.MeshBasicMaterial({color:0xe3b57e,transparent:true,
         opacity:0,depthWrite:false,depthTest:false,side:THREE.DoubleSide}));
     bmSpawnRing.rotation.x=-Math.PI/2;bmSpawnRing.renderOrder=8;
     scene.add(bmSpawnRing);

@@ -128,7 +128,7 @@ if (new Set(clientKinds).size !== clientKinds.length) {
 // removing or reordering a kind must update this list deliberately
 // (together with the server enum/catalogue/size lock + a builder).
 const EXPECTED_KINDS = [
-  "wall", "door", "pillar", "stairs",
+  "wall", "door", "stairs",
   "railing", "curtain", "floor",
   "desk", "chair", "workstation", "pc_desk", "reception_counter",
   "task_board",

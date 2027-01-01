@@ -26,7 +26,7 @@ check("phone badge shrunk, preview fills card (2026-12-31)",
 check("selected card does not scale past drawer",
   css.includes(".bmCatCard.on{transform:none}"));
 check("phone search stays removed",
-  css.includes("#bmSearchWrap,#bmResultCount,#bmNoResult{display:none!important}"));
+  css.includes("#bmSearchWrap{display:none!important}"));
 check("phone half wrap fixed 98px, expanded uses rest of 30dvh",
   css.includes("body.bm-sheet-half #bmCatalogWrap{height:98px}")
   && css.includes("height:max(0px,calc(30dvh - 80px - var(--bmCatSafe,6px)))"));

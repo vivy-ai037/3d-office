@@ -223,8 +223,9 @@ check("call reuses command path with targetItemId",
 check("desk call sits neighbouring chair, else stands",
   scene.includes("chairSpot.use=item.kind")
   && scene.includes("stand.key=item.id+':stand'"));
-check("ownership row in card and build selected panel",
-  scene.includes("+fiOwnerRowHtml(item)\n    +bmStyleRowHtml(item)")
+check("ownership row in card and build selected panel, no style row",
+  scene.includes("+fiOwnerRowHtml(item)")
+  && !scene.includes("bmStyleRowHtml")
   && scene.includes("fiWireOwnerRow(bmSelEl,item);")
   && scene.includes("fiWireOwnerRow(fiCardEl,item);"));
 check("non-build ownership change saves immediately",

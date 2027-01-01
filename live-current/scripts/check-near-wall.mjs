@@ -27,12 +27,11 @@ function check(name, ok, detail = "") {
 check("solid near-anchor opacity 0.20", scene.includes("var NEAR_WALL_MIN=0.20;"));
 check("glass min factor 0.09 (0.16 -> 0.0144 <= 0.02)",
   scene.includes("var NEAR_GLASS_MIN=0.09;"));
-check("added shell kinds registered (wall/doorwall/glasswall/wall GLB/pillar/door)",
-  scene.includes("item.kind==='wall'||item.kind==='doorwall'")
-  && scene.includes("||item.kind==='glasswall'||item.kind==='wall_cream_panel'")
-  && scene.includes("||item.kind==='wall_glass_mint'||item.kind==='wall_wood_slat'")
+check("added shell kinds registered (unified wall/pillar/door/room)",
+  scene.includes("if(item.kind==='wall'")
   && scene.includes("||item.kind==='pillar'")
-  && scene.includes("||item.kind==='door'"));
+  && scene.includes("||item.kind==='door'")
+  && scene.includes("||(item.kind==='room'&&!item.exist))"));
 check("static curtain/glassPartition/roomDoor registered",
   (scene.match(/nearWallRegister\(g,null,null\);/g) || []).length >= 3);
 check("updateNearWalls runs every frame",

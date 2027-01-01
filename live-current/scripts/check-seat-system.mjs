@@ -110,7 +110,7 @@ check("reserve before walking, release on failure",
   && scene.includes("releaseSeatKey(who,spot.key)"));
 check("deskSpot prefers own chair, else free public work seat",
   scene.includes("preferred seat taken (or none): nearest free public work seat")
-  && scene.includes("all seats public: no owner/zone/setting filter"));
+  && scene.includes("ownerOfCached(i)===who&&workKind(i)"));
 check("meeting uses real chairs, no air sitting",
   scene.includes("/會議/.test(i.label||'')")
   && !scene.includes("key:room.id+':meet:'+who"));
