@@ -3876,7 +3876,7 @@ function bmDefaults(){
   }).concat(outdoorTrees.map(function(t,i){
     var fp=Math.round(3*t.sc*2)/2;
     return it('exist:tree'+(i+1),'tree','樹',t.x,t.z,fp,fp,'tree'+(i+1));
-  })).concat(bmAutoList);
+  })).concat(bmAutoList.map(function(row){return Object.assign({},row);}));
 }
 function bmHasIndoor(){
   if(typeof bmItems==='undefined'||!bmItems)return true;
@@ -3892,7 +3892,8 @@ window.__bmLightDebug=function(){return{indoor:bmHasIndoor(),
   hemi:hemi.intensity,sun:sun.intensity,
   fixtures:lampVisibleCount,poolActive:lampPoolActive,
   lamp:lampPool.map(function(p){return p.intensity;})};};
-var bmItems=bmDefaults(),bmSavedSnapshot=JSON.stringify(bmItems),
+var officeLayoutReady=false,officeLayoutMessage='等待載入場景';
+var bmItems=bmEmptyItems(),bmSavedSnapshot=JSON.stringify(bmItems),
     bmSelectedId=null,bmDirty=false,bmSavedAt=null,bmAddedGroups={};
 /* Ids the server layout actually holds (updated on every layout
    sync). officeScenesSync merges built-in defaults into a
@@ -8577,6 +8578,7 @@ window.addEventListener('blur',function(){bmKeysDown={};});
 
 /* --- save / revert / reset / enter / exit --- */
 function bmSave(closeAfter){
+  if(!officeLayoutReady){bmToast('場景未成功載入，暫停儲存以保護原有場景');return Promise.resolve(false);}
   if(bmDrag)bmEndDrag();
   var btn=bmHud.querySelector('#bmSave');
   /* disabled covers taps; this covers the Enter-key path too */
@@ -8650,9 +8652,12 @@ function bmResetDefaults(btn){
     return;
   }
   clearTimeout(bmResetTimer);bmResetArmed=false;btn.textContent='還原預設';
-  bmPushHistory();
-  bmItems=bmDefaults();bmSelectedId=null;bmMarkDirty();
-  bmApplyToScene();bmRenderSel();bmSave(false);
+  // Reset means switch to the saved empty preset, never overwrite V2.
+  var empty=officeScenes.find(function(s){return s.preset&&s.name==='空場景'&&s.itemCount===0;});
+  if(!officeLayoutReady||!empty||!window.__officeSceneApply){bmToast('未能連線或搵唔到空場景');return;}
+  window.__officeSceneApply(empty.id).then(function(payload){
+    officeScenesSync(payload,true);bmToast('已切換空場景，原有場景保留');
+  }).catch(function(err){bmToast('切換失敗：'+err.message);});
 }
 bmHud.querySelector('#bmReset').addEventListener('click',function(){
   bmResetDefaults(this);
@@ -8668,12 +8673,12 @@ function bmDeleteAllItems(btn){
   }
   clearTimeout(bmDelAllTimer);bmDelAllArmed=false;btn.textContent='刪全部';
   bmPushHistory();
-  /* delete all: added pieces go, built-ins hide (還原預設 brings them back) */
+  /* delete all: added pieces go, built-ins hide; named scenes remain until explicitly saved */
   bmItems=bmItems.filter(function(i){return !!i.exist;});
   bmItems.forEach(function(i){i.hidden=true;});
   bmSelectedId=null;bmMarkDirty();
   bmApplyToScene();bmRenderSel();
-  bmUpdateSaveLine('已刪全部 · 撳「套用場景」存入 server，「還原預設」可以救返');
+  bmUpdateSaveLine('已刪全部 · 未儲存，撳「取消改動」可以還原');
 }
 bmHud.querySelector('#bmDeleteAll').addEventListener('click',function(){
   bmDeleteAllItems(this);
@@ -8779,6 +8784,7 @@ function bmSetTopDown(on){
   }
 }
 function bmSetOpen(open){
+  if(open&&!officeLayoutReady){bmToast('未連到場景資料，暫停建造');return;}
   if(open)fiCloseCard();
   bmOpen=open;
   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!open);
@@ -8852,7 +8858,7 @@ if(bmDesktopMq){
 var officeScenes=[],officeActiveSceneId=null,officeAppliedKey='';
 function officeSceneName(){
   var s=officeScenes.find(function(x){return x.id===officeActiveSceneId;});
-  return s?s.name:'自訂場景';
+  return officeLayoutReady?(s?s.name:'自訂場景'):officeLayoutMessage;
 }
 function bmEmptyItems(){
   var items=bmDefaults();
@@ -8871,13 +8877,12 @@ function officeScenesSync(payload,applyItems){
     ?(payload.activeSceneId+'|'+payload.hasLayout+'|'
       +JSON.stringify(payload.items||[])):'';
   if(applyItems&&applyKey===officeAppliedKey&&!bmDirty){
-    bmUpdateSaveLine();renderScenePanel();return;
+    officeLayoutReady=true;bmUpdateSaveLine();renderScenePanel();return;
   }
   if(applyItems){
-    officeAppliedKey=applyKey;
     bmClearHistory(); /* server scene applied: old undo steps no longer apply */
     if(!payload.hasLayout){
-      bmItems=bmDefaults(); /* built-in office defaults */
+      bmItems=bmEmptyItems(); /* no saved layout: empty, never the obsolete office */
     }else if(!payload.items||!payload.items.length){
       bmItems=bmEmptyItems(); /* the empty scene */
     }else{
@@ -8901,19 +8906,28 @@ function officeScenesSync(payload,applyItems){
     bmDirty=false;
     bmSavedSnapshot=JSON.stringify(bmItems);
     bmApplyToScene();bmRenderSel();
+    officeAppliedKey=applyKey;
     if(typeof charLayoutChanged==='function')charLayoutChanged(true);
   }
+  if(applyItems)officeLayoutReady=true;
   bmUpdateSaveLine();
   renderScenePanel();
 }
 /* saved layout from the server (React fetches getLayout on open;
    realtime pushes re-apply it when Leo switches scene) */
+window.__officeLayoutStatus=function(ok,message){
+  officeLayoutReady=!!ok;
+  officeLayoutMessage=ok?'':(message||'場景未能載入，請重新連線');
+  bmUpdateSaveLine();renderScenePanel();
+};
 window.__officeApplyLayout=function(payload){
+  if(!payload||!Array.isArray(payload.items)||!Array.isArray(payload.scenes)||typeof payload.hasLayout!=='boolean'||(!payload.hasLayout&&payload.activeSceneId!=null))throw Error('場景資料無效，原有擺位保留');
   if(bmDirty){ /* never overwrite an edit in progress */
     if(payload){officeScenes=payload.scenes||officeScenes;renderScenePanel();}
-    return;
+    return true;
   }
   officeScenesSync(payload,true);
+  return true;
 };
 var scenePanel=document.createElement('div');
 scenePanel.id='scenePanel';
@@ -8954,14 +8968,14 @@ function renderScenePanel(){
     var nm=document.createElement('b');nm.textContent=s.name;
     var meta=document.createElement('small');
     meta.textContent=(s.preset?'預設 · ':'')
-      +(s.itemCount===null?'辦公室佈局':(s.itemCount===0?'空地':s.itemCount+' 件嘢'))
+      +(s.itemCount===null?'舊場景／資料未能讀取':(s.itemCount===0?'空地':s.itemCount+' 件嘢'))
       +(s.id===officeActiveSceneId?' · 用緊':'');
     info.appendChild(nm);info.appendChild(meta);
     li.appendChild(info);
     var apply=document.createElement('button');
     apply.type='button';
     apply.textContent=s.id===officeActiveSceneId?'用緊':'切換';
-    apply.disabled=s.id===officeActiveSceneId;
+    apply.disabled=!officeLayoutReady||s.id===officeActiveSceneId;
     apply.setAttribute('aria-label','切換去場景：'+s.name);
     apply.addEventListener('click',function(){
       if(!window.__officeSceneApply){sceneMsg('切換唔到');return;}
@@ -8978,7 +8992,7 @@ function renderScenePanel(){
     li.appendChild(apply);
     if(!s.preset){
       var del=document.createElement('button');
-      del.type='button';del.className='sceneDel';del.textContent='刪除';
+      del.type='button';del.className='sceneDel';del.textContent='刪除';del.disabled=!officeLayoutReady;
       del.setAttribute('aria-label','刪除場景：'+s.name);
       var armed=false,armT=null;
       del.addEventListener('click',function(){
@@ -9070,7 +9084,7 @@ scenePanel.querySelector('#sceneSaveForm').addEventListener('submit',function(e)
   var input=scenePanel.querySelector('#sceneNameInput');
   var name=input.value.trim();
   if(!name){sceneMsg('寫場景名');input.focus();return;}
-  if(!window.__officeSceneSave){sceneMsg('儲存唔到');return;}
+  if(!officeLayoutReady||!window.__officeSceneSave){sceneMsg('場景未成功載入，暫停儲存');return;}
   var btn=scenePanel.querySelector('#sceneSaveBtn');
   btn.disabled=true;sceneMsg('儲存緊…');
   window.__officeSceneSave(name,bmClone(bmSavePayload())).then(function(payload){
@@ -9101,7 +9115,7 @@ renderScenePanel();
 window.__officeRoot=function(){return office;};
 window.__officeCam=function(){return{camera:camera,controls:controls};};
 window.__officeBuildState=function(){
-  return{open:bmOpen,selectedId:bmSelectedId,dirty:bmDirty,
+  return{open:bmOpen,selectedId:bmSelectedId,dirty:bmDirty,layoutReady:officeLayoutReady,activeSceneId:officeActiveSceneId,
     desktop:bmIsDesktop(),catOpen:bmCatOpen,selCollapsed:bmSelCollapsed,
     sheet:bmSheetState,planRotated:bmPlanRotated,
     planBounds:bmPlanBounds(),

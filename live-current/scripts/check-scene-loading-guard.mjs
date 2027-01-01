@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
+const scene=read('client/src/office/scene.ts'),app=read('client/src/App.tsx'),server=read('server/src/actions.ts')
+assert(scene.includes('var bmItems=bmEmptyItems()'))
+assert(scene.includes('bmItems=bmEmptyItems(); /* no saved layout: empty'))
+assert(scene.includes('if(!officeLayoutReady){bmToast(\'場景未成功載入'))
+assert(scene.includes("window.__officeSceneApply(empty.id).then"))
+assert(!scene.includes('bmItems=bmDefaults();bmSelectedId=null;bmMarkDirty();'))
+assert(scene.includes('layoutReady:officeLayoutReady'))
+assert(app.includes('if (layout.isError) { reportLayoutStatus(false); return; }'))
+assert(app.includes("window.__officeApplyLayout(payload); reportLayoutStatus(true)"))
+assert(app.includes('requireLayout();'))
+assert(server.includes('if (items === null) throw new Error'))
+assert(server.includes('if (sceneItems === null) throw new Error'))
+assert(server.includes("legacyEmpty ? '[]' : scene.data!"))
+console.log('PASS empty default, startup/write guard, safe preset switch, invalid stored layout rejection')

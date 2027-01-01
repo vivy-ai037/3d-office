@@ -1,0 +1,8 @@
+# Scene loading guard and local cleanup
+- Default before an authoritative layout arrives = empty land (built-in groups hidden), not the obsolete office. No saved layout also means empty land.
+- A valid saved scene is still loaded normally. V2 remains active when its ID is stored in the database. No seed changes or automatic DB deletion.
+- Failed initial fetch / failed apply prevents construction and scene writes, shows an error, retries; reconnect invalidates the layout query. Failed fetch after loading retains last visible state. Server rejects invalid stored JSON/schema instead of silently reporting an obsolete office. Legacy null preset becomes empty.
+- Reset preset now switches to the saved empty preset, rather than overwriting the active named scene. Use Scene panel to switch back to V2.
+- Fresh Muse scene initialization makes only the empty preset; pre-existing unsaved data, if any, is preserved as a named backup. Existing DB scenes are not silently deleted by code deploy.
+- User's local checkout: stop old verified backend, start HOST=127.0.0.1 PORT=8788 bun run start:local; keep Vite at 5174. Confirm the backend returns V2. If desired run `bun scripts/retire-local-scenes.mjs` to preview old scene candidates, then `bun scripts/retire-local-scenes.mjs --apply` to back up and verify local SQLite, delete only exact named v9 and Harbor V1 via Actions (non-active/non-preset), and verify V2 stays active. Must never run on Muse. DB backups ignored by Git.
+- Unit/source checks: `node scripts/check-scene-loading-guard.mjs`. Full build and actual WebGL test still required on user's machine/Muse. For next graphics phase, validate same-camera measured performance, then materials and automatic distance LOD.
