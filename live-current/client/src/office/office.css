@@ -254,7 +254,6 @@ body.building #help,body.building #followChip,body.building #touchHint{display:n
   box-shadow:0 8px 24px rgba(90,60,20,.25);color:#5b4636}
 #bmCatHead{display:flex;gap:6px;align-items:center}
 #bmTabs{flex:1 1 auto;min-width:0;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:3px 1px;scrollbar-width:thin}
-#bmSearch{flex:0 0 118px;min-height:32px;border-radius:999px;border:2px solid #d9bd8a;background:#fff;color:#111;padding:0 12px;font:inherit;font-size:13px;font-weight:800;outline:none}
 #bmCatalogWrap{position:relative}
 #bmScrollHint{position:absolute;right:2px;top:-4px;background:rgba(91,70,54,.85);color:#fffbeb;font-size:10px;font-weight:900;border-radius:999px;padding:1px 7px;pointer-events:none}
 #bmNoResult{padding:10px 4px;font-size:13px;font-weight:900;color:#6b4d1f;text-align:center}
@@ -278,7 +277,6 @@ body.building #help,body.building #followChip,body.building #touchHint{display:n
 .bmCatCard:active{transform:scale(.97)}
 @media (max-width:640px){
   .bmCatCard{width:70px}.bmThumb{height:44px}
-  #bmSearch{flex-basis:96px;min-height:30px;font-size:12.5px}
   #bmTabs button{min-height:30px;padding:3px 10px}
 }
 #buildBtn{pointer-events:auto;white-space:nowrap;padding:0 18px;border-radius:999px;font-weight:900;background:#79c25f;color:#fff;box-shadow:0 4px 0 rgba(91,70,54,.35)}
@@ -347,7 +345,6 @@ body.building #help,body.building #followChip,body.building #touchHint{display:n
   #bmSel button{min-height:40px}
   #bmCatalogBar{flex:1 1 auto;min-width:0;padding:4px 7px;border-radius:18px}
   #bmTabs button{min-height:26px;padding:2px 10px}
-  #bmSearch{min-height:26px;flex-basis:100px}
   .bmCatCard{width:66px}.bmThumb{height:38px}
 }
 
@@ -494,7 +491,6 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
   .bmCname{font-size:12.5px}
   #bmCatalogBar{max-height:32dvh}
   #bmTabs button{min-height:38px;padding:4px 13px;font-size:13.5px}
-  #bmSearch{min-height:38px;font-size:14px}
   #bmSel button{min-height:52px;padding:0 16px;font-size:15px}
   .bmNudge button{width:52px;padding:0}
   .bmMiniRow button{min-height:44px;padding:0 13px;font-size:13px}
@@ -555,7 +551,6 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
   #bmCatHead{gap:5px}
   #bmTabs{gap:5px}
   #bmTabs button{min-height:44px;padding:4px 11px;font-size:12.5px}
-  #bmSearch{flex:0 0 92px;min-height:44px;font-size:13px;padding:0 10px}
   #bmCatToggle{display:block;flex:0 0 auto;min-height:44px;padding:0 9px;border-radius:999px;background:#fff;border:2px solid #b08968;color:#111;font-weight:900;font-size:12px;white-space:nowrap}
   #bmCatalog{padding:5px 1px 2px;gap:6px}
   .bmCatCard{width:74px}
@@ -578,7 +573,6 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
 @media (max-width:380px){
   .bmMiniRow button{font-size:11.5px;padding:0 5px}
   .bmActions button{font-size:12px;padding:0 8px}
-  #bmSearch{flex-basis:80px}
 }
 /* landscape phone: selected bar and catalogue side by side */
 @media (pointer:coarse) and (max-height:520px) and (min-width:821px){
@@ -605,7 +599,6 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
   #bmCatHead{flex-direction:column;align-items:stretch;gap:6px}
   #bmTabs{flex-wrap:wrap;overflow:visible;gap:5px}
   #bmTabs button{min-height:30px;padding:3px 9px;font-size:12px}
-  #bmSearch{flex:none;width:100%;min-height:34px}
   #bmCatToggle{display:none}
   #bmCatalogWrap{flex:1 1 auto;min-height:0;display:flex}
   #bmCatalog{display:grid;grid-template-columns:1fr 1fr;gap:6px;overflow-y:auto;overflow-x:hidden;align-content:start;padding:6px 2px;width:100%}
@@ -757,8 +750,8 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
   #bmTabs button{min-height:44px;padding:4px 12px;font-size:12.5px}
   /* no search box, no 更多/展開 button, no 左右碌 hint on mobile:
      the drag handle + partially visible cards are the affordance.
-     Desktop keeps its search box. */
-  #bmSearch,#bmCatToggle,#bmScrollHint{display:none!important}
+     (search box removed everywhere, Leo 2027-01-01). */
+  #bmCatToggle,#bmScrollHint{display:none!important}
   #bmCatalogWrap{display:block!important;height:0;opacity:0;
     overflow:hidden;
     transition:height .32s cubic-bezier(.32,.72,.24,1),opacity .22s ease}
@@ -790,7 +783,7 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
 @media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
   body:not(.bm-sel-active) #bmSel{display:none!important}
   #bmSheetHandle{display:none}
-  #bmSearch,#bmCatToggle,#bmScrollHint,#bmNoResult{display:none!important}
+  #bmCatToggle,#bmScrollHint,#bmNoResult{display:none!important}
   #bmSel{background:transparent;border:0;box-shadow:none}
   #bmSel .bmBtnText{display:none}
   #bmSel button{width:44px;height:44px;padding:0;border-radius:50%;
@@ -933,7 +926,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,
   #charDock button{width:52px;height:52px;min-height:52px}
   .bmFav{width:44px;height:44px}
   .bmCatCard{min-height:44px}
-  #bmSearch{min-height:44px}
   .quotaCtl input{height:44px}
   .addRow input{min-height:44px}
 }
@@ -1095,16 +1087,6 @@ body.building #zoomCtl{display:flex!important;top:36%}
 /* ===== Catalogue search round (2026-12-30 06:23): clear (×) button,
    fixed-width result count, explained empty state, search box on
    every form factor. Scene/items/layout untouched. ===== */
-#bmSearchWrap{position:relative;flex:0 0 172px;min-width:0}
-#bmSearch{width:100%;min-height:44px;padding:0 48px 0 12px;
-  box-sizing:border-box}
-#bmSearch::-webkit-search-cancel-button{display:none}
-#bmSearchClear{position:absolute;right:0;top:50%;
-  transform:translateY(-50%);width:44px;height:44px;min-height:44px;
-  border:0;background:transparent;color:#6b4d1f;font-size:20px;
-  font-weight:900;line-height:1;border-radius:999px;cursor:pointer;
-  display:grid;place-items:center;padding:0}
-#bmSearchClear[hidden],#bmEmptyClear[hidden]{display:none!important}
 /* fixed slot: the count changing while typing never shifts the
    tabs, search box or cards */
 #bmResultCount{flex:0 0 54px;min-width:54px;text-align:center;
@@ -1123,13 +1105,11 @@ body.building #zoomCtl{display:flex!important;top:36%}
 .bmNoResultBtns #bmEmptyAll{background:#79c25f;border-color:#5da348;
   color:#fff}
 @media (hover:hover) and (pointer:fine){
-  #bmSearchClear:hover{background:#f3e3bd}
   .bmNoResultBtns button:hover{background:#fff3d6}
   .bmNoResultBtns #bmEmptyAll:hover{background:#6ab354}
 }
 /* desktop side catalogue: search full width, count under it */
 @media (pointer:fine) and (min-width:1024px){
-  #bmSearchWrap{flex:none;width:100%}
   #bmResultCount{flex:none;text-align:left;padding-left:4px}
 }
 /* phone / tablet portrait: tabs keep their own row, search +
@@ -1139,19 +1119,15 @@ body.building #zoomCtl{display:flex!important;top:36%}
        (pointer:coarse) and (orientation:portrait){
   #bmCatHead{flex-wrap:wrap}
   #bmTabs{flex:1 1 100%;order:1}
-  #bmSearchWrap{flex:1 1 auto;order:2}
-  #bmSearch{display:block!important}
   #bmResultCount{order:3}
   #bmNoResult:not([hidden]){display:flex!important}
 }
 /* landscape phone: one row, tabs scroll, search stays usable */
 @media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
-  #bmSearchWrap{flex-basis:168px}
-  #bmSearch{display:block!important}
   #bmNoResult:not([hidden]){display:flex!important}
 }
 @media (prefers-reduced-motion:reduce){
-  #bmSearchClear,.bmNoResultBtns button{transition:none}
+  .bmNoResultBtns button{transition:none}
 }
 
 /* ===== Catalogue height round (2026-12-30 06:53, CEO consensus):
@@ -1185,8 +1161,6 @@ body.building #zoomCtl{display:flex!important;top:36%}
   #bmSheetHandle{height:26px;min-height:26px}
   #bmCatHead{gap:4px}
   #bmTabs button{min-height:40px}
-  #bmSearch{min-height:40px}
-  #bmSearchClear{height:40px;min-height:40px}
   body.bm-sheet-half #bmCatalogWrap{
     height:min(98px,max(0px,calc(30dvh - 120px - var(--bmCatSafe))))}
   body.bm-sheet-expanded #bmCatalogWrap{
@@ -1241,7 +1215,7 @@ body.building #zoomCtl{display:flex!important;top:36%}
 @media (max-width:640px) and (orientation:portrait),
        (pointer:coarse) and (orientation:landscape) and (max-height:520px){
   /* 1) search gone, no gap: tabs row is the only header row */
-  #bmSearchWrap,#bmResultCount,#bmNoResult{display:none!important}
+  #bmResultCount,#bmNoResult{display:none!important}
   /* 2) selection cluster: icons/arrows only, smaller */
   #bmSel .bmBtnText{display:none!important}
   .bmClusterLabel{display:none!important}
@@ -1559,3 +1533,43 @@ body.bm-dirty #bmSave::after{content:"";position:absolute;
   font-size:13px;cursor:pointer}
 .bmStyleRow button[aria-pressed="true"]{background:#2e7d4f;color:#fff;
   border-color:#2e7d4f}
+
+
+/* ===== Catalogue thumbnail round (Leo 2027-01-01, preview):
+   no ?x? size tag, bigger thumbnails. Card/thumb grow at every
+   breakpoint; drawer wrap heights grow with the card so the row
+   is never clipped (card = border 6 + padding 7 + thumb + name
+   margin 3 + name 2 lines ~30). Portrait catalogue budget goes
+   30dvh -> 36dvh so the bigger card fits; scene keeps >=64%. */
+.bmBadge{display:none!important}
+.bmCatCard{width:124px;--bmThumbH:82px}
+.bmThumb{height:var(--bmThumbH)}
+.bmThumb img{width:100%;height:100%;object-fit:contain}
+body.bm-sheet-expanded .bmThumb{height:var(--bmThumbH)}
+@media (max-width:1023px){
+  .bmCatCard{width:112px;--bmThumbH:72px}
+}
+@media (max-width:820px) and (orientation:portrait),
+       (pointer:coarse) and (orientation:portrait){
+  .bmCatCard{width:104px;--bmThumbH:64px}
+  #bmCatalogBar{max-height:calc(36dvh - var(--bmCatSafe,6px))}
+  body.bm-sheet-half #bmCatalogWrap{height:124px}
+  body.bm-sheet-expanded #bmCatalogWrap{
+    height:max(0px,calc(36dvh - 80px - var(--bmCatSafe,6px)))}
+  body.bm-sheet-expanded .bmCatCard{width:calc(25% - 5px)}
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  .bmCatCard{width:92px;--bmThumbH:48px}
+  body.bm-sheet-half #bmCatalogWrap{height:clamp(108px,30dvh,124px)}
+}
+@media (pointer:fine) and (min-width:1024px){
+  .bmCatCard{width:auto;--bmThumbH:88px}
+}
+
+/* ===== Catalogue no-search round (Leo 2027-01-01, preview):
+   search box/clear removed at every form factor; tabs are the
+   only filter. Header is tabs + result count + expand toggle,
+   so the old search slot/row leaves no gap (flex row closes up;
+   portrait wrap order rules for the search row are gone with
+   the element). Guard below keeps any stale markup hidden. */
+#bmSearchWrap{display:none!important}

@@ -253,11 +253,12 @@ export function seatZoneOwner(_item: SeatItemLike): string | null {
  *  and pieces with a legacy seatOwner setting. Occupancy is the
  *  engine seat lock's job (one character per slot), not this. */
 export function canSitOn(
-  _who: string,
-  _item: SeatItemLike,
+  who: string,
+  item: SeatItemLike,
   _items: readonly SeatItemLike[],
 ): boolean {
-  return true;
+  const setting = playerSeatOwner(item);
+  return !setting || setting === "public" || setting === who;
 }
 
 /** Is this piece `who`'s preferred workstation (preference only)? */
@@ -388,8 +389,8 @@ export function seatVisualYaw(
 
 /** No kind is assignable any more: all seats are public, so the
  *  ownership row must not offer CEO/COO/Vivy exclusivity. */
-export function isOwnershipKind(_kind: string): boolean {
-  return false;
+export function isOwnershipKind(kind: string): boolean {
+  return CHAIR_KINDS.has(kind) || DESK_KINDS.has(kind) || kind === "sofa" || kind === "bench" || kind === "armchair";
 }
 
 /** Legacy assignment entry point: whatever was requested, the
@@ -398,10 +399,19 @@ export function isOwnershipKind(_kind: string): boolean {
 export function assignSeatOwner(
   items: SeatItemLike[],
   itemId: string,
-  _setting: SeatOwnerSetting | null,
+  setting: SeatOwnerSetting | null,
 ): { item: SeatItemLike; demotedIds: string[] } | null {
   const item = items.find((i) => i.id === itemId);
   if (!item) return null;
-  item.seatOwner = "public";
-  return { item, demotedIds: [] };
+  const demotedIds: string[] = [];
+  if (setting && setting !== "public") {
+    for (const other of items) {
+      if (other !== item && playerSeatOwner(other) === setting) {
+        other.seatOwner = "public";
+        demotedIds.push(other.id);
+      }
+    }
+  }
+  item.seatOwner = setting ?? "public";
+  return { item, demotedIds };
 }

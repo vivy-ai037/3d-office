@@ -98,7 +98,7 @@ type LayoutItem = {
     | "desk" | "chair" | "sofa" | "table"
     | "plant" | "bookshelf" | "rug" | "lamp" | "tv" | "whiteboard"
     | "fridge" | "counter" | "tree" | "decor"
-    | "glasswall" | "door" | "pillar" | "stairs" | "railing" | "curtain" | "bed" | "wardrobe" | "armchair" | "piano" | "sink" | "toilet" | "bathtub" | "aquarium" | "fireplace" | "vending" | "screen" | "painting" | "mirror" | "clock"
+    | "glasswall" | "door" | "stairs" | "railing" | "curtain" | "bed" | "wardrobe" | "armchair" | "piano" | "sink" | "toilet" | "bathtub" | "aquarium" | "fireplace" | "vending" | "screen" | "painting" | "mirror" | "clock"
     | "pooltable" | "smallbed" | "printer" | "cat_chair"
     | "nook_lamp" | "nook_coffee" | "nook_planter" | "nook_journal"
     | "toilet_men_sign" | "toilet_women_sign"

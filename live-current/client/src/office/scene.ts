@@ -1775,25 +1775,26 @@ var roomGlassMat=new THREE.MeshPhysicalMaterial({color:0xe4f6f8,roughness:0.05,
    dir*leafW toward the seam, so doorApplyAngle's per-leaf dirSign
    swings both leaves the same way in sync. Shared by build-mode
    door pieces and the built-in room doors. */
-function glassDoorLeaf(parent,spec,height,handleY){
+function glassDoorLeaf(parent,spec,height,handleY,leafMat,frameCol){
   var pivot=new THREE.Group();pivot.position.set(spec.hingeX,0,0);
   parent.add(pivot);
   var flip=new THREE.Group();pivot.add(flip);
   var dir=spec.dir,leafW=spec.leafW,cx=dir*leafW/2;
   var glass=new THREE.Mesh(
     new THREE.PlaneGeometry(Math.max(0.05,leafW-0.07),height-0.16),
-    doorGlassMat);
+    leafMat||doorGlassMat);
   glass.position.set(cx,height/2,0);glass.renderOrder=5;flip.add(glass);
-  /* stiles + rails */
-  box(flip,0.055,height,0.055,STYLE.alu,dir*0.028,height/2,0,
+  /* stiles + rails (frame colour follows door style; legacy alu) */
+  var frame=frameCol!=null?frameCol:STYLE.alu;
+  box(flip,0.055,height,0.055,frame,dir*0.028,height/2,0,
     {metal:0.35,rough:0.35});
-  box(flip,0.055,height,0.055,STYLE.alu,dir*(leafW-0.028),height/2,0,
+  box(flip,0.055,height,0.055,frame,dir*(leafW-0.028),height/2,0,
     {metal:0.35,rough:0.35});
-  box(flip,leafW,0.07,0.055,STYLE.alu,cx,height-0.035,0,
+  box(flip,leafW,0.07,0.055,frame,cx,height-0.035,0,
     {metal:0.35,rough:0.35});
-  box(flip,leafW,0.16,0.055,STYLE.alu,cx,0.08,0,
+  box(flip,leafW,0.16,0.055,frame,cx,0.08,0,
     {metal:0.35,rough:0.35});
-  if(height>1.6)box(flip,leafW,0.045,0.05,STYLE.alu,cx,1.02,0,
+  if(height>1.6)box(flip,leafW,0.045,0.05,frame,cx,1.02,0,
     {metal:0.35,rough:0.35});
   /* long pull handles, both faces, near the seam */
   var handle=null,handleH=Math.min(0.78,height*0.36);
@@ -4029,6 +4030,23 @@ var WALL_STYLE_LABELS={cream_panel:'奶白直紋牆',mint_glass:'薄荷玻璃牆
   wood_slat:'淺木直條牆',cream_padded:'奶白軟包牆',
   cream_brick:'奶白磚牆',oak_plank:'橡木板牆',
   grey_microcement:'灰微水泥牆'};
+/* Leo 2027-01-01: door/window style cards, one per wall style,
+   style key = wall style key (doorAttach DOOR/WINDOW_STYLES).
+   Door leaf texture = wall texture; window frame colour below;
+   opening/attach/animation/size-lock unchanged. */
+var DOOR_STYLE_LABELS={cream_panel:'奶白直紋門',mint_glass:'薄荷玻璃門',
+  wood_slat:'淺木直條門',cream_padded:'奶白軟包門',
+  cream_brick:'奶白磚門',oak_plank:'淺橡木橫板門',
+  grey_microcement:'暖灰微水泥門'};
+var WINDOW_STYLE_LABELS={cream_panel:'奶白直紋窗',mint_glass:'薄荷玻璃窗',
+  wood_slat:'淺木直條窗',cream_padded:'奶白軟包窗',
+  cream_brick:'奶白磚窗',oak_plank:'淺橡木橫板窗',
+  grey_microcement:'暖灰微水泥窗'};
+var DOOR_WINDOW_FRAME={cream_panel:0xe9dcc3,mint_glass:0xc6ccd1,
+  wood_slat:0xc99a68,cream_padded:0xefe6d4,cream_brick:0xe6d9c4,
+  oak_plank:0xd9b382,grey_microcement:0xa8a29a};
+function doorWindowFrame(style){
+  return DOOR_WINDOW_FRAME[style]!=null?DOOR_WINDOW_FRAME[style]:STYLE.alu;}
 var FLOOR_STYLE_LABELS={oak:'橡木地板',dark:'深色木地板',white:'白瓷磚',
   marble:'大理石地板',tatami:'榻榻米',stone:'石磚地板',grass:'草地磚',
   sand:'沙地磚',concrete:'水泥地',carpet:'地毯磚',plain:'素面地板'};
@@ -4039,6 +4057,15 @@ function bmCatalogEntries(){
       Object.keys(WALL_STYLES).forEach(function(st){
         out.push({key:'wall:'+st,kind:'wall',style:st,
           label:WALL_STYLE_LABELS[st]||st,cat:'結構'});});
+    }else if(kind==='door'){
+      Object.keys(WALL_STYLES).forEach(function(st){
+        out.push({key:'door:'+st,kind:'door',style:st,
+          label:DOOR_STYLE_LABELS[st]||st,cat:'門'});});
+      /* window is an attachment, not a kind: 7 pseudo-cards in 窗,
+         same aim-at-wall ghost, no layout item / size-lock entry */
+      Object.keys(WALL_STYLES).forEach(function(st){
+        out.push({key:'window:'+st,kind:'window',style:st,
+          label:WINDOW_STYLE_LABELS[st]||st,cat:'窗'});});
     }else if(kind==='floor'){
       Object.keys(FLOOR_STYLES).forEach(function(st){
         out.push({key:'floor:'+st,kind:'floor',style:st,
@@ -4076,7 +4103,7 @@ function bmMigrateLegacyItems(items){
     return item;
   });
 }
-var wallTexCache={},wallMatCache={};
+var wallTexCache={},wallMatCache={},wallTexLoaded={};
 function wallTexture(style){
   if(!wallTexCache[style]){
     var texKey=WALL_STYLES[style]&&WALL_STYLES[style].texture;
@@ -4084,7 +4111,7 @@ function wallTexture(style){
     if(!texData)console.error('wallTexture: no texture data for style'
       +' "'+style+'" (key "'+texKey+'") — check WALL_STYLES texture'
       +' key matches WALL_TEXTURE_DATA');
-    var tx=new THREE.TextureLoader().load(texData||'');
+    var tx=new THREE.TextureLoader().load(texData||'',function(){wallTexLoaded[style]=true;tx.needsUpdate=true;Object.keys(wallMatCache).forEach(function(k){if(k.indexOf(style+'|')===0&&wallMatCache[k].map)wallMatCache[k].map.needsUpdate=true;});if(typeof bmThumbCache!=='undefined'&&bmThumbCache)delete bmThumbCache['wall:'+style];delete bmThumbCache['door:'+style];if(typeof bmEnsureThumbs==='function')bmEnsureThumbs();});
     tx.colorSpace=THREE.SRGBColorSpace;
     tx.wrapS=tx.wrapT=THREE.ClampToEdgeWrapping;
     tx.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy()||1);
@@ -4129,15 +4156,16 @@ function buildUnifiedWall(g,item){
     pane.renderOrder=5;g.add(pane);
   });
   attachmentsOf(item).forEach(function(att){
+    var frame=doorWindowFrame(att.style);
     [-1,1].forEach(function(sx){
-      box(g,0.1,att.h,0.14,STYLE.alu,
+      box(g,0.1,att.h,0.14,frame,
         att.along+sx*(att.w/2-0.05),(att.sill||0)+att.h/2,0,
         {metal:0.35,rough:0.35});
     });
-    box(g,att.w,0.12,0.14,STYLE.alu,att.along,
+    box(g,att.w,0.12,0.14,frame,att.along,
       (att.sill||0)+att.h+0.06,0,{metal:0.35,rough:0.35});
     if(att.type==='window')
-      box(g,att.w,0.08,0.16,STYLE.alu,att.along,(att.sill||0)-0.04,0,
+      box(g,att.w,0.08,0.16,frame,att.along,(att.sill||0)-0.04,0,
         {metal:0.35,rough:0.35});
   });
 }
@@ -4555,27 +4583,22 @@ function bmBuildAdded(item,opts){
        centre seam. Closed is the rest pose — catalogue thumbnails
        and the placement ghost show the closed door, build rules,
        footprint and size-lock are unchanged. */
-    box(g,0.1,2.3,0.14,STYLE.alu,-w/2+0.05,1.15,0,
+    /* style key = wall style key (item.doorStyle from attachment,
+       item.style from catalogue card/ghost/thumb); legacy styles
+       (double_glass etc.) keep the frosted-glass leaf exactly. */
+    var doorStyle=item.doorStyle||item.style;
+    var leafMat=WALL_STYLES[doorStyle]
+      ?wallMaterial(doorStyle,{u0:0,v0:0,u1:1,v1:1}):null;
+    var frame=doorWindowFrame(doorStyle);
+    box(g,0.1,2.3,0.14,frame,-w/2+0.05,1.15,0,
       {metal:0.35,rough:0.35});
-    box(g,0.1,2.3,0.14,STYLE.alu,w/2-0.05,1.15,0,
+    box(g,0.1,2.3,0.14,frame,w/2-0.05,1.15,0,
       {metal:0.35,rough:0.35});
-    box(g,w,0.12,0.14,STYLE.alu,0,2.34,0,{metal:0.35,rough:0.35});
+    box(g,w,0.12,0.14,frame,0,2.34,0,{metal:0.35,rough:0.35});
     box(g,w,0.03,0.16,STYLE.aluDark,0,0.015,0,{metal:0.35,rough:0.4});
     g.userData.doorLeaves=doubleDoorLeafSpecs(w,0.09).map(function(spec){
-      return glassDoorLeaf(g,spec,2.24,1.12);
+      return glassDoorLeaf(g,spec,2.24,1.12,leafMat,frame);
     });
-  }else if(item.kind==='pillar'){
-    /* square corner post: shaft inside the footprint, capital/base
-       exactly footprint-sized (the old round capital/base were
-       0.60/0.62 across on a 0.5 footprint and overlapped neighbours;
-       a round shaft also left curved gaps against wall ends).
-       Top 2.74 = shared structural height. */
-    box(g,w*0.88,2.6,d*0.88,STYLE.warmWhite,0,1.3,0,
-      {round:0.03,rough:0.85});
-    box(g,w,0.16,d,STYLE.alu,0,2.66,0,
-      {round:0.02,metal:0.35,rough:0.35});
-    box(g,w,0.16,d,STYLE.skirting,0,0.08,0,
-      {round:0.02,metal:0.3,rough:0.7});
   }else if(item.kind==='stairs'){
     var nSt=Math.max(4,Math.round(d/0.42));
     for(var sti=0;sti<nSt;sti++)
@@ -5680,7 +5703,7 @@ window.__officeReachTest=function(who,v){
    smear. Hidden pieces get no blob. */
 var CONTACT_SHADOW_CAP=220,CONTACT_SHADOW_OPACITY=0.2;
 var CONTACT_SHADOW_SKIP={room:1,wall:1,door:1,
-  pillar:1,stairs:1,railing:1,curtain:1,rug:1,pendant_light:1,
+  stairs:1,railing:1,curtain:1,rug:1,pendant_light:1,
   painting:1,mirror:1,clock:1,sign:1,decor:1,
   nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
 var contactShadowGroup=new THREE.Group();
@@ -5794,6 +5817,10 @@ window.__officePropDebug=function(){
         y:bmItemY(i),surface:bmSurfaceY(i),asset:library.key(i)};})};
 };
 function bmApplyToScene(){
+  /* pillar kind removed (Leo 2027-01-01): drop any pillar item an
+     old cached layout / undo snapshot still carries, so it can
+     never render or be re-saved. Server filters on read too. */
+  bmItems=bmItems.filter(function(i){return i.kind!=='pillar';});
   instanceFloors.clear();
   var seen={},wallGroups={};
   bmItems.forEach(function(item){
@@ -5818,7 +5845,6 @@ function bmApplyToScene(){
        as static units; registering the whole room group would fade
        its rug/sign/door too. Added rooms register per wall segment. */
     if(item.kind==='wall'
-      ||item.kind==='pillar'
       ||item.kind==='door'
       ||(item.kind==='room'&&!item.exist)){
       var wg=item.exist?(bmRegistry[item.exist]
@@ -6158,10 +6184,6 @@ bmHud.innerHTML=
   +'<span aria-hidden="true"></span></button>'
   +'<div id="bmCatHead">'
   +'<div id="bmTabs" role="tablist" aria-label="建造分類"></div>'
-  +'<div id="bmSearchWrap">'
-  +'<input id="bmSearch" type="search" placeholder="搜尋目錄" aria-label="搜尋建造目錄" autocomplete="off">'
-  +'<button type="button" id="bmSearchClear" aria-label="清除搜尋" title="清除搜尋" hidden>×</button>'
-  +'</div>'
   +'<div id="bmResultCount" aria-live="polite" aria-atomic="true"></div>'
   +'<button type="button" id="bmCatToggle" aria-expanded="false" aria-label="展開建造目錄">展開 ▴</button>'
   +'</div>'
@@ -6169,7 +6191,6 @@ bmHud.innerHTML=
   +'<div id="bmNoResult" hidden>'
   +'<p id="bmNoResultText">冇符合嘅物品</p>'
   +'<div class="bmNoResultBtns">'
-  +'<button type="button" id="bmEmptyClear">清除搜尋</button>'
   +'<button type="button" id="bmEmptyAll">顯示全部</button>'
   +'</div></div></div>'
   +'</div>'
@@ -6326,22 +6347,18 @@ function bmSelDismiss(){
   bmSelEl.addEventListener('pointercancel',endDrag);
 })();
 /* Animal-Crossing style bottom catalog: 全部 default tab + clear
-   categories with counts + search across every kind, horizontally
-   scrolling preview cards (thumbnails are runtime snapshots of the
-   actual 3D piece, rendered lazily and cached). Searching ignores
-   the active tab so piano/tree/pillar/floors are findable without
-   switching tabs first. */
+   categories with counts, horizontally scrolling preview cards
+   (thumbnails are runtime snapshots of the actual 3D piece,
+   rendered lazily and cached). No catalogue search (Leo
+   2027-01-01): tabs are the only filter. */
 var bmCatalogEl=bmHud.querySelector('#bmCatalog'),
     bmTabsEl=bmHud.querySelector('#bmTabs'),
-    bmSearchEl=bmHud.querySelector('#bmSearch'),
-    bmSearchClearEl=bmHud.querySelector('#bmSearchClear'),
     bmResultCountEl=bmHud.querySelector('#bmResultCount'),
     bmNoResultEl=bmHud.querySelector('#bmNoResult'),
     bmNoResultTextEl=bmHud.querySelector('#bmNoResultText'),
-    bmEmptyClearEl=bmHud.querySelector('#bmEmptyClear'),
     bmEmptyAllEl=bmHud.querySelector('#bmEmptyAll');
 /* BM_TABS: data in catalog.ts */
-var bmTab='全部',bmCatalogPick=null,bmSearch='';
+var bmTab='全部',bmCatalogPick=null;
 var bmTabBtns={},bmCards=[];
 /* 最近使用 + 常用 (favourites): per-device, stored in localStorage so
    the phone keeps its own shortcuts; never touches the saved scene. */
@@ -6386,9 +6403,6 @@ function bmIsPhone(){
   ).matches);
 }
 function bmRefreshCatalog(){
-  /* phone has no search box (owner 2026-12-30): a filter typed on a
-     wider screen must not silently hide cards after rotating down */
-  if(bmSearch&&bmIsPhone()){bmSearch='';if(bmSearchEl)bmSearchEl.value='';}
   /* empty 最近/常用 tabs are hidden outright (no empty-state text);
      if the active tab just emptied, fall back to 全部 */
   if((bmTab==='最近'&&!bmRecent.length)
@@ -6401,14 +6415,13 @@ function bmRefreshCatalog(){
     bmTabBtns[tab].textContent=bmIsPhone()?tab:tab+' '+bmTabCount(tab);
     bmTabBtns[tab].setAttribute('aria-label',
       '建造分類：'+tab+'，共 '+bmTabCount(tab)+' 種');
-    bmTabBtns[tab].classList.toggle('on',bmTab===tab&&!bmSearch);
+    bmTabBtns[tab].classList.toggle('on',bmTab===tab);
     bmTabBtns[tab].setAttribute('aria-selected',
-      bmTab===tab&&!bmSearch?'true':'false');
+      bmTab===tab?'true':'false');
   });
   var shown=0;
   bmCards.forEach(function(c){
-    var ok=bmSearch?c.search.indexOf(bmSearch)>=0
-      :bmTab==='全部'?true
+    var ok=bmTab==='全部'?true
       :bmTab==='最近'?bmRecent.indexOf(c.key)>=0
       :bmTab==='常用'?bmFavs.indexOf(c.key)>=0
       :c.cat===bmTab;
@@ -6429,37 +6442,22 @@ function bmRefreshCatalog(){
       c.favEl.setAttribute('aria-pressed',fav?'true':'false');
     }
   });
-  /* clear (×) shows only while the box holds text (spaces count:
-     the user typed something); result count is fixed-width in CSS
-     so typing never shifts the tabs or cards */
-  if(bmSearchClearEl)
-    bmSearchClearEl.hidden=!(bmSearchEl&&bmSearchEl.value.length);
+  /* result count is fixed-width in CSS so switching tabs never
+     shifts the tabs or cards */
   if(bmResultCountEl){
     var countText=shown+' 件';
     if(bmResultCountEl.textContent!==countText)
       bmResultCountEl.textContent=countText;
   }
   if(bmNoResultEl){
-    /* search or category with nothing to show gets an explained
-       empty state with a way back, never a blank catalogue */
+    /* a category with nothing to show gets an explained empty
+       state with a way back, never a blank catalogue */
     var showEmpty=!shown;
     bmNoResultEl.hidden=!showEmpty;
     if(showEmpty&&bmNoResultTextEl)
-      bmNoResultTextEl.textContent=bmSearch
-        ?'冇符合「'+(bmSearchEl?bmSearchEl.value.trim():'')+'」嘅物品'
-        :'呢個分類暫時冇物品';
-    if(bmEmptyClearEl)bmEmptyClearEl.hidden=!bmSearch;
+      bmNoResultTextEl.textContent='呢個分類暫時冇物品';
   }
   bmCatalogEl.scrollLeft=0;
-}
-/* Clearing the search returns to the current category (searching
-   ignores the tab); 顯示全部 additionally resets the tab. Focus
-   goes back to the search box so typing can continue at once. */
-function bmClearSearch(focusSearch){
-  bmSearch='';
-  if(bmSearchEl)bmSearchEl.value='';
-  bmRefreshCatalog();
-  if(focusSearch&&bmSearchEl)bmSearchEl.focus();
 }
 (function bmCatalog(){
   BM_TABS.forEach(function(tab){
@@ -6469,42 +6467,18 @@ function bmClearSearch(focusSearch){
     b.setAttribute('role','tab');
     b.setAttribute('aria-label','建造分類：'+tab+'，共 '+count+' 種');
     b.addEventListener('click',function(){
-      bmTab=tab;bmSearch='';if(bmSearchEl)bmSearchEl.value='';
+      bmTab=tab;
       bmRefreshCatalog();
       /* tapping a category slides the sheet up to the card row */
       if(bmSheetState==='collapsed')bmSheetSet('half');});
     bmTabsEl.appendChild(b);bmTabBtns[tab]=b;
   });
-  if(bmSearchEl){
-    bmSearchEl.addEventListener('focus',function(){
-      if(bmSheetState==='collapsed')bmSheetSet('half');});
-    bmSearchEl.addEventListener('input',function(){
-      bmSearch=bmSearchEl.value.trim().toLowerCase();bmRefreshCatalog();
-      if(bmSheetState==='collapsed')bmSheetSet('half');
-    });
-    /* Esc while the search box is focused clears the search first
-       and stays in build mode; stopPropagation keeps the global
-       Esc (ghost cancel / deselect / blur) out of this press.
-       Empty box: the press falls through to the existing blur. */
-    bmSearchEl.addEventListener('keydown',function(e){
-      if(e.key!=='Escape'||e.isComposing)return;
-      if(!bmSearchEl.value&&!bmSearch)return;
-      e.preventDefault();e.stopPropagation();
-      bmClearSearch(false);
-    });
-  }
-  if(bmSearchClearEl)bmSearchClearEl.addEventListener('click',function(){
-    bmClearSearch(true);
-  });
-  if(bmEmptyClearEl)bmEmptyClearEl.addEventListener('click',function(){
-    bmClearSearch(true);
-  });
   if(bmEmptyAllEl)bmEmptyAllEl.addEventListener('click',function(){
-    bmTab='全部';bmClearSearch(false);
+    bmTab='全部';bmRefreshCatalog();
     if(bmTabBtns['全部'])bmTabBtns['全部'].focus();
   });
   bmCatalogEntries().forEach(function(entry){
-    var kind=entry.kind,spec=BM_KINDS[kind];
+    var kind=entry.kind,spec=BM_KINDS[kind]||{w:1,d:0.5};
     var badge=Math.round(spec.w/BM_CELL)+'×'+Math.round(spec.d/BM_CELL);
     var b=document.createElement('button');
     b.type='button';b.className='bmCatCard';
@@ -6513,7 +6487,6 @@ function bmClearSearch(focusSearch){
     b.title=entry.label+' · '+badge+' 格';
     b.setAttribute('aria-label','預覽'+entry.label+'（'+entry.cat+'，'+badge+' 格），拖好位置再撳確認放置');
     b.innerHTML='<span class="bmThumb"><img data-thumb="'+entry.key+'" alt="" style="display:none"></span>'
-      +'<span class="bmBadge">'+badge+'</span>'
       +'<span class="bmFav" role="button" tabindex="0" aria-pressed="false">☆</span>'
       +'<span class="bmCname">'+entry.label.replace('新','')+'</span>';
     b.addEventListener('click',function(){
@@ -6526,29 +6499,12 @@ function bmClearSearch(focusSearch){
         e.preventDefault();e.stopPropagation();bmToggleFav(entry.key);}});
     bmCatalogEl.appendChild(b);
     bmCards.push({el:b,key:entry.key,kind:kind,style:entry.style,
-      label:entry.label,cat:entry.cat,favEl:favEl,
-      search:(entry.label+' '+kind+' '+(entry.style||'')+' '+entry.cat).toLowerCase()});
+      label:entry.label,cat:entry.cat,favEl:favEl});
   });
-  /* 窗貼牆入口 (Leo 2026-12-31): window is an attachment, not a
-     catalogue kind — a pseudo-card in 結構 that starts the same
-     aim-at-wall ghost as 門; confirming attaches a window (hole +
-     glass pane + sill) to that wall. No new kind, no layout item
-     of its own, catalogue size-lock untouched. */
-  var wb=document.createElement('button');
-  wb.type='button';wb.className='bmCatCard';
-  wb.dataset.kind='window';wb.dataset.cat='結構';
-  wb.title='窗 · 貼附牆';
-  wb.setAttribute('aria-label','預覽窗（結構，貼附牆），撳幅牆再撳確認放置');
-  wb.innerHTML='<span class="bmThumb" aria-hidden="true" '
-    +'style="display:flex;align-items:center;justify-content:center;'
-    +'font-size:28px">窗</span>'
-    +'<span class="bmBadge">貼牆</span>'
-    +'<span class="bmCname">窗</span>';
-  wb.addEventListener('click',function(){
-    bmKbDeactivate();bmGhostStart('window');});
-  bmCatalogEl.appendChild(wb);
-  bmCards.push({el:wb,key:'window',kind:'window',style:null,label:'窗',cat:'結構',favEl:null,
-    search:'窗 window 貼窗 結構'});
+  /* 窗 cards come from bmCatalogEntries (7 styles, 窗 tab): window
+     is an attachment, not a kind — confirming attaches a window
+     (hole + glass pane + sill) to that wall. No layout item of its
+     own, catalogue size-lock untouched. */
   bmRefreshCatalog();
 })();
 /* Catalogue keyboard browsing (desktop): arrow keys move a dashed
@@ -6557,7 +6513,7 @@ function bmClearSearch(focusSearch){
    selected piece exist, so the existing arrow-key ghost/item nudge,
    Enter-apply and Esc-deselect shortcuts are unchanged; picking a
    card ends browsing so arrows go back to nudging the ghost.
-   Typing in search/name never reaches here (bmTyping guard). */
+   Typing in name fields never reaches here (bmTyping guard). */
 var bmKbActive=false,bmKbKind=null;
 function bmKbVisibleCards(){
   return bmCards.filter(function(c){
@@ -6621,11 +6577,12 @@ var bmThumbCache={},bmThumbRenderer=null,bmThumbScene=null,
 function bmItemThumbnail(entry){
   var kind=entry.kind,key=entry.key;
   if(bmThumbCache[key])return bmThumbCache[key];
+  if((kind==='wall'||kind==='door')&&entry.style&&WALL_STYLES[entry.style]&&!wallTexLoaded[entry.style]){wallTexture(entry.style);return '';}
   try{
     if(!bmThumbRenderer){
       bmThumbRenderer=new THREE.WebGLRenderer({antialias:true,alpha:true,
         preserveDrawingBuffer:true});
-      bmThumbRenderer.setSize(192,160);
+      bmThumbRenderer.setSize(288,240);
       bmThumbRenderer.outputColorSpace=THREE.SRGBColorSpace;
       bmThumbRenderer.toneMapping=THREE.ACESFilmicToneMapping;
       bmThumbRenderer.toneMappingExposure=1.12;
@@ -6639,14 +6596,22 @@ function bmItemThumbnail(entry){
         new THREE.MeshStandardMaterial({color:0xf3e8cd,roughness:0.95}));
       bmThumbGround.rotation.x=-Math.PI/2;bmThumbGround.position.y=-0.012;
       bmThumbScene.add(bmThumbGround);
-      bmThumbCam=new THREE.PerspectiveCamera(38,192/160,0.05,60);
+      bmThumbCam=new THREE.PerspectiveCamera(38,288/240,0.05,60);
     }
-    var spec=BM_KINDS[kind];
-    var mesh=bmBuildAdded({id:'thumb-'+key,kind:kind,label:entry.label,
+    var spec=BM_KINDS[kind]||{w:1,d:0.5};
+    var mesh=kind==='window'?bmWindowPreview(entry.style)
+      :bmBuildAdded({id:'thumb-'+key,kind:kind,label:entry.label,
       style:entry.style||undefined,
       x:0,z:0,w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},
       {preview:true});
-    mesh.position.set(0,0,0);mesh.rotation.y=-0.62;
+    mesh.position.set(0,0,0);
+    /* Front-facing thumbnails (Leo 2027-01-01): most kinds author
+       their front at local +z, but seat kinds author the sitter
+       facing -z with the backrest at +z, so the shared +z camera
+       showed chair/sofa backs. Turn only those kinds half a turn
+       for the thumbnail; scene/ghost orientation is untouched. */
+    var BM_THUMB_FRONT_FLIP={chair:1,cat_chair:1,sofa:1,armchair:1,bench:1};
+    mesh.rotation.y=-0.62+(BM_THUMB_FRONT_FLIP[kind]?Math.PI:0);
     bmThumbScene.add(mesh);
     var bb=new THREE.Box3().setFromObject(mesh);
     var size=new THREE.Vector3(),center=new THREE.Vector3();
@@ -6660,7 +6625,7 @@ function bmItemThumbnail(entry){
     var radius=Math.max(0.5*Math.sqrt(size.x*size.x+size.y*size.y
       +size.z*size.z),0.09);
     bmThumbGround.scale.setScalar(Math.max(size.x,size.z)*0.62+0.12);
-    var dist=radius/Math.sin(19*Math.PI/180)*1.05/1.13;
+    var dist=radius/Math.sin(19*Math.PI/180)*1.02;
     bmThumbCam.position.set(center.x+dist*0.52,center.y+dist*0.55,
       center.z+dist*0.85);
     bmThumbCam.lookAt(center.x,center.y*0.92,center.z);
@@ -6694,6 +6659,7 @@ function bmEnsureThumbs(){
     var url=bmItemThumbnail(entry);
     if(url)bmCatalogEl.querySelectorAll('img[data-thumb="'+entry.key+'"]')
       .forEach(function(img){img.src=url;img.style.display='';});
+    else if((entry.kind==='wall'||entry.kind==='door')&&entry.style&&!wallTexLoaded[entry.style]&&(attempts[entry.key]=(attempts[entry.key]||0)+1)<40){pending.push(entry);setTimeout(next,120);return;}
     else if(!attempts[entry.key]){attempts[entry.key]=1;pending.push(entry);}
     setTimeout(next,0);
   })();
@@ -6715,7 +6681,7 @@ function bmSelected(){
    (place/move/rotate/delete/rename/reset/delete-all), recomputed
    against bmSavedSnapshot on undo/redo, cleared only by a
    successful save or scene apply. Selection, camera and catalogue
-   search never touch it. This layer only renders that state on
+   tabs never touch it. This layer only renders that state on
    the 套用場景 button (dot via body.bm-dirty in CSS, label/title
    here) so desktop, tablet and the phone icon button agree. */
 var bmSaveState='idle',bmSaveStateT=0,bmSaveCloseT=0;
@@ -7656,7 +7622,18 @@ function bmGhostEnd(){
   if(bmOpen)bmRenderSel();
 }
 function bmKindSpec(kind){
-  return BM_KINDS[kind]||{label:'窗',w:1,d:0.5,cat:'結構'};}
+  return BM_KINDS[kind]||{label:'窗',w:1,d:0.5,cat:'窗'};}
+/* Window ghost/thumbnail mesh: glass pane + style frame + sill,
+   same 1.0x1.2 opening at sill 0.9 as WINDOW_DEFAULT. */
+function bmWindowPreview(style){
+  var group=new THREE.Group(),frame=doorWindowFrame(style);
+  box(group,1,1.2,0.08,0xbfe6d8,0,1.5,0,{rough:0.25});
+  [-1,1].forEach(function(sx){
+    box(group,0.08,1.28,0.12,frame,sx*0.46,1.5,0,
+      {metal:0.35,rough:0.35});});
+  box(group,1,0.08,0.12,frame,0,2.12,0,{metal:0.35,rough:0.35});
+  box(group,1,0.08,0.14,frame,0,0.88,0,{metal:0.35,rough:0.35});
+  return group;}
 function bmGhostStart(kind,style,label){
   if(bmGhost&&bmGhost.kind===kind
     &&(bmGhost.style||null)===(style||null)){bmGhostEnd();return;}
@@ -7664,13 +7641,7 @@ function bmGhostStart(kind,style,label){
   var spec=bmKindSpec(kind);
   var group;
   if(kind==='window'){
-    group=new THREE.Group();
-    box(group,1,1.2,0.08,0xbfe6d8,0,1.5,0,{rough:0.25});
-    [-1,1].forEach(function(sx){
-      box(group,0.08,1.28,0.12,STYLE.alu,sx*0.46,1.5,0,
-        {metal:0.35,rough:0.35});});
-    box(group,1,0.08,0.12,STYLE.alu,0,2.12,0,{metal:0.35,rough:0.35});
-    box(group,1,0.08,0.14,STYLE.alu,0,0.88,0,{metal:0.35,rough:0.35});
+    group=bmWindowPreview(style);
   }else group=bmBuildAdded({id:'ghost',kind:kind,
     label:label||spec.label,style:style||undefined,x:0,z:0,
     w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},{preview:true});
@@ -7714,8 +7685,10 @@ function bmGhostConfirm(){
     if(!wall){bmToast('撳幅牆');return;}
     var isWin=g.kind==='window';
     var attId='att-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999);
-    var att=isWin?{id:attId,type:'window',style:'fixed_glass',along:0}
-      :{id:attId,type:'door',style:'double_glass',along:0};
+    var att=isWin?{id:attId,type:'window',
+        style:WALL_STYLES[g.style]?g.style:'fixed_glass',along:0}
+      :{id:attId,type:'door',
+        style:WALL_STYLES[g.style]?g.style:'double_glass',along:0};
     var attached;
     try{attached=attachOpening(wall,att);}
     catch(e){bmToast(isWin?'呢度裝唔到窗':'呢度裝唔到門');return;}
@@ -7727,8 +7700,8 @@ function bmGhostConfirm(){
         .find(function(a){return a.id===attId;}),
         'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999));
       bmItems.push(door);
-      bmNoteRecent('door');
     }
+    bmNoteRecent(g.style?g.kind+':'+g.style:g.kind);
     bmRefreshCatalog();
     bmMarkDirty();bmApplyToScene();bmSpawnFlash(wall);
     bmGhostEnd();bmSelectedId=wall.id;bmSyncSelection();bmRenderSel();
@@ -8343,8 +8316,9 @@ document.addEventListener('keydown',function(e){
     return;
   }
   if(bmKbActive&&!bmGhost&&e.key==='Enter'&&bmKbKind){
-    var kbKind=bmKbKind;
-    bmKbDeactivate();bmGhostStart(kbKind);
+    var kbCard=bmCards.find(function(c){return c.key===bmKbKind;});
+    bmKbDeactivate();
+    if(kbCard)bmGhostStart(kbCard.kind,kbCard.style,kbCard.label);
     e.preventDefault();return;
   }
   if(bmKbActive&&!bmGhost&&e.key==='Escape'){
@@ -10594,8 +10568,7 @@ function usableSpots(who,filter){
   bmItems.forEach(function(item){
     if(item.hidden||!USABLE_KINDS[item.kind])return;
     if(filter&&!filter(item))return;
-    /* all seats public: no owner/zone/setting filter here.
-       Occupancy is the seat lock below (one character per slot). */
+    if(!canSitOn(who,item,bmItems))return; /* explicit專屬 only; default public */
     var slots=[];
     for(var s=0;s<seatSlotCount(item);s++)slots.push(s);
     slots.forEach(function(slot){
@@ -11506,6 +11479,7 @@ function fiSetOwner(itemId,setting){
     bmToast(msg+'，儲存緊…');
     bmSave(false);
   }
+  if(setting!=='public'&&!holder){var spot=deskSpot(setting);if(spot)goToSpot(setting,spot,180,null);}
   fiRenderCard();
 }
 /* Spot for one specific piece: seat kinds take a free slot;
