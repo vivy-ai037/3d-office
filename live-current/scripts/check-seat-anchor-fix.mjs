@@ -66,10 +66,10 @@ check("old seatTop-0.66 formula gone",
 check("no lift clamp",
   !scene.includes("Math.max(-0.1,Math.min(0.25,seatTop"));
 check("spotForItem uses calibrated lift + forward",
-  scene.includes("seatLiftFor(who,seatTop,ceoRoot.scale.x||1)")
-  && scene.includes("spec.anchorZ-seatForwardFor(who,item.kind)"));
+  scene.includes("seatLiftFor(who,seatTop,actorOf(who)?.g.scale.y||1,rigStateOf(who).seatContact)")
+  && scene.includes("spec.anchorZ-seatForwardFor(who,item.kind,rigStateOf(who).seatContact)"));
 check("CEO lift not dropped by truthiness",
-  scene.includes("a.seatLift!==null&&a.seatLift!==undefined"));
+  scene.includes("spot.seatTop/(a.g.scale.y||1)-(state.seatContact?.buttY??.31)"));
 
 console.log(failures ? `\n${failures} FAIL` : "\nALL PASS");
 process.exit(failures ? 1 : 0);

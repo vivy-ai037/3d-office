@@ -45,7 +45,7 @@ import {
   seatOwnerOf, seatZoneOwner, canSitOn, seatZoneName, seatScore, seatPoseFor,
   seatFacesAway, seatVisualYaw, seatServeTarget,
   playerSeatOwner, assignSeatOwner, isOwnershipKind, seatOwnerLabel,
-  seatLiftFor, seatForwardFor
+  seatLiftFor, seatForwardFor, CHAR_SEAT_CALIBRATION
 } from "./seats";
 import {
   FI_PEOPLE, classifyInteraction, interactionEligibility,
@@ -78,6 +78,7 @@ import { floorBatches } from './floorBatches.js';
 import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
   from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
+import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './humanoidRig.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
    to an existing wall, wall geometry digs the hole, leaf animates
    independently. Pure logic in doorAttach.js + wallSystem.js. */
@@ -4517,10 +4518,10 @@ function bmBuildAdded(item,opts){
        2026-12-31 入Live PR14): cream蓬鬆 frame, mint cushions,
        light-wood arm tops, authored 1.600x0.720x0.820m bottom
        pivot x/z centred inside the locked 2.5x1 footprint.
-       Seat slots/anchors unchanged (seats.ts); sitter faces
+       Cushion top 0.44m (actual GLB surface); sitter faces
        local -z, backrest at local +z. */
     box(g,1.44,0.1,0.7,0xebbf8b,0,0.05,0,{round:0.03,rough:0.7});
-    box(g,1.6,0.34,0.82,0xf2e5cc,0,0.27,0,{round:0.1,rough:0.95});
+    box(g,1.6,0.28,0.82,0xf2e5cc,0,0.20,0,{round:0.1,rough:0.95});
     box(g,1.6,0.42,0.24,0xf2e5cc,0,0.51,0.29,{round:0.1,rough:0.95});
     [-1,1].forEach(function(sgn){
       box(g,0.26,0.3,0.82,0xf2e5cc,sgn*0.67,0.5,0,{round:0.1,rough:0.95});
@@ -4529,7 +4530,7 @@ function bmBuildAdded(item,opts){
     var nC=seatSlotCount(item);
     for(var ci=0;ci<nC;ci++){
       var cx2=(ci-(nC-1)/2)*0.52;
-      box(g,0.5,0.16,0.52,0x9fcab7,cx2,0.46,-0.08,{round:0.08,rough:0.95});
+      box(g,0.5,0.10,0.52,0x9fcab7,cx2,0.39,-0.08,{round:0.08,rough:0.95});
       var bc2=box(g,0.5,0.34,0.14,0x83baae,cx2,0.6,0.2,{round:0.08,rough:0.95});
       bc2.rotation.x=0.14;
     }
@@ -9887,14 +9888,16 @@ function installCharacterGlb(who,gltf,look=who){
   return ensureBaseMaps(THREE,gltf,look).then(()=>prepareCharacterTextures(gltf.scene,who)).then(async function(texInfo){
     var rig=null;
     if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene);
-    installCharacterGlbReady(who,gltf,texInfo,rig);
+    installCharacterGlbReady(who,gltf,texInfo,rig,look);
   });
 }
-function installCharacterGlbReady(who,gltf,texInfo,rig){
+function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   var state=who==='ceo'?ceoGlb:(who==='vivy'?vivyGlb:glbState);
   var holder=who==='ceo'?ceoGlbHolder:(who==='vivy'?vivyGlbHolder:glbHolder);
   var model=gltf.scene;
   if(!model)throw new Error('GLB 入面冇場景');
+  var universal=bindHumanoidRig(THREE,model);
+  if(!universal.valid)console.warn('[office rig]',look,universal.reason,universal.missing||[]);
   var wrapper=new THREE.Group();wrapper.add(model);
   wrapper.updateMatrixWorld(true);
   var bbox=new THREE.Box3().setFromObject(wrapper);
@@ -9936,6 +9939,26 @@ function installCharacterGlbReady(who,gltf,texInfo,rig){
       });
     }
   }
+  // Measure the avatar in a full seated pose before installing the model.
+  // Restore authored transforms so the live idle clip starts untouched.
+  var savedBones=Object.values(universal.bones).filter(Boolean).map(b=>[b,b.position.clone(),b.quaternion.clone(),b.scale.clone()]);
+  var seatContact=null;
+  if(universal.valid&&(rig||actions.desk)){
+    var rootY=0;
+    if(rig){
+      var sit=vivyPoseAngles({sitting:true,sitBlend:1,seatPose:'desk',atDesk:true,seatLift:0,t:0});
+      rootY=sit.rootY;
+      Object.entries(sit.angles).forEach(([n,v])=>universal.bones[n]?.rotation.set(...v));
+    }else{
+      actions.desk.reset().play();
+      mixer.setTime(Math.min(.8,actions.desk.getClip().duration*.5));
+    }
+    try{seatContact=measureSeatContact(THREE,wrapper,universal,rootY);}
+    catch(e){console.warn('[office rig] seat sample failed',e);}
+    if(mixer)mixer.stopAllAction();
+    savedBones.forEach(([b,p,q,sc])=>{b.position.copy(p);b.quaternion.copy(q);b.scale.copy(sc);});
+    wrapper.updateMatrixWorld(true);
+  }
   if(state.mixer)state.mixer.stopAllAction();
   if(state.model){
     const old=new Set();
@@ -9955,12 +9978,16 @@ function installCharacterGlbReady(who,gltf,texInfo,rig){
   holder.position.y=0;holder.rotation.set(0,0,0);
   state.model=wrapper;state.mixer=mixer;state.actions=actions;
   state.texInfo=texInfo||null;
-  state.upperArmR=model.getObjectByName('upperArm_R')||model.getObjectByName('office_armR');
-  state.foreArmR=model.getObjectByName('foreArm_R')||model.getObjectByName('office_elbowR');
-  state.handR=model.getObjectByName('hand_R')||model.getObjectByName('office_handR');
+  state.upperArmR=universal.bones.upperArm_R||model.getObjectByName('upperArm_R')||model.getObjectByName('office_armR');
+  state.foreArmR=universal.bones.foreArm_R||model.getObjectByName('foreArm_R')||model.getObjectByName('office_elbowR');
+  state.handR=universal.bones.hand_R||model.getObjectByName('hand_R')||model.getObjectByName('office_handR');
   state.current=null;state.currentAction=null;state.hasClips=clips.length>0;
-  state.bones=rig?rig.bones:null;
-  state.rigStats=rig?rig.stats:null;
+  state.bones=rig?universal.bones:null;
+  state.humanoid=universal;
+  state.seatContact=seatContact||CHAR_SEAT_CALIBRATION[look==='vivy1'?'vivy':look]||null;
+  state.seatContactSource=seatContact?'mesh':'fallback';
+  state.rigStats={...(rig?.stats||{}),boneCount:universal.count,skinJointCount:universal.skinJointCount||0,
+    valid:universal.valid,added:universal.added||[],reason:universal.reason||null,seatContact:state.seatContact,seatContactSource:state.seatContactSource};
   if(rig){state.upperArmR=rig.bones.upperArm_R;
     state.foreArmR=rig.bones.foreArm_R;state.handR=rig.bones.hand_R;
     /* snap the idle hang on at install: the bind pose arms reach
@@ -9975,7 +10002,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig){
   tagClickable(wrapper,who==='ceo'?'ceo':(who==='vivy'?'vivy':'leo'));
   if(who==='ceo')ceoGlbPlay('idle');
   else if(who==='coo')playGlbAction('idle');
-  /* vivy: no clips in file — real 19-bone skeleton posed in updateVivyGlb */
+  /* Vivy: original procedural poses use the canonical rig adapter. */
 }
 /* tex-v14 diagnostics (Leo: tablet textured, desktop Chrome/Brave
    white — upload hardening in prepareCharacterTextures above;
@@ -10401,7 +10428,7 @@ async function changeLook(who,id,commit,file){
     const report=file&&el('rigAuto').checked?fitAvatar(THREE,gltf):'本機預覽';
     await installLook(who,id,gltf);
     charLoad[who]='loaded';charLoadError[who]='';refreshCharLoadUi();
-    if(file)note.textContent=report;else commit();
+    if(file){const r=rigStateOf(who).humanoid;note.textContent=r?.valid?report+'；已接入 23 關節共用骨架':report+'；未能映射共用骨架，原模型保留';}else commit();
     reportTextures(who);
   }catch(err){note.textContent='未能切換造型。'+err.message;}
   finally{switching.delete(who);}
@@ -10426,7 +10453,7 @@ window.__officeCharDebug=function(){
         if(!m||mats.indexOf(m)>=0)return;mats.push(m);
       });
     });
-    return{loaded:true,texInfo:state.texInfo||null,
+    return{loaded:true,rig:state.rigStats||null,texInfo:state.texInfo||null,
       materials:mats.map(function(m){
       return{name:m.name||'',type:m.type,
         map:!!m.map,
@@ -10501,77 +10528,36 @@ function deskClipScale(a){
   return act==='burst'?1.15:(act==='mouse'?0.55:
     (act==='think'?0.18:0.35));
 }
-function updateCeoGlb(dt,t){
-  if(ceoGlb.bones)return updateVivyGlb(dt,t,ceoGlb,ceoGlbHolder,actors.ceo,waveUntil);
-  if(!ceoGlb.model)return;
-  if(ceoGlb.mixer)ceoGlb.mixer.update(dt*deskClipScale(actors.ceo));
-  applyDoorReach(ceoGlb,actors.ceo);
-  var a=actors.ceo,want;
-  if(ceoGlb.actions.wave&&performance.now()<waveUntil)want='wave';
-  else if(a.moving)want='walk';
-  else if((a.sitBlend||0)>0.4&&ceoGlb.actions.desk)want='desk';
-  else want='idle';
-  ceoGlbPlay(want);
-  /* hips rest on the seat: lift only for seats above chair height */
-  var lift=(!a.moving&&a.seatLift!==null&&a.seatLift!==undefined)
-    ?a.seatLift*(a.sitBlend||0):0;
-  ceoGlbHolder.position.y+=(lift-ceoGlbHolder.position.y)*Math.min(1,dt*6);
+function rigStateOf(who){return who==='ceo'?ceoGlb:who==='vivy'?vivyGlb:glbState;}
+function liveSeatLift(state,a){
+  var spot=a.seatAnim?.spot||a.currentSeat;
+  if(spot?.seatTop!=null)
+    return spot.seatTop/(a.g.scale.y||1)-(state.seatContact?.buttY??.31);
+  return a.seatLift||0;
 }
+function updateCeoGlb(dt,t){updateHumanoid(dt,t,ceoGlb,ceoGlbHolder,actors.ceo,waveUntil);}
 function updateGlb(dt,t){
-  if(glbState.bones){
-    leoQuota.position.y+=(2.28-0.62*(actors.coo.sitBlend||0)-leoQuota.position.y)*Math.min(1,dt*6);
-    return updateVivyGlb(dt,t,glbState,glbHolder,actors.coo,cooWaveUntil);
-  }
-  if(!glbState.model)return;
-  if(glbState.mixer)glbState.mixer.update(dt*deskClipScale(actors.coo));
-  applyDoorReach(glbState,actors.coo);
-  var a=actors.coo;
-  var want;
-  if(glbState.actions.wave&&performance.now()<cooWaveUntil)want='wave';
-  else if(a.moving)want='walk';
-  else if((a.sitBlend||0)>0.4&&glbState.actions.desk)want='desk';
-  else want='idle';
-  playGlbAction(want);
-  /* the rigged sit clip already drops the hips to chair height
-     (sofa cushion is higher, so lift a little there) */
-  var targetY=0;
-  if(!a.moving&&(a.sitBlend||0)>0)
-    targetY=(a.seatLift!==null&&a.seatLift!==undefined?a.seatLift:0.16)
-      *(a.sitBlend||0);
-  if(!glbState.hasClips){
-    if(a.moving){
-      targetY+=Math.abs(Math.sin(t*9))*(reduced?0.015:0.045);
-      glbHolder.rotation.z=Math.sin(t*9)*(reduced?0.01:0.035);
-    }else{
-      targetY+=Math.sin(t*1.8)*(reduced?0.004:0.012);
-      glbHolder.rotation.z*=0.9;
-    }
-  }
-  glbHolder.position.y+=(targetY-glbHolder.position.y)*Math.min(1,dt*6);
-  /* quota bar follows head height: lower while seated */
-  var quotaY=2.28-0.62*(a.sitBlend||0);
-  leoQuota.position.y+=(quotaY-leoQuota.position.y)*Math.min(1,dt*6);
+  updateHumanoid(dt,t,glbState,glbHolder,actors.coo,cooWaveUntil);
+  leoQuota.position.y+=(2.28-0.62*(actors.coo.sitBlend||0)-leoQuota.position.y)*Math.min(1,dt*6);
 }
-/* Vivy skeletal animation: walk/sit/wave/idle/door-reach are posed
-   by rotating her real 19 bones (vivyPoseAngles). The holder only
-   carries root height (walk bob / sit sink); it never leans, rocks
-   or sways as a whole model. */
-function updateVivyGlb(dt,t,state,holder,actor,until){
-  if(!state)return updateVivyGlb(dt,t,vivyGlb,vivyGlbHolder,actors.vivy,vivyWaveUntil);
+function updateHumanoid(dt,t,state,holder,a,until){
   if(!state.model)return;
-  if(!state.bones){
-    if(!state.mixer)return;
-    state.mixer.update(dt*deskClipScale(actor));
-    applyDoorReach(state,actor);
-    const a=state.actions;
-    const next=(performance.now()<until&&a.wave)||(actor.moving&&a.walk)||
-      ((actor.sitBlend||0)>.4&&a.desk)||a.idle;
-    if(next&&state.currentAction!==next){
-      state.currentAction?.fadeOut(.22);next.reset().fadeIn(.22).play();state.currentAction=next;
-    }
-    holder.position.y+=((actor.seatLift||0)*(actor.sitBlend||0)-holder.position.y)*Math.min(1,dt*6);
-    return;
+  if(state.bones)return updateVivyGlb(dt,t,state,holder,a,until);
+  if(state.mixer){
+    playMotion(state,motionName(a,state.actions,performance.now()<until));
+    state.mixer.update(dt*deskClipScale(a));
+    applyDoorReach(state,a);
   }
+  var targetY=a.moving?0:liveSeatLift(state,a)*(a.sitBlend||0);
+  if(!state.hasClips){
+    targetY+=a.moving?Math.abs(Math.sin(t*9))*(reduced?.015:.045):Math.sin(t*1.8)*(reduced?.004:.012);
+    holder.rotation.z=a.moving?Math.sin(t*9)*(reduced?.01:.035):holder.rotation.z*.9;
+  }
+  holder.position.y+=(targetY-holder.position.y)*Math.min(1,dt*6);
+}
+function updateVivyGlb(dt,t,state,holder,actor,until){
+  if(!state)return updateHumanoid(dt,t,vivyGlb,vivyGlbHolder,actors.vivy,vivyWaveUntil);
+  if(!state.model)return;
   if(!updateVivyGlb._euler){
     updateVivyGlb._euler=new THREE.Euler();
     updateVivyGlb._quat=new THREE.Quaternion();
@@ -10580,7 +10566,7 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
   var pose=vivyPoseAngles({
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
-    seatLift:a.seatLift||0,phase:a.phase||0,t:t,reduced:reduced,
+    seatLift:liveSeatLift(state,a),phase:a.phase||0,t:t,reduced:reduced,
     deskActivity:a.deskActivity||'burst',
     waving:performance.now()<until,
     doorReach:a.doorReach||0});
@@ -10716,7 +10702,7 @@ function spotForItem(item,who,slot){
     if(flipped)faceYaw=th;
     var lx=seatSlotX(item,slot)*(flipped?-1:1);
     var anchorZ=(item.kind==='bed'||item.kind==='smallbed'
-      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind))*(flipped?-1:1);
+      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind,rigStateOf(who).seatContact))*(flipped?-1:1);
     pt=local(lx,anchorZ);sitting=true;seatTop=spec.seatTop;seatAnchor=spec.seatAnchor;
     /* approach/exit behind the chair as rendered, opposite the
        served desk/table: local -z when flipped (desk on +z),
@@ -10750,9 +10736,9 @@ function spotForItem(item,who,slot){
      the root so the holder-local lift lands the butt on the
      world seatTop. seatAnchor stays as spec data. */
   var seatLift=seatTop===null?null
-    :seatLiftFor(who,seatTop,ceoRoot.scale.x||1);
+    :seatLiftFor(who,seatTop,actorOf(who)?.g.scale.y||1,rigStateOf(who).seatContact);
   return{x:pt[0],z:pt[1],sitting:sitting,atDesk:atDesk,faceYaw:faceYaw,
-    approach:approach,seatLift:seatLift,seatAnchor:seatAnchor,seatPose:pose,flipped:flipped,
+    approach:approach,seatTop:seatTop,seatLift:seatLift,seatAnchor:seatAnchor,seatPose:pose,flipped:flipped,
     owner:owner,isMain:isMain,slot:slot,
     use:item.kind,itemId:item.id,label:item.label,
     key:seatKeyOf(item,slot)};
@@ -10936,6 +10922,7 @@ function startSitAnim(who,spot){
     fromX:a.g.position.x,fromZ:a.g.position.z,
     fromYaw:a.g.rotation.y};
   a.faceYaw=spot.faceYaw;
+  a.seatLift=spot.seatLift;a.seatPose=spot.seatPose;a.atDesk=spot.atDesk;
 }
 function startStandAnim(who){
   var a=actorOf(who);

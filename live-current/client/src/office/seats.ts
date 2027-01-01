@@ -93,7 +93,7 @@ export const SEAT_KIND_SPECS: Record<string, SeatKindSpec> = {
   chair:     { style: "work",    seatTop: 0.54, seatAnchor: 0.63, anchorZ: -0.02, approachGap: 0.38, slotWidth: 0, endWidth: 0,    turnable: true },
   cat_chair: { style: "leisure", seatTop: 0.57, seatAnchor: 0.66, anchorZ: -0.02, approachGap: 0.38, slotWidth: 0, endWidth: 0,    turnable: true },
   armchair:  { style: "leisure", seatTop: 0.63, seatAnchor: 0.72, anchorZ: -0.04, approachGap: 0.40, slotWidth: 0, endWidth: 0,    turnable: true },
-  sofa:      { style: "leisure", seatTop: 0.82, seatAnchor: 0.91, anchorZ: -0.08, approachGap: 0.42, slotWidth: 0.95, endWidth: 0.64, turnable: true },
+  sofa:      { style: "leisure", seatTop: 0.44, seatAnchor: 0.53, anchorZ: -0.08, approachGap: 0.42, slotWidth: 0.95, endWidth: 0.64, turnable: true },
   bench:     { style: "leisure", seatTop: 0.50, seatAnchor: 0.59, anchorZ: -0.02, approachGap: 0.40, slotWidth: 0.95, endWidth: 0.3, turnable: true },
   bed:       { style: "leisure", seatTop: 0.61, seatAnchor: 0.70, anchorZ: 0,     approachGap: 0.45, slotWidth: 0, endWidth: 0,    turnable: false },
   smallbed:  { style: "leisure", seatTop: 0.55, seatAnchor: 0.64, anchorZ: 0,     approachGap: 0.45, slotWidth: 0, endWidth: 0,    turnable: false },
@@ -130,8 +130,9 @@ export function seatLiftFor(
   who: string | null | undefined,
   seatTop: number,
   rootScale = 1,
+  measured?: CharSeatCalibration | null,
 ): number {
-  const cal = (who && CHAR_SEAT_CALIBRATION[who]) || { buttY: 0.31, forward: 0.12 };
+  const cal = measured || (who && CHAR_SEAT_CALIBRATION[who]) || { buttY: 0.31, forward: 0.12 };
   return seatTop / (rootScale || 1) - cal.buttY;
 }
 
@@ -140,9 +141,10 @@ export function seatLiftFor(
 export function seatForwardFor(
   who: string | null | undefined,
   kind: string,
+  measured?: CharSeatCalibration | null,
 ): number {
   if (!["chair", "cat_chair", "armchair", "sofa"].includes(kind)) return 0;
-  const cal = (who && CHAR_SEAT_CALIBRATION[who]) || { buttY: 0.31, forward: 0.12 };
+  const cal = measured || (who && CHAR_SEAT_CALIBRATION[who]) || { buttY: 0.31, forward: 0.12 };
   return cal.forward;
 }
 

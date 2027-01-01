@@ -35,7 +35,7 @@ for(const a of assets){
 }
 const requests=[];
 const lib=assetLibrary({...T,GLTFLoader},{
- listOfficeAssets:async()=>({assets}),
+ listOfficeAssets:async()=>({assets:[]}),
  getOfficeAsset:async({id})=>{requests.push(id);return get(assets.find(a=>a.id===id))}
 },async(_,p)=>{const b=gunzipSync(Buffer.from(p.chunk,'base64'));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)},()=>{});
 for(const variant of ['standard','lite','standard']){
@@ -44,5 +44,6 @@ for(const variant of ['standard','lite','standard']){
  assert(mesh&&model&&mesh.geometry.userData.officeShared);
  assert.equal(mesh.id,lib.key(item));
 }
-assert.equal(requests.length,2,'LOD variants fetched only once');
+assert.equal(requests.length,0,'bundled toilet must not depend on the backend');
+assert.equal(lib.stats().cached,2,'both LOD variants parsed once');
 console.log('PASS shared geometry, standard/lite switching and cache');

@@ -75,7 +75,7 @@ check("seat tops calibrated",
   SEAT_KIND_SPECS.chair.seatTop === 0.54
   && SEAT_KIND_SPECS.cat_chair.seatTop === 0.57
   && SEAT_KIND_SPECS.armchair.seatTop === 0.63
-  && SEAT_KIND_SPECS.sofa.seatTop === 0.82
+  && SEAT_KIND_SPECS.sofa.seatTop === 0.44
   && SEAT_KIND_SPECS.bench.seatTop === 0.5);
 check('seatAnchor = seatTop + 0.09 for every seat kind (Leo批 hips=座面+0.09)',
   Object.values(SEAT_KIND_SPECS).every(sp =>
@@ -98,8 +98,8 @@ check("chair cushion top 0.54 in GLB fallback builder",
   scene.includes("box(g,0.56,0.17,0.54,fabric,0,0.455,-0.02"));
 check("armchair cushion top 0.63 in builder",
   scene.includes("box(g,w-0.56,0.17,d-0.42,0xf7c489,0,0.545,-0.05"));
-check("sofa v2 cushion in builder (GLB 1.6x0.72x0.82, anchor spec unchanged)",
-  scene.includes("box(g,0.5,0.16,0.52,0x9fcab7,cx2,0.46,-0.08")
+check("sofa v2 cushion top 0.44 in builder",
+  scene.includes("box(g,0.5,0.10,0.52,0x9fcab7,cx2,0.39,-0.08")
   && scene.includes("sofa v2 GLB procedural approximation"));
 check("bench seat top 0.50 in builder",
   scene.includes("box(g,w-0.08,0.07,0.095,0xc99a68,0,0.465"));
