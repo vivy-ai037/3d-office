@@ -7,10 +7,16 @@
 
 // Texture variants: adding a style = adding one entry (texture + tint),
 // geometry/panels/collision are shared. No hardcoded count.
+// Texture keys are hyphenated and must match WALL_TEXTURE_DATA keys
+// exactly (scripts/check-wall-textures.mjs fails on any mismatch).
 export const WALL_STYLES = {
-  wood_slat:   { texture: 'wall_wood_slat',   tint: '#ffffff', roughness: 0.65 },
-  cream_panel: { texture: 'wall_cream_panel', tint: '#ffffff', roughness: 0.8 },
-  mint_glass:  { texture: 'wall_glass_mint',  tint: '#dff3ec', roughness: 0.25, transparent: true },
+  cream_panel:      { texture: 'wall-cream-panel',      tint: '#ffffff', roughness: 0.8 },
+  mint_glass:       { texture: 'wall-glass-mint',       tint: '#dff3ec', roughness: 0.25, transparent: true },
+  wood_slat:        { texture: 'wall-wood-slat',        tint: '#ffffff', roughness: 0.65 },
+  cream_padded:     { texture: 'wall-cream-padded',     tint: '#ffffff', roughness: 0.9 },
+  cream_brick:      { texture: 'wall-cream-brick',      tint: '#ffffff', roughness: 0.85 },
+  oak_plank:        { texture: 'wall-oak-plank',        tint: '#ffffff', roughness: 0.65 },
+  grey_microcement: { texture: 'wall-grey-microcement', tint: '#ffffff', roughness: 0.8 },
 };
 export function registerWallStyle(id, def) {
   if (!def?.texture) throw new Error(`wall style ${id}: texture required`);

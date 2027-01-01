@@ -3995,10 +3995,11 @@ function bmItemY(item){
 /* ---------- unified wall + floor renderer (Leo 2026-12-31) ----------
    Wall: ONE panel geometry (wood-slat wall model, 2.0x2.5x0.1m at
    catalogue size; legacy widths keep their footprint width, height
-   2.5, thickness 0.1), kind 'wall' only — wood_slat / cream_panel /
-   mint_glass are texture styles (WALL_STYLES registry, one line per
-   new style, one catalogue card per style), textures extracted from
-   the three wall GLBs. Door/window attachments dig holes via
+   2.5, thickness 0.1), kind 'wall' only — cream_panel / mint_glass /
+   wood_slat / cream_padded / cream_brick / oak_plank /
+   grey_microcement are texture styles (WALL_STYLES registry, one
+   line per new style, one catalogue card per style). Flat panel
+   only: no end posts at either side (Leo 2027-01-01). Door/window attachments dig holes via
    wallPanels (continuous UV). Old wall kinds are deleted from the
    catalogue and migrate to wall+style on load; doorwall migrates to
    wall + door attachment. Near-wall fade, 0/90 rule, size-lock and
@@ -4024,8 +4025,10 @@ function floorStyleOf(item){
    the style registries, so registering a new style adds its card
    with no catalogue code change. Legacy scenes migrate on load
    (bmMigrateLegacyItems) and on the server read path. */
-var WALL_STYLE_LABELS={wood_slat:'木條牆',cream_panel:'奶白牆',
-  mint_glass:'薄荷玻璃牆'};
+var WALL_STYLE_LABELS={cream_panel:'奶白直紋牆',mint_glass:'薄荷玻璃牆',
+  wood_slat:'淺木直條牆',cream_padded:'奶白軟包牆',
+  cream_brick:'奶白磚牆',oak_plank:'橡木板牆',
+  grey_microcement:'灰微水泥牆'};
 var FLOOR_STYLE_LABELS={oak:'橡木地板',dark:'深色木地板',white:'白瓷磚',
   marble:'大理石地板',tatami:'榻榻米',stone:'石磚地板',grass:'草地磚',
   sand:'沙地磚',concrete:'水泥地',carpet:'地毯磚',plain:'素面地板'};
@@ -4076,8 +4079,12 @@ function bmMigrateLegacyItems(items){
 var wallTexCache={},wallMatCache={};
 function wallTexture(style){
   if(!wallTexCache[style]){
-    var tx=new THREE.TextureLoader().load(
-      WALL_TEXTURE_DATA[WALL_STYLES[style].texture]||'');
+    var texKey=WALL_STYLES[style]&&WALL_STYLES[style].texture;
+    var texData=texKey&&WALL_TEXTURE_DATA[texKey];
+    if(!texData)console.error('wallTexture: no texture data for style'
+      +' "'+style+'" (key "'+texKey+'") — check WALL_STYLES texture'
+      +' key matches WALL_TEXTURE_DATA');
+    var tx=new THREE.TextureLoader().load(texData||'');
     tx.colorSpace=THREE.SRGBColorSpace;
     tx.wrapS=tx.wrapT=THREE.ClampToEdgeWrapping;
     tx.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy()||1);
@@ -4114,15 +4121,7 @@ function buildUnifiedWall(g,item){
     mesh.position.set(pn.x+pn.w/2,pn.y+pn.h/2,0);
     mesh.castShadow=true;mesh.receiveShadow=true;g.add(mesh);
   });
-  /* end posts fill the footprint depth so L/T corners meet flush
-     (check-wall-seams), textured with the same style edge UV */
-  [-1,1].forEach(function(sx){
-    var post=new THREE.Mesh(new THREE.BoxGeometry(0.12,2.5,item.d),
-      wallMaterial(style,sx<0?{u0:0,v0:0,u1:0.06,v1:1}
-        :{u0:0.94,v0:0,u1:1,v1:1}));
-    post.position.set(sx*(item.w/2-0.06),1.25,0);
-    post.castShadow=true;post.receiveShadow=true;g.add(post);
-  });
+  /* flat panel only — no end posts (Leo 2027-01-01: 唔要兩邊牆) */
   wallPanes(item).forEach(function(pn){
     var pane=new THREE.Mesh(new THREE.PlaneGeometry(pn.w,pn.h),
       roomGlassMat);

@@ -4,8 +4,8 @@
 // the geometry that makes snapped neighbours meet flush:
 //   - one shared top height (no step between wall/glass/pillar)
 //   - nothing protrudes past the catalogue footprint (no overlap)
-//   - end posts fill the full footprint depth at both ends, so an
-//     L corner on the 0.25m structural snap has no notch gap
+//   - flat panel only: NO end posts at either side (Leo 2027-01-01);
+//     L/T corners may show a small notch gap, accepted
 //   - the doorwall doorway is clear (no skirting across the opening)
 //   - an L corner + straight run union has no gap along the seam
 import { readFileSync } from "node:fs";
@@ -62,8 +62,8 @@ const sph = () => ({ position: { set() {} }, rotation: {}, material: null, userD
 const C = { wall: 0, wallTeal: 0, floor: 0, walnut: 0, oak: 0, teal: 0, red: 0,
   gold: 0, ink: 0, white: 0, blue: 0, slate: 0, green: 0, leaf: 0, leaf2: 0, sofa: 0 };
 
-// Unified wall renderer stub: records the shared 2.5h x 0.1 panel
-// (+ end posts filling footprint depth, doorwall hole) the real
+// Unified wall renderer stub: records the shared 2.5h x 0.1 flat
+// panel (no end posts, doorwall hole) the real
 // buildUnifiedWall emits, so seam assertions run on that geometry.
 function buildUnifiedWall(g, item) {
   const rec = (w,h,d,x,y,z)=>g.add({__rec:{w,h,d,x,y,z},
@@ -72,8 +72,6 @@ function buildUnifiedWall(g, item) {
     rec(0.5,2.5,0.1,-0.75,1.25,0); rec(0.5,2.5,0.1,0.75,1.25,0);
     rec(1,0.35,0.1,0,2.325,0);
   } else rec(item.w,2.5,0.1,0,1.25,0);
-  rec(0.12,2.5,item.d,-(item.w/2-0.06),1.25,0);
-  rec(0.12,2.5,item.d,item.w/2-0.06,1.25,0);
 }
 function buildUnifiedFloor() {}
 const build = new Function("THREE", "box", "cyl", "sph", "C", "frameMat",
@@ -114,9 +112,14 @@ const pieces = {
 // 1. Shared top height across all structural pieces.
 const tops = Object.fromEntries(Object.entries(pieces).map(([k, rs]) =>
   [k, Math.max(...rs.map((r) => r.y1))]));
+// Legacy doorwall/glasswall kinds are deleted from the catalogue and
+// migrate to wall+style/attachment on load, so bmBuildAdded emits no
+// geometry for them directly; only the unified wall is built here.
 check("unified wall top height 2.5 (pillar keeps 2.74 cap)",
-  ["wall","doorwall","glasswall"].every((k) => Math.abs(tops[k]-2.5)<EPS),
+  Math.abs(tops.wall-2.5)<EPS && Math.abs(tops.pillar-2.74)<EPS,
   JSON.stringify(tops));
+check("legacy doorwall/glasswall emit no direct geometry (migrated)",
+  pieces.doorwall.length === 0 && pieces.glasswall.length === 0);
 
 // 2. Nothing protrudes past the catalogue footprint.
 for (const [kind, rs] of Object.entries(pieces)) {
@@ -126,14 +129,19 @@ for (const [kind, rs] of Object.entries(pieces)) {
   check(`${kind} inside footprint`, bad.length === 0, JSON.stringify(bad));
 }
 
-// 3. End posts fill the full footprint depth at both ends (L-corner fill).
+// 3. No end posts: nothing fills the full footprint depth at either
+//    end, and the real buildUnifiedWall has no post geometry either.
 for (const kind of ["wall", "doorwall", "glasswall"]) {
   const rs = pieces[kind];
-  for (const side of [-1, 1]) {
-    const post = rs.find((r) => Math.abs((side < 0 ? r.x0 : r.x1) - side) < EPS &&
-      r.z0 <= -0.25 + EPS && r.z1 >= 0.25 - EPS && r.y1 >= tops[kind] - EPS);
-    check(`${kind} ${side < 0 ? "left" : "right"} end post fills depth`, !!post);
-  }
+  const post = rs.find((r) => r.z0 <= -0.25 + EPS && r.z1 >= 0.25 - EPS &&
+    r.w <= 0.12 + EPS);
+  check(`${kind} has no end post`, !post, JSON.stringify(post));
+}
+{
+  const uw = src.slice(src.indexOf("function buildUnifiedWall"),
+    src.indexOf("var floorTexCache"));
+  check("buildUnifiedWall emits no end posts",
+    !uw.includes("BoxGeometry(0.12,2.5") && uw.includes("no end posts"));
 }
 
 // 4. Doorway clear: no geometry crossing the opening below lintel height,
@@ -157,9 +165,10 @@ for (const kind of ["wall", "doorwall", "glasswall"]) {
   const horiz = pieces.wall;
   const vert = pieces.wall.map((r) => ({ ...r,
     x0: 0.75 + r.z0, x1: 0.75 + r.z1, z0: 1.25 + r.x0, z1: 1.25 + r.x1 }));
-  // No through-gap: the horizontal run blocks its centreline for every
-  // x up to the corner, the vertical run blocks its centreline for
-  // every z from the corner, and the two end posts touch face to face.
+  // No through-gap along centrelines: the horizontal run blocks its
+  // centreline for every x up to the corner and the vertical run
+  // blocks its centreline for every z from the corner. (No end
+  // posts since 2027-01-01, so no face-to-face post touch.)
   let gap = null;
   for (let x = -0.99; x < 1 && !gap; x += 0.02)
     if (!horiz.some((r) => x >= r.x0 && x <= r.x1 && r.z0 <= 0 && r.z1 >= 0 && r.y1 > 2))
@@ -167,12 +176,7 @@ for (const kind of ["wall", "doorwall", "glasswall"]) {
   for (let z = 0.26; z < 2.25 && !gap; z += 0.02)
     if (!vert.some((r) => z >= r.z0 && z <= r.z1 && r.x0 <= 0.75 && r.x1 >= 0.75 && r.y1 > 2))
       gap = `vert z=${z.toFixed(2)}`;
-  const hPost = horiz.find((r) => r.x1 >= 1 - EPS && r.z1 >= 0.25 - EPS);
-  const vPost = vert.find((r) => r.z0 <= 0.25 + EPS && r.x1 >= 1 - EPS);
-  const touch = hPost && vPost && Math.abs(hPost.z1 - vPost.z0) < EPS &&
-    Math.min(hPost.x1, vPost.x1) - Math.max(hPost.x0, vPost.x0) > 0.1;
-  check("L corner seam has no through-gap", !gap && !!touch,
-    gap || "end posts do not touch");
+  check("L corner seam has no through-gap", !gap, gap || "");
 }
 
 console.log(failures ? `\n${failures} seam check(s) FAILED` : "\nall wall seam checks passed");
