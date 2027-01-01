@@ -1610,3 +1610,18 @@ body.bm-sheet-expanded .bmThumb{height:var(--bmThumbH)}
   #bmSearch{min-height:30px;font-size:13px}
   #bmCatalogBar{max-height:55dvh}
 }
+
+/* Build dock clearance: the common safe-area rule must not restore left
+   anchoring on the fixed-width desktop catalogue. Keep camera buttons
+   on the opposite side of the viewport; reserve the right-hand dock
+   width for the selected item bar. Mobile/tablet bottom sheets unchanged. */
+@media (pointer:fine) and (min-width:1024px){
+  body.building .bmBottom{
+    left:auto;
+    right:calc(10px + env(safe-area-inset-right,0px));
+  }
+  body.building #zoomCtl{
+    left:calc(10px + env(safe-area-inset-left,0px));
+    right:auto;
+  }
+}
