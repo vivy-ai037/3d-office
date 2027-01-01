@@ -8,6 +8,11 @@
          lives outside the space's routes and fails auth. -->
     <link rel="icon" href="data:," />
     <title>3D Office Live Leo</title>
+    <style>
+      /* Disable text selection globally (game UI) */
+      * { user-select: none; -webkit-user-select: none; }
+      input, textarea, [contenteditable] { user-select: text; -webkit-user-select: text; }
+    </style>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>

@@ -4008,12 +4008,12 @@ function bmItemY(item){
    per style), old floor_* kinds migrate via LEGACY_FLOOR_KIND_STYLE.
    World-space UV (tatami per-tile), grouped InstancedMesh via
    floorBatches, size-lock 2x2, nonsolid, walkable, never fades. */
-var WALL_KIND_STYLE={wall_wood_slat:'wood_slat',wall_cream_panel:'cream_panel',
-  wall_glass_mint:'mint_glass',glasswall:'mint_glass',wall:'cream_panel',
-  doorwall:'cream_panel'};
+var WALL_KIND_STYLE={wall_wood_slat:'wood_slat',wall_cream_panel:'wood_slat',
+  wall_glass_mint:'mint_glass',glasswall:'mint_glass',wall:'wood_slat',
+  doorwall:'wood_slat'};
 function wallStyleOf(item){
   return (item.style&&WALL_STYLES[item.style])?item.style
-    :(WALL_KIND_STYLE[item.kind]||'cream_panel');}
+    :(WALL_KIND_STYLE[item.kind]||'wood_slat');}
 function floorStyleOf(item){
   return (item.style&&FLOOR_STYLES[item.style])?item.style
     :(LEGACY_FLOOR_KIND_STYLE[item.kind]||'plain');}
@@ -4069,7 +4069,7 @@ function bmMigrateLegacyItems(items){
           ||WALL_KIND_STYLE[item.kind]]||item.label});
     }
     if(item.kind==='wall'&&!item.style)
-      return Object.assign({},item,{style:'cream_panel'});
+      return Object.assign({},item,{style:'wood_slat'});
     return item;
   });
 }

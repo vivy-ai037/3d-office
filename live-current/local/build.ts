@@ -1,20 +1,32 @@
-// Local client build (no Muse SDK): Bun bundle + Tailwind CLI.
+// Local client build: Vite production build + Tailwind CLI
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { root } from "./db";
+import { build } from "vite";
 
 const dist = join(root, "client", "dist");
 mkdirSync(dist, { recursive: true });
-const result = await Bun.build({
-  entrypoints: [join(root, "client", "src", "main.tsx")],
-  outdir: dist, target: "browser", minify: true,
-  define: { "process.env.NODE_ENV": '"production"' },
+
+// Vite production build
+await build({
+  root: join(root, "client"),
+  configFile: join(root, "client", "vite.config.ts"),
+  mode: "production",
 });
-if (!result.success) { console.error(result.logs); process.exit(1); }
-const css = Bun.spawnSync(["./node_modules/.bin/tailwindcss", "-i", join(root, "client/src/theme.css"), "-o", join(dist, "theme.css"), "--minify"], { cwd: root });
-if (css.exitCode !== 0) { console.error(css.stderr.toString()); process.exit(1); }
-let html = readFileSync(join(root, "client", "index.html"), "utf8")
+
+// Tailwind CSS
+const { spawnSync } = await import("node:child_process");
+const css = spawnSync("./node_modules/.bin/tailwindcss", [
+  "-i", join(root, "client/src/theme.css"),
+  "-o", join(dist, "theme.css"),
+  "--minify"
+], { cwd: root, stdio: "inherit" });
+if (css.status !== 0) process.exit(1);
+
+// Inject CSS links into index.html
+let html = readFileSync(join(root, "client/index.html"), "utf8")
   .replace("./src/main.tsx", "./main.js")
   .replace("</head>", '<link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./main.css"></head>');
 writeFileSync(join(dist, "index.html"), html);
+
 console.log("built client/dist");

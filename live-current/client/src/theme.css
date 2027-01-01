@@ -7,6 +7,12 @@
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
+@layer base {
+  /* Disable text selection globally (game UI) */
+  * { user-select: none; -webkit-user-select: none; }
+  input, textarea, [contenteditable] { user-select: text; -webkit-user-select: text; }
+}
+
 @theme {
   --text-xs: 12px;
   --text-xs--line-height: 16px;
@@ -57,9 +63,9 @@
   }
 }
 
-/* Phone tap targets: at least 32px tall. */
 @layer base {
-  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+  button, [role="button"], select, summary,
+  input:not([type="checkbox"], [type="radio"]) {
     min-height: 2rem;
   }
 }

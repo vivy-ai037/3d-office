@@ -228,6 +228,45 @@ export function App() {
   const heartbeatRef = useRef(heartbeat.mutate);
   heartbeatRef.current = heartbeat.mutate;
 
+  // Local WebSocket push (/ws): invalidate queries so the UI refetches on server changes.
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let retry = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const connect = () => {
+      try {
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        ws = new WebSocket(`${proto}//${location.host}/ws`);
+        ws.onopen = () => { retry = 0; };
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.event === "state" || msg.event === "init" || msg.event === "sync") {
+              void queryClient.invalidateQueries({ queryKey: ["office-state"] });
+            }
+            if (msg.event === "layout") {
+              void queryClient.invalidateQueries({ queryKey: ["office-layout"] });
+            }
+          } catch {}
+        };
+        ws.onclose = () => {
+          if (!closed) {
+            const delay = Math.min(30000, 2000 * Math.pow(1.5, retry++));
+            timer = setTimeout(connect, delay);
+          }
+        };
+        ws.onerror = () => { try { ws?.close(); } catch {} };
+      } catch {}
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      try { ws?.close(); } catch {}
+    };
+  }, [queryClient]);
+
   // Apply every server snapshot to the scene (quota bars, dots, board,
   // presence). Runs when a push lands; the scene animates quota changes.
   useEffect(() => {
