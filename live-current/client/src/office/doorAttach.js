@@ -26,17 +26,40 @@ export const WALL_KINDS = new Set([
 // hinge specs; the wall hole only depends on w/h, never on style, so
 // swapping style never re-digs the wall.
 export const DOOR_STYLES = {
+  // Legacy styles (existing scene doors, e.g. double_glass): kept
+  // forever so saved attachments/leaves never break.
   double_glass: { leaves: 2, material: 'frosted_glass', label: '雙扇玻璃門' },
   single_glass: { leaves: 1, material: 'frosted_glass', label: '單扇玻璃門' },
   single_wood:  { leaves: 1, material: 'wood',          label: '單扇木門' },
+  // Leo 2027-01-01: one door style per wall style, style key = wall
+  // style key. Same opening/leaves/handle/animation as double_glass;
+  // only the leaf texture follows the wall style (wallStyle).
+  cream_panel:      { leaves: 2, material: 'wall_texture', wallStyle: 'cream_panel',      label: '奶白直紋門' },
+  mint_glass:       { leaves: 2, material: 'wall_texture', wallStyle: 'mint_glass',       label: '薄荷玻璃門' },
+  wood_slat:        { leaves: 2, material: 'wall_texture', wallStyle: 'wood_slat',        label: '淺木直條門' },
+  cream_padded:     { leaves: 2, material: 'wall_texture', wallStyle: 'cream_padded',     label: '奶白軟包門' },
+  cream_brick:      { leaves: 2, material: 'wall_texture', wallStyle: 'cream_brick',      label: '奶白磚門' },
+  oak_plank:        { leaves: 2, material: 'wall_texture', wallStyle: 'oak_plank',        label: '淺橡木橫板門' },
+  grey_microcement: { leaves: 2, material: 'wall_texture', wallStyle: 'grey_microcement', label: '暖灰微水泥門' },
 };
 export function registerDoorStyle(id, def) {
   if (!def || !(def.leaves >= 1)) throw new Error(`door style ${id}: leaves required`);
   DOOR_STYLES[id] = def; return def;
 }
 export const WINDOW_STYLES = {
+  // Legacy styles kept for saved window attachments.
   fixed_glass: { pane: true, label: '固定玻璃窗' },
   open_frame:  { pane: false, label: '開口窗框' },
+  // Leo 2027-01-01: one window style per wall style, key = wall
+  // style key. Glass pane + sill + blocked walking unchanged; only
+  // the frame colour follows the style (scene.ts frame table).
+  cream_panel:      { pane: true, wallStyle: 'cream_panel',      label: '奶白直紋窗' },
+  mint_glass:       { pane: true, wallStyle: 'mint_glass',       label: '薄荷玻璃窗' },
+  wood_slat:        { pane: true, wallStyle: 'wood_slat',        label: '淺木直條窗' },
+  cream_padded:     { pane: true, wallStyle: 'cream_padded',     label: '奶白軟包窗' },
+  cream_brick:      { pane: true, wallStyle: 'cream_brick',      label: '奶白磚窗' },
+  oak_plank:        { pane: true, wallStyle: 'oak_plank',        label: '淺橡木橫板窗' },
+  grey_microcement: { pane: true, wallStyle: 'grey_microcement', label: '暖灰微水泥窗' },
 };
 export function registerWindowStyle(id, def) { WINDOW_STYLES[id] = def; return def; }
 

@@ -7,7 +7,7 @@
 // changing it here requires the matching server BM_CATALOG_SIZE edit
 // plus a consistency-check run, or the two sides drift.
 //
-// Contract kept by scripts/check-catalog-consistency.mjs: the 59
+// Contract kept by scripts/check-catalog-consistency.mjs: the 58
 // kind ids (in order), categories and w/d footprints must match the
 // server enum / BM_CATALOG / BM_CATALOG_SIZE size lock in
 // server/src/actions.ts and the bmBuildAdded builders in scene.ts.
@@ -15,7 +15,7 @@
 // (this file + server + a builder), never a data-only edit.
 
 export type BuildCategory =
-  | "結構" | "地板" | "辦公" | "生活" | "戶外" | "佈置";
+  | "結構" | "門" | "窗" | "地板" | "辦公" | "生活" | "戶外" | "佈置";
 
 export interface BuildKindSpec {
   /** Display name in the build catalogue. */
@@ -30,13 +30,12 @@ export interface BuildKindSpec {
 // Catalogue tabs in display order: 全部/最近/常用 are views, the rest
 // are the BuildCategory values above.
 export const BM_TABS: readonly string[] = [
-  '全部', '最近', '常用', '結構', '地板', '辦公', '生活', '戶外', '佈置',
+  '全部', '最近', '常用', '結構', '門', '窗', '地板', '辦公', '生活', '戶外', '佈置',
 ];
 
 export const BM_KINDS: Record<string, BuildKindSpec> = {
   wall:{label:'牆',w:2,d:0.5,cat:'結構'}, /* unified wall model; style cards in scene.ts */
-  door:{label:'門',w:1,d:0.5,cat:'結構'},
-  pillar:{label:'柱',w:0.5,d:0.5,cat:'結構'},
+  door:{label:'門',w:1,d:0.5,cat:'門'}, /* 7 style cards in scene.ts; window = attachment pseudo-cards in 窗, no kind */
   stairs:{label:'樓梯',w:1.5,d:3,cat:'結構'},
   railing:{label:'欄杆',w:2,d:0.5,cat:'結構'},
   curtain:{label:'窗簾',w:2,d:0.5,cat:'結構'},
@@ -113,13 +112,13 @@ export const BM_DESK_PROP: Record<string, 1> ={nook_lamp:1,nook_coffee:1,nook_pl
 
 /* Kinds that snap on the fine half-cell lattice (thin pieces whose
    centre lands on a .25 offset at wall corners). */
-export const BM_FINE: Record<string, 1> ={wall:1,door:1,pillar:1,railing:1,curtain:1};
+export const BM_FINE: Record<string, 1> ={wall:1,door:1,railing:1,curtain:1};
 
 /* Placement rule (2026-12-29): indoor pieces — walls and indoor
    furniture — can only be placed/moved onto floor; outdoor pieces
    and ground layers may go on grass. Saved pieces on grass are
    grandfathered; the rule only bites on new placement / moves. */
-export const BM_FLOOR_REQ: Record<string, 1> ={wall:1,door:1,pillar:1,railing:1,
+export const BM_FLOOR_REQ: Record<string, 1> ={wall:1,door:1,railing:1,
   stairs:1,desk:1,chair:1,sofa:1,table:1,bookshelf:1,counter:1,fridge:1,
   tv:1,whiteboard:1,bed:1,smallbed:1,wardrobe:1,armchair:1,piano:1,
   sink:1,toilet:1,bathtub:1,aquarium:1,fireplace:1,vending:1,

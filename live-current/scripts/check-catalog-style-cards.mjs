@@ -64,16 +64,31 @@ check("floor cards in 地板 tab, walls in 結構",
   floorCards.every(e => e.cat === "地板") && wallCards.every(e => e.cat === "結構"));
 check("no generic wall/floor card",
   !entries.some(e => e.key === "wall" || e.key === "floor"));
+const doorCards = entries.filter(e => e.kind === "door");
+const windowCards = entries.filter(e => e.kind === "window");
+check("one door card per wall style, in 門 tab",
+  doorCards.length === Object.keys(WALL_STYLES).length
+  && doorCards.every(e => e.cat === "門" && WALL_STYLES[e.style]
+    && e.key === "door:" + e.style && e.label.endsWith("門")),
+  doorCards.map(e => e.key).join(","));
+check("one window card per wall style, in 窗 tab (not 結構)",
+  windowCards.length === Object.keys(WALL_STYLES).length
+  && windowCards.every(e => e.cat === "窗" && WALL_STYLES[e.style]
+    && e.key === "window:" + e.style && e.label.endsWith("窗")),
+  windowCards.map(e => e.key).join(","));
+check("tabs order 全部/最近/常用/結構/門/窗/地板/辦公/生活/戶外/佈置",
+  catalog.includes("'全部', '最近', '常用', '結構', '門', '窗', '地板', '辦公', '生活', '戶外', '佈置'"));
+check("no generic door/window card",
+  !entries.some(e => e.key === "door" || e.key === "window"));
 const LEGACY = ["doorwall", "glasswall", "wall_cream_panel", "wall_glass_mint",
   "wall_wood_slat", "floor_oak", "floor_dark", "floor_white", "floor_marble",
   "floor_tatami", "floor_stone", "floor_grass", "floor_sand",
   "floor_concrete", "floor_carpet"];
 check("old kinds deleted from BM_KINDS", LEGACY.every(k => !BM_KINDS[k]));
-check("59 kinds remain", Object.keys(BM_KINDS).length === 59,
+check("58 kinds remain (pillar removed)", Object.keys(BM_KINDS).length === 58,
   String(Object.keys(BM_KINDS).length));
 check("old kinds deleted from server catalog/size",
   LEGACY.every(k => !new RegExp(`^\\s*${k}: \\{ w:`, "m").test(server)
-    && !server.includes(`"${k}", "pillar"`)
     && !server.includes(`"${k}", "stairs"`)));
 check("server enum has no legacy kinds (migration map aside)",
   LEGACY.every(k => {
@@ -98,6 +113,9 @@ check("new wall style auto card",
   entries2.some(e => e.key === "wall:test_wall_style"));
 check("new floor style auto card",
   entries2.some(e => e.key === "floor:test_floor_style"));
+check("new wall style auto door+window cards",
+  entries2.some(e => e.key === "door:test_wall_style")
+  && entries2.some(e => e.key === "window:test_wall_style"));
 delete WALL_STYLES.test_wall_style; delete FLOOR_STYLES.test_floor_style;
 
 // legacy scene migration: ids/positions/sizes preserved

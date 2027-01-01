@@ -1,8 +1,8 @@
 // Deterministic seam check for structural catalogue pieces
-// (wall / doorwall / glasswall / pillar): extracts bmBuildAdded from
+// (wall; pillar kind removed Leo 2027-01-01): extracts bmBuildAdded from
 // scene.ts, builds each piece against recording stubs, and asserts
 // the geometry that makes snapped neighbours meet flush:
-//   - one shared top height (no step between wall/glass/pillar)
+//   - unified wall top height 2.5; pillar emits no geometry
 //   - nothing protrudes past the catalogue footprint (no overlap)
 //   - flat panel only: NO end posts at either side (Leo 2027-01-01);
 //     L/T corners may show a small notch gap, accepted
@@ -115,15 +115,15 @@ const tops = Object.fromEntries(Object.entries(pieces).map(([k, rs]) =>
 // Legacy doorwall/glasswall kinds are deleted from the catalogue and
 // migrate to wall+style/attachment on load, so bmBuildAdded emits no
 // geometry for them directly; only the unified wall is built here.
-check("unified wall top height 2.5 (pillar keeps 2.74 cap)",
-  Math.abs(tops.wall-2.5)<EPS && Math.abs(tops.pillar-2.74)<EPS,
+check("unified wall top height 2.5, pillar removed (no geometry)",
+  Math.abs(tops.wall-2.5)<EPS && pieces.pillar.length === 0,
   JSON.stringify(tops));
 check("legacy doorwall/glasswall emit no direct geometry (migrated)",
   pieces.doorwall.length === 0 && pieces.glasswall.length === 0);
 
 // 2. Nothing protrudes past the catalogue footprint.
 for (const [kind, rs] of Object.entries(pieces)) {
-  const hw = kind === "pillar" ? 0.25 : 1;
+  const hw = 1;
   const bad = rs.filter((r) => r.x0 < -hw - EPS || r.x1 > hw + EPS ||
     r.z0 < -0.25 - EPS || r.z1 > 0.25 + EPS || r.y0 < -EPS);
   check(`${kind} inside footprint`, bad.length === 0, JSON.stringify(bad));
