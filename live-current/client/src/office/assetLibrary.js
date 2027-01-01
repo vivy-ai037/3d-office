@@ -1,4 +1,13 @@
 import { toiletAssets, toiletPayload } from './toiletAsset.js';
+import { stage4Assets } from './stage4FurnitureData.js';
+const bundledAssets=[...toiletAssets,...stage4Assets];
+const bundledIds=new Set(bundledAssets.map(a=>a.id));
+function bundledPayload(asset){
+  if(asset.kind==='toilet')return toiletPayload(asset);
+  if(asset.kind==='bookshelf')return import('../../../server/src/assets/furniture/coastal-bookshelf-v1.ts').then(m=>m.payload);
+  if(asset.kind==='flowerbed')return import('../../../server/src/assets/furniture/coastal-flowerbed-v1.ts').then(m=>m.payload);
+  return Promise.reject(new Error('Unknown bundled furniture'));
+}
 import { CREAM_KIND_CONTEXT, creamRemapLinearRgb, creamRemapRgb }
   from './creamStyle.js';
 
@@ -26,7 +35,7 @@ export function assetFits(asset,item,variant){
     (!asset.variant || !variant || asset.variant===variant)
 }
 export function assetLibrary(T,api,decode,onChange){
-  let generation=0, catalogue=[...toiletAssets], revision=0, catalogueRequest=null, catalogueReady=false
+  let generation=0, catalogue=[...bundledAssets], revision=0, catalogueRequest=null, catalogueReady=false
   let variant='standard'
   try{variant=localStorage.getItem('office.assetVariant')==='lite'?'lite':'standard'}catch{}
   const cache=new Map(),pending=new Map(),failed=new Set()
@@ -36,8 +45,8 @@ export function assetLibrary(T,api,decode,onChange){
     const task=(async()=>{
       // Local builds lazy-load the exact authored bytes. Muse hosts that
       // cannot fetch a split chunk retain the existing Actions transport.
-      const payload=asset.kind==='toilet'
-        ? await toiletPayload(asset).catch(()=>api.getOfficeAsset({id:asset.id}))
+      const payload=bundledIds.has(asset.id)
+        ? await bundledPayload(asset).catch(()=>api.getOfficeAsset({id:asset.id}))
         : await api.getOfficeAsset({id:asset.id})
       const buffer=await decode(asset.id,payload,[payload.chunk],true)
       if(buffer.byteLength!==asset.bytes)throw Error('模型長度不符')
@@ -158,9 +167,9 @@ export function assetLibrary(T,api,decode,onChange){
   async function ensureCatalogue(){
     if(catalogueReady)return
     if(!catalogueRequest)catalogueRequest=api.listOfficeAssets({}).then(r=>{
-      catalogue=[...r.assets.filter(a=>a.kind!=='toilet'),...toiletAssets]
+      catalogue=[...r.assets.filter(a=>!bundledAssets.some(b=>b.kind===a.kind)),...bundledAssets]
       catalogueReady=true
-    }).catch(e=>console.warn('[office assets] catalogue unavailable; bundled toilet remains available',e))
+    }).catch(e=>console.warn('[office assets] catalogue unavailable; bundled furniture remains available',e))
       .finally(()=>{catalogueRequest=null})
     await catalogueRequest
   }
@@ -216,7 +225,7 @@ export function assetLibrary(T,api,decode,onChange){
     refresh(items){
       const start=async()=>{
         // Start the bundled toilet immediately, even if the backend is stale/offline.
-        schedule(toiletAssets)
+        schedule(bundledAssets)
         await ensureCatalogue()
         schedule(catalogue)
       }

@@ -17,6 +17,7 @@ import * as THREE_NS from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
 /* CEO/COO/Vivy GLBs embedded in the bundle as gzip+base64
    (Leo 2026-12-30 urgent: blob iframe cannot fetch ./assets).
    Vivy's textures are 1024x1024 JPEG like CEO/COO (owner decision
@@ -825,21 +826,11 @@ function islandShape(k){
   }
   shp.closePath();return shp;
 }
-var grassTex=canvasTex(256,256,function(ctx,w,h){
-  /* Leo 2027-01-01: 屋外草地係淺奶油綠、動森風 — pale soft green,
-     green-dominant, not cream-white/yellow (CREAM_GRASS) */
-  ctx.fillStyle=CREAM_GRASS.base;ctx.fillRect(0,0,w,h);
-  var cell=64;
-  for(var gy=0;gy<4;gy++)for(var gx=0;gx<4;gx++){
-    var ox=gx*cell,oy=gy*cell;
-    ctx.beginPath();ctx.moveTo(ox+32,oy+6);ctx.lineTo(ox+58,oy+58);ctx.lineTo(ox+6,oy+58);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?CREAM_GRASS.light:CREAM_GRASS.shade;ctx.fill();
-    ctx.beginPath();ctx.moveTo(ox+32,oy+58);ctx.lineTo(ox+58,oy+6);ctx.lineTo(ox+6,oy+6);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?CREAM_GRASS.shade:CREAM_GRASS.light;ctx.fill();
-  }
+var grassTex=canvasTex(512,512,function(ctx,w,h){
+  paintCoastalGrass(ctx,w,h,CREAM_GRASS.base);
 });
 grassTex.tex.wrapS=grassTex.tex.wrapT=THREE.RepeatWrapping;
-grassTex.tex.repeat.set(1/6,1/6);
+grassTex.tex.repeat.set(1/9,1/9);
 var ground=new THREE.Mesh(new THREE.ShapeGeometry(islandShape(0)),
   new THREE.MeshStandardMaterial({map:grassTex.tex,roughness:1,metalness:0}));
 ground.rotation.x=-Math.PI/2;ground.position.y=-0.62;
@@ -880,8 +871,8 @@ function updateSeaWaves(t,amp){
   for(var bi=0;bi<waveBands.length;bi++){
     var w=waveBands[bi];
     var ph=((t*0.16+bi/waveBands.length)%1+1)%1;
-    var kIn=0.05+ph*2.4,kOut=kIn+0.5;
-    var op=Math.sin(Math.PI*ph)*0.55*amp;
+    var kIn=0.05+ph*2.8,kOut=kIn+0.22+0.20*Math.sin(Math.PI*ph);
+    var op=Math.sin(Math.PI*ph)*0.36*amp;
     w.m.material.opacity=op;w.m.visible=op>0.02;
     if(!w.m.visible)continue;
     var pos=w.pos;
@@ -898,31 +889,7 @@ function updateSeaWaves(t,amp){
 /* (old straight wavy shoreline shoreZ removed: the island outline
    (islandPt / islandZmin) is the coast now) */
 (function sea(){
-  seaTex=canvasTex(512,512,function(ctx,w,h){
-    ctx.fillStyle='#57c6e6';ctx.fillRect(0,0,w,h);
-    ctx.lineCap='round';
-    var cells=8,cw=w/cells,ch=h/cells;
-    for(var ry=0;ry<cells;ry++)for(var rx=0;rx<cells;rx++){
-      var cx=rx*cw+cw*0.5,cy=ry*ch+ch*0.45;
-      var wob=0.9+0.18*Math.sin(rx*1.7+ry*0.9);
-      ctx.strokeStyle='rgba(255,255,255,0.34)';ctx.lineWidth=5.5;
-      ctx.beginPath();
-      ctx.moveTo(cx-17*wob,cy);
-      ctx.quadraticCurveTo(cx-8*wob,cy-9,cx,cy);
-      ctx.quadraticCurveTo(cx+8*wob,cy+9,cx+17*wob,cy);
-      ctx.stroke();
-      ctx.strokeStyle='rgba(30,140,180,0.22)';ctx.lineWidth=4;
-      ctx.beginPath();
-      ctx.moveTo(cx-13*wob,cy+13);
-      ctx.quadraticCurveTo(cx-4*wob,cy+7,cx+5*wob,cy+11);
-      ctx.stroke();
-    }
-    ctx.fillStyle='rgba(255,255,255,.7)';
-    for(var i=0;i<36;i++){
-      var px=(i*97+13)%w,py=(i*53+29)%h;
-      ctx.beginPath();ctx.arc(px,py,1.7,0,6.3);ctx.fill();
-    }
-  });
+  seaTex=canvasTex(512,512,paintCoastalSea);
   seaTex.tex.wrapS=seaTex.tex.wrapT=THREE.RepeatWrapping;
   seaTex.tex.repeat.set(1/18,1/18);
   /* ocean: a huge sea plane with the island shape cut out as a hole, so
@@ -959,9 +926,10 @@ function updateSeaWaves(t,amp){
     scene.add(m);return m;
   }
   /* sand beach rim (on the island), shallow aqua water, white foam edge */
-  islandBand(-2.6,-0.05,0xf7ebc6,1,-0.604);
-  islandBand(0.05,7.0,0xa7ecf4,0.55,-0.576);
-  shoreFoam=islandBand(-0.3,0.75,0xffffff,0.72,-0.572);
+  islandBand(-2.6,-0.05,0xf2dfb6,1,-0.604);
+  islandBand(0.05,7.0,0x8cd5d3,0.24,-0.576);
+  islandBand(0.05,3.8,0xb3e4d8,0.28,-0.575);
+  shoreFoam=islandBand(-0.12,0.42,0xfffbed,0.66,-0.572);
   /* three lapping wave stripes (geometry updated every frame) */
   (function(){
     var BN=120;
@@ -4554,14 +4522,7 @@ function bmBuildAdded(item,opts){
         {metal:0.5,rough:0.45});
     });
   }else if(item.kind==='tree'){
-    var ts=Math.min(w,d)/3;
-    cyl(g,0.16*ts,0.24*ts,1.5*ts,0x9a6b4a,0,0.75*ts,0,{rough:0.9});
-    sph(g,1.05*ts,0x5dbb63,0,2.15*ts,0,{rough:0.9});
-    sph(g,0.78*ts,0x74c96e,-0.72*ts,1.75*ts,0.25*ts,{rough:0.9});
-    sph(g,0.72*ts,0x8fd07a,0.7*ts,1.8*ts,-0.2*ts,{rough:0.9});
-    sph(g,0.09*ts,0xef6f6c,0.45*ts,2.3*ts,0.85*ts,{cast:false});
-    sph(g,0.09*ts,0xef6f6c,-0.6*ts,2.0*ts,0.8*ts,{cast:false});
-    sph(g,0.09*ts,0xf6c453,0.05*ts,2.75*ts,0.6*ts,{cast:false});
+    buildCoastalTree(g,item,{cyl,sph});
   }else if(item.kind==='plant'){
     /* 落地盆景 procedural fallback matching the floor-bonsai GLB
        (Leo approved 2026-12-31): terracotta bowl, twisted trunk,
@@ -4589,19 +4550,7 @@ function bmBuildAdded(item,opts){
       sph(g,0.075*sc,0x86c256,ms[0]*sc,sc*0.34,ms[1]*sc,
         {sy:0.36,sz:0.8,rough:0.95});});
   }else if(item.kind==='bookshelf'){
-    box(g,w,2.0,d,C.walnut,0,1.0,0,{round:0.02});
-    var cols=[0xef8f6b,0x5fb8a6,0xf6c453,0xf2b879,0x8ec9e8,0xfff3d6,0x8fd07a];
-    for(var sh=0;sh<4;sh++){
-      var sy=0.3+sh*0.46;
-      box(g,w-0.14,0.05,0.04,C.oak,0,sy,d/2+0.01,{});
-      var bx=-w/2+0.12,bi=0;
-      while(bx<w/2-0.16){
-        var bw=0.07+((bi*37+sh*13)%10)/130;
-        box(g,bw,0.3,Math.min(0.2,d*0.6),cols[(bi+sh)%cols.length],
-          bx+bw/2,sy+0.18,d/2-0.06,{rough:0.8});
-        bx+=bw+0.015;bi++;
-      }
-    }
+    buildCoastalFurniture(g,item,{box,sph});
   }else if(item.kind==='wall'){
     /* unified wall panel + texture style (see buildUnifiedWall) */
     buildUnifiedWall(g,item);
@@ -4883,30 +4832,9 @@ function bmBuildAdded(item,opts){
       cyl(g,0.026,0.03,0.2,0x5b4636,sx*(w/2-0.13),0.57,-d/2+0.1,{rough:0.55,metal:0.35,seg:12});
     });
   }else if(item.kind==='cherry_tree'){
-    var cts=Math.min(w,d)/2.5;
-    cyl(g,0.15*cts,0.26*cts,1.7*cts,0x7a5240,0,0.85*cts,0,{rough:0.9});
-    var branch=cyl(g,0.06*cts,0.09*cts,1.0*cts,0x7a5240,0.42*cts,1.95*cts,0,{rough:0.9});
-    branch.rotation.z=-0.7;
-    sph(g,1.05*cts,0xf7b8d0,0,2.5*cts,0,{rough:0.95});
-    sph(g,0.8*cts,0xf9c9dc,-0.78*cts,2.1*cts,0.28*cts,{rough:0.95});
-    sph(g,0.75*cts,0xf2a9c6,0.75*cts,2.15*cts,-0.22*cts,{rough:0.95});
-    sph(g,0.62*cts,0xfbd7e6,0.1*cts,3.15*cts,0.15*cts,{rough:0.95});
-    for(var cp=0;cp<7;cp++){var ca=cp/7*Math.PI*2;
-      sph(g,0.07*cts,0xffffff,Math.sin(ca)*0.95*cts,2.35*cts+(cp%3)*0.28*cts,
-        Math.cos(ca)*0.95*cts,{cast:false});}
+    buildCoastalTree(g,item,{cyl,sph});
   }else if(item.kind==='flowerbed'){
-    box(g,w,0.3,d,0xb08968,0,0.15,0,{round:0.04,rough:0.9});
-    box(g,w-0.16,0.1,d-0.16,0x6b4a32,0,0.32,0,{round:0.03,rough:0.95});
-    var fbCols=[0xef8fb5,0xf6c453,0xef6f6c,0xffffff,0xb79ced];
-    var fbn=Math.max(4,Math.round(w/0.34));
-    for(var fbi=0;fbi<fbn;fbi++){
-      var fbx=-w/2+0.24+(w-0.48)*(fbn===1?0.5:fbi/(fbn-1));
-      var fbz=(fbi%2?1:-1)*Math.max(0,d/2-0.28);
-      cyl(g,0.02,0.025,0.34,0x4e9678,fbx,0.52,fbz,{cast:false});
-      sph(g,0.11,fbCols[fbi%fbCols.length],fbx,0.74,fbz,{cast:false,rough:0.85});
-      sph(g,0.05,0xfff3d6,fbx,0.8,fbz+0.05,{cast:false});}
-    sph(g,0.2,C.leaf2,-w/4,0.48,0,{sx:1.5,sy:0.55,sz:0.9,rough:0.95});
-    sph(g,0.2,C.leaf,w/4,0.48,0,{sx:1.5,sy:0.55,sz:0.9,rough:0.95});
+    buildCoastalFurniture(g,item,{box,sph});
   }else if(item.kind==='telescope'){
     [[-0.34,0.24],[0.34,0.24],[0,-0.4]].forEach(function(tp){
       var tleg=cyl(g,0.03,0.035,1.18,0x9a6b4a,tp[0]/2,0.56,tp[1]/2,{rough:0.7});
@@ -4922,6 +4850,9 @@ function bmBuildAdded(item,opts){
     box(g,w,1.02,d,0x4e9678,0,0.51,0,{round:0.04,rough:0.65});
     box(g,w+0.1,0.09,d+0.1,C.oak,0,1.07,0,{round:0.02,rough:0.5});
     box(g,w*0.82,0.62,0.04,0x63b18e,0,0.52,d/2+0.01,{cast:false,rough:0.65});
+    // Recessed plinth and two warm-wood frame accents, within the existing silhouette.
+    box(g,w*.93,.09,d*.93,0x9c7957,0,.07,0,{round:.015,rough:.8});
+    [-1,1].forEach(function(sign){box(g,.048,.64,.035,0xc2a27a,sign*w*.43,.52,d/2+.016,{round:.012,cast:false});});
     var recTex=canvasTex(720,170,function(ctx,cw2,ch2){
       ctx.fillStyle='#fff8e7';rr(ctx,6,6,cw2-12,ch2-12,30);ctx.fill();
       ctx.fillStyle='#5f7050';ctx.textAlign='center'; /* sage ink on cream */
@@ -4930,6 +4861,9 @@ function bmBuildAdded(item,opts){
       new THREE.MeshBasicMaterial({map:recTex.tex,transparent:true}));
     recSign2.position.set(0,0.56,d/2+0.045);g.add(recSign2);
     mug(g,-w/2+0.3,1.12,0,C.teal);
+    box(g,w*.18,.038,d*.26,0xa1b493,-w*.12,1.135,0.01,{round:.012,rough:.85});
+    box(g,w*.162,.015,d*.236,0xfff8e7,-w*.12,1.157,0.01,{round:.005,rough:.9});
+    box(g,w*.12,.022,.025,0x987249,w*.13,1.131,.08,{round:.006,rough:.6,ry:.25});
     sph(g,0.13,C.leaf2,w/2-0.3,1.3,0,{rough:0.9});
     cyl(g,0.11,0.09,0.18,0xe08a6d,w/2-0.3,1.2,0,{rough:0.8});
   }else if(item.kind==='task_board'){
@@ -12375,7 +12309,7 @@ function animate(now){
       b.g.rotation.z=Math.sin(t*1.1+b.phase)*0.045*amp;
     });
     if(shoreFoam){
-      shoreFoam.material.opacity=0.5+0.26*Math.sin(t*1.3)*amp;
+      shoreFoam.material.opacity=0.53+0.12*Math.sin(t*1.3)*amp;
     }
     updateSeaWaves(t,amp);
     foamList.forEach(function(f){
