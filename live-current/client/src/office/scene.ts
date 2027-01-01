@@ -82,6 +82,8 @@ import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
   from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
 import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './humanoidRig.js';
+import { drawFloorPattern } from './floorPatterns.js';
+import { createStructureGlbs } from './structureGlbs.js';
 import { createFinishLighting } from './finishLighting.js';
 import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
@@ -599,6 +601,7 @@ var fill=new THREE.DirectionalLight(0xffe9c9,0.5); /* cream style: warm fill */f
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
 const frameMonitor=createFrameMonitor();
 const finishes=createFinishLighting(THREE);
+const structures=createStructureGlbs(THREE);
 const visualQuality=createRenderQuality(THREE,renderer,sun,{
   device:()=>({width:innerWidth,height:innerHeight,
     touch:window.matchMedia?.('(pointer:coarse)').matches||navigator.maxTouchPoints>1,
@@ -4078,7 +4081,8 @@ var WALL_TEX_W=512,WALL_TEX_H=640;
 function wallTexture(style){
   if(!wallTexCache[style]){
     var texKey=WALL_STYLES[style].texture;
-    var texUri=WALL_TEXTURE_DATA[texKey];
+    var glb=structures.get('wall',style);
+    var texUri=glb?.uri||WALL_TEXTURE_DATA[texKey];
     if(!texUri)console.error('[wall] texture lookup failed: style='
       +style+' key='+texKey+' not in WALL_TEXTURE_DATA (keys: '
       +Object.keys(WALL_TEXTURE_DATA).join(', ')+') — wall renders untextured');
@@ -4111,7 +4115,7 @@ function wallTexture(style){
     img.onload=function(){
       var cx=cv.getContext('2d',{willReadFrequently:true});
       cx.drawImage(img,0,0,WALL_TEX_W,WALL_TEX_H);
-      try{
+      if(!glb)try{
         var id=cx.getImageData(0,0,WALL_TEX_W,WALL_TEX_H),px=id.data;
         var ctxName=CREAM_WALL_CONTEXT[style]||'wall';
         var sum=[0,0,0],nPx=0;
@@ -4149,7 +4153,12 @@ function wallTexture(style){
         delete bmThumbCache[CREAM_STYLE_VERSION+':window:'+style];}
       if(typeof bmEnsureThumbs==='function')bmEnsureThumbs();
     };
-    img.onerror=function(){console.error('[wall] texture decode failed: style='+style);};
+    img.onerror=function(){
+      if(glb&&WALL_TEXTURE_DATA[texKey]){
+        glb=null;img.src=WALL_TEXTURE_DATA[texKey];return;
+      }
+      console.error('[wall] texture decode failed: style='+style);
+    };
     img.src=texUri||'';
   }
   return wallTexCache[style];
@@ -4162,12 +4171,12 @@ function wallMaterial(style,uv){
     tx.needsUpdate=true;
     tx.repeat.set(Math.max(uv.u1-uv.u0,0.001),Math.max(uv.v1-uv.v0,0.001));
     tx.offset.set(uv.u0,uv.v0);
-    var def=WALL_STYLES[style];
+    var def=WALL_STYLES[style],asset=structures.get('wall',style);
     wallMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
-      roughness:def.roughness||0.8,metalness:0,
+      roughness:asset?.roughness??def.roughness??0.8,metalness:0,
       /* mint_glass opacity 0.68 (was 0.55): at 0.55 over cream
          floors/walls the glass frame pattern washed out */
-      transparent:!!def.transparent,opacity:def.transparent?0.68:1,
+      transparent:!!def.transparent,opacity:asset?.opacity??(def.transparent?0.68:1),
       side:THREE.DoubleSide});
     finishes.apply(wallMatCache[key],def.transparent?'glass':'wall',style);
   }
@@ -4181,8 +4190,7 @@ function buildUnifiedWall(g,item){
       return{type:att.type,x:item.w/2+att.along-att.w/2,
         y:att.sill||0,w:att.w,h:att.h};})});
   wallPanels(item).forEach(function(pn){
-    var mesh=new THREE.Mesh(new THREE.BoxGeometry(pn.w,pn.h,0.1),
-      wallMaterial(style,pn.uv));
+    var mesh=structures.mesh('wall',style,pn.w,pn.h,0.1,wallMaterial(style,pn.uv));
     mesh.position.set(pn.x+pn.w/2,pn.y+pn.h/2,0);
     mesh.castShadow=true;mesh.receiveShadow=true;g.add(mesh);
   });
@@ -4209,54 +4217,29 @@ function buildUnifiedWall(g,item){
         {metal:0.35,rough:0.35});
   });
 }
-var floorTexCache={},floorMatCache={},floorGeoCache={};
+var floorTexCache={},floorMatCache={};
 function floorTexture(style){
   if(floorTexCache[style])return floorTexCache[style];
-  var draw=function(ctx,w,h){
-    /* cream style palettes: every floor style in the cream family,
-       pattern/tone distinction between styles preserved (dark =
-       warm walnut-cream, still darkest; grass = cream green
-       (CREAM_GRASS, Animal-Crossing pale); carpet =
-       oat with a sage accent tile; marble = cream terrazzo) */
-    var P={oak:['#e8d0a8','#dcbf94','#c9a87c'],dark:['#b08d64','#a5835e','#8a6f55'],
-      white:['#fff9e8','#f6ecd9','#e3d3b8'],marble:['#fdf6e9','#f2e6d3','#d9c9a8'],
-      tatami:['#e9dfc0','#ded2ac','#a9ba7d'],stone:['#e0d4bc','#d3c4a4','#bfae94'],
-      grass:[CREAM_GRASS.base,CREAM_GRASS.mid,CREAM_GRASS.deep],sand:['#f6e3b8','#eed9a8','#e2c98f'],
-      concrete:['#e9dcc4','#ded0b4','#cbbfa8'],carpet:['#f2e6d3','#ead9c2','#d9c9a8'],
-      plain:['#f6ecd9','#ead9c2','#d9c9a8']}[style]||['#f6ecd9','#ead9c2','#d9c9a8'];
-    ctx.fillStyle=P[0];ctx.fillRect(0,0,w,h);
-    if(style==='oak'||style==='dark'||style==='plain'){
-      for(var r=0;r<4;r++){ctx.fillStyle=r%2?P[1]:P[0];
-        ctx.fillRect(0,r*h/4,w,h/4-3);
-        ctx.fillStyle=P[2];ctx.fillRect((r%2)*w/2,r*h/4,3,h/4-3);
-        for(var i=0;i<14;i++){ctx.fillStyle='rgba(138,111,85,.14)';
-          ctx.fillRect(0,r*h/4+4+i*(h/4-8)/14,w,1);}}
-    }else if(style==='tatami'){
-      ctx.strokeStyle=P[2];ctx.lineWidth=14;ctx.strokeRect(7,7,w-14,h-14);
-      ctx.fillStyle=P[1];ctx.fillRect(w/2-2,0,4,h);
-      for(var i2=0;i2<40;i2++){ctx.fillStyle='rgba(120,110,60,.15)';
-        ctx.fillRect(0,i2*h/40,w,1);}
-    }else if(style==='grass'||style==='sand'||style==='carpet'){
-      for(var gy=0;gy<8;gy++)for(var gx=0;gx<8;gx++){
-        ctx.fillStyle=(gx+gy)%2?P[1]:P[0];
-        ctx.fillRect(gx*w/8,gy*h/8,w/8,h/8);}
-      for(var i3=0;i3<500;i3++){ctx.fillStyle=P[2];
-        ctx.fillRect((i3*73)%w,(i3*149)%h,2,2);}
-      if(style==='carpet'){ctx.fillStyle='#c9d2b8'; /* sage accent tile */
-        ctx.fillRect(w*0.62,h*0.62,w/8,h/8);}
-    }else{
-      var n=style==='marble'||style==='concrete'?2:4;
-      for(var ty=0;ty<n;ty++)for(var tx2=0;tx2<n;tx2++){
-        ctx.fillStyle=(tx2+ty)%2?P[1]:P[0];
-        ctx.fillRect(tx2*w/n+2,ty*h/n+2,w/n-4,h/n-4);}
-      if(style==='marble'){ctx.strokeStyle='rgba(201,168,124,.55)'; /* terrazzo vein */
-        ctx.lineWidth=2;for(var i4=0;i4<6;i4++){ctx.beginPath();
-          ctx.moveTo((i4*61)%w,0);ctx.lineTo((i4*61+80)%w,h);ctx.stroke();}}
-    }
-  };
+  var draw=function(ctx,w,h){drawFloorPattern(style,ctx,w,h);};
   var made=canvasTex(256,256,draw);
   made.tex.wrapS=made.tex.wrapT=THREE.RepeatWrapping;
   floorTexCache[style]=made.tex;
+  var asset=structures.get('floor',style);
+  if(asset){
+    var img=new Image();
+    img.onload=function(){
+      // Keep the fixed-size canvas shared by all UV clones.
+      made.ctx.drawImage(img,0,0,256,256);made.tex.needsUpdate=true;
+      Object.keys(floorMatCache).forEach(function(k){
+        if(k.indexOf(style+'|')===0)floorMatCache[k].map.needsUpdate=true;
+      });
+      if(typeof bmThumbCache!=='undefined'&&bmThumbCache)
+        delete bmThumbCache[CREAM_STYLE_VERSION+':floor:'+style];
+      if(typeof bmEnsureThumbs==='function')bmEnsureThumbs();
+    };
+    img.onerror=function(){console.warn('[floor GLB] keeping matching fallback',style);};
+    img.src=asset.uri;
+  }
   return made.tex;
 }
 function buildUnifiedFloor(g,item){
@@ -4270,20 +4253,17 @@ function buildUnifiedFloor(g,item){
     tx.wrapS=tx.wrapT=THREE.RepeatWrapping;
     tx.repeat.set(uv.u1-uv.u0,uv.v1-uv.v0);tx.offset.set(uv.u0,uv.v0);
     floorMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
-      roughness:spec.material.roughness,metalness:0});
+      roughness:structures.get('floor',style)?.roughness??spec.material.roughness,metalness:0});
     finishes.apply(floorMatCache[key],'floor',style);
   }
-  var geoKey=item.w+'x'+item.d;
-  if(!floorGeoCache[geoKey])
-    floorGeoCache[geoKey]=new THREE.BoxGeometry(item.w,0.05,item.d);
-  var mesh=new THREE.Mesh(floorGeoCache[geoKey],floorMatCache[key]);
+  var mesh=structures.mesh('floor',style,item.w,0.05,item.d,floorMatCache[key]);
   mesh.position.y=0.025;mesh.receiveShadow=true;mesh.castShadow=false;
   mesh.userData.floorStyleTile=style;
   mesh.userData.floorUvKey=key;
   g.add(mesh);
 }
 window.__officeWallFloorDebug=function(){
-  return{wallStyles:Object.keys(WALL_STYLES),
+  return{...structures.stats(),wallStyles:Object.keys(WALL_STYLES),
     floorStyles:Object.keys(FLOOR_STYLES),
     floorGroups:groupFloorTiles(bmItems).map(function(gr){
       return{style:gr.style,count:gr.count};}),

@@ -138,8 +138,8 @@ for (const [kind, rs] of Object.entries(pieces)) {
   check("buildUnifiedWall source has no end-post geometry",
     wStart >= 0 && wEnd > wStart && !/0\.12,2\.5,item\.d/.test(wText) &&
     !/end post/i.test(wText.replace(/no end posts[^\n]*/i, "")));
-  check("wall panel geometry unchanged BoxGeometry(pn.w,pn.h,0.1)",
-    /BoxGeometry\(pn\.w,pn\.h,0\.1\)/.test(wText));
+  check("wall GLB panel scaled to exact opening segment dimensions",
+    /structures\.mesh\('wall',style,pn\.w,pn\.h,0\.1,/.test(wText));
   for (const kind of ["wall", "doorwall", "glasswall"]) {
     const deep = pieces[kind].filter((r) => r.d > 0.1 + EPS && r.h > 2);
     check(`${kind} no full-depth end post`, deep.length === 0,
