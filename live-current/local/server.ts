@@ -2,7 +2,7 @@
 // against a local SQLite file. Bound to 0.0.0.0 when HOST set (Tailscale access).
 // WebSocket /ws broadcasts state/layout changes for real-time sync.
 import { existsSync } from "node:fs";
-import { join, normalize } from "node:path";
+import { extname, join, normalize } from "node:path";
 import { Actions } from "../server/src/actions";
 import { dbPath, importSeed, openDb, root } from "./db";
 
@@ -75,7 +75,14 @@ Bun.serve({
     const rel = url.pathname === "/" ? "index.html" : normalize(url.pathname).replace(/^\/+/, "");
     const file = Bun.file(join(dist, rel));
     if (existsSync(join(dist, rel)) && !rel.includes("..")) return new Response(file);
-    return new Response(Bun.file(join(dist, "index.html")));
+    // Only document navigations may fall back to the SPA. Missing JS, CSS,
+    // GLB and API requests must not receive HTML with a misleading HTTP 200.
+    if (req.method === "GET" && !extname(url.pathname) &&
+        !url.pathname.startsWith("/assets/") && url.pathname !== "/actions" &&
+        req.headers.get("accept")?.includes("text/html")) {
+      return new Response(Bun.file(join(dist, "index.html")));
+    }
+    return new Response("Not found", { status: 404 });
   },
   websocket: {
     open(ws) {
