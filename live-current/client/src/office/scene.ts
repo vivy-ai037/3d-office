@@ -79,6 +79,7 @@ import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
   from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
 import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './humanoidRig.js';
+import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
    to an existing wall, wall geometry digs the hole, leaf animates
    independently. Pure logic in doorAttach.js + wallSystem.js. */
@@ -592,6 +593,10 @@ sun.shadow.camera.far=85;sun.shadow.bias=-0.0004;
 scene.add(sun);
 var fill=new THREE.DirectionalLight(0xffe9c9,0.5); /* cream style: warm fill */fill.position.set(10,9,13);scene.add(fill);
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
+const frameMonitor=createFrameMonitor();
+const visualQuality=createRenderQuality(THREE,renderer,sun,{contactOpacity:v=>{
+  if(contactShadowBatch)contactShadowBatch.material.opacity=v;
+}});
 /* ---------- lamp fixtures: every 燈具 gets real light at night ----------
    All lamp fixtures register here: the built-in office pendants, the
    floor lamp and desk lamp, and every build-catalogue 燈 (lamp) /
@@ -5787,7 +5792,8 @@ var CONTACT_SHADOW_SKIP={room:1,wall:1,door:1,
   nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
 var contactShadowGroup=new THREE.Group();
 contactShadowGroup.name='contactShadows';office.add(contactShadowGroup);
-var contactShadowPool=[];
+var contactShadowBatch=null;
+var contactShadowPose=new THREE.Object3D();
 (function buildContactShadowPool(){
   var tex=canvasTex(128,128,function(ctx,w,h){
     var g=ctx.createRadialGradient(w/2,h/2,4,w/2,h/2,w/2);
@@ -5799,14 +5805,16 @@ var contactShadowPool=[];
   var geo=new THREE.PlaneGeometry(1,1);
   var material=new THREE.MeshBasicMaterial({map:tex,transparent:true,
     opacity:CONTACT_SHADOW_OPACITY,depthWrite:false});
-  for(var i=0;i<CONTACT_SHADOW_CAP;i++){
-    var m=new THREE.Mesh(geo,material);
-    m.rotation.x=-Math.PI/2;m.renderOrder=1;
-    m.castShadow=false;m.receiveShadow=false;m.visible=false;
-    m.userData.contactShadow=true;
-    m.raycast=function(){}; /* never intercept build-mode picks */
-    contactShadowGroup.add(m);contactShadowPool.push(m);
-  }
+  // Same texture, geometry, tint and render order as the old pool.
+  // One instanced draw instead of up to 220 independent meshes.
+  contactShadowBatch=new THREE.InstancedMesh(geo,material,CONTACT_SHADOW_CAP);
+  contactShadowBatch.count=0;
+  contactShadowBatch.frustumCulled=false;
+  contactShadowBatch.renderOrder=1;
+  contactShadowBatch.castShadow=false;contactShadowBatch.receiveShadow=false;
+  contactShadowBatch.userData.contactShadow=true;
+  contactShadowBatch.raycast=function(){};
+  contactShadowGroup.add(contactShadowBatch);
 })();
 function bmSyncContactShadows(){
   var n=0;
@@ -5814,21 +5822,21 @@ function bmSyncContactShadows(){
     var item=bmItems[i];
     if(item.hidden||CONTACT_SHADOW_SKIP[item.kind]||bmIsFloorKind(item.kind))
       continue;
-    var m=contactShadowPool[n++];
-    m.visible=true;
-    /* y just above floor tiles/rugs (top ≈0.05) so the blob is never
-       buried, still under every furniture base */
-    m.position.set(item.x,bmGroundY(item.x,item.z)+0.06,item.z);
-    m.rotation.z=item.rot*Math.PI/180; /* plane rotX=-90: local x -> item local +x */
-    m.scale.set(item.w*1.12+0.18,item.d*1.12+0.18,1);
+    contactShadowPose.position.set(item.x,bmGroundY(item.x,item.z)+0.06,item.z);
+    contactShadowPose.rotation.set(-Math.PI/2,0,(item.rot||0)*Math.PI/180);
+    contactShadowPose.scale.set(item.w*1.12+0.18,item.d*1.12+0.18,1);
+    contactShadowPose.updateMatrix();
+    contactShadowBatch.setMatrixAt(n++,contactShadowPose.matrix);
   }
-  for(var j=n;j<CONTACT_SHADOW_CAP;j++)contactShadowPool[j].visible=false;
+  contactShadowBatch.count=n;
+  contactShadowBatch.visible=n>0;
+  contactShadowBatch.instanceMatrix.needsUpdate=true;
   contactShadowGroup.userData.active=n;
 }
 window.__officeContactShadowDebug=function(){
-  return{cap:CONTACT_SHADOW_CAP,opacity:CONTACT_SHADOW_OPACITY,
+  return{cap:CONTACT_SHADOW_CAP,opacity:contactShadowBatch.material.opacity,
     active:contactShadowGroup.userData.active||0,
-    pool:contactShadowPool.length};
+    pool:CONTACT_SHADOW_CAP,drawCalls:contactShadowBatch.count>0?1:0};
 };
 /* Desk-nook InstancedMesh batches: one draw call per prop kind
    (per variant), however many are placed. Geometry/material are
@@ -12071,6 +12079,20 @@ const placeGuest=dashboard(api,controls,()=>{
   }
 },bmFloorPoint,{
   setVariant:v=>library.setVariant(v,bmItems),
+  visualMode:()=>visualQuality.mode(),
+  setVisualMode:v=>visualQuality.setMode(v),
+  previewQuality:()=>{
+    const room=bmItems.find(i=>!i.hidden&&i.kind==='room'&&/CEO/i.test(i.label||''));
+    if(room){flyToRoom(room.id);return true;}
+    const desk=bmItems.find(i=>!i.hidden&&/CEO/i.test(i.label||'')&&['desk','workstation','pc_desk'].includes(i.kind));
+    if(!desk)return false;
+    stopFollow();
+    const toP=new THREE.Vector3(desk.x+3.8,7,desk.z+8);
+    const toT=new THREE.Vector3(desk.x,1,desk.z+1.5);
+    if(reduced){camAnim=null;camera.position.copy(toP);controls.target.copy(toT);controls.update();}
+    else camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),toP,toT};
+    return true;
+  },
   variant:()=>library.variant,
   setBatching:on=>{
     batchingEnabled=on;
@@ -12079,8 +12101,15 @@ const placeGuest=dashboard(api,controls,()=>{
   },
   stats:()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
     propBatches:propBatchStats.batches,propInstances:propBatchStats.instances,
-    calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep})
+    calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep,
+    ...visualQuality.stats(),...frameMonitor.stats(),
+    geometries:renderer.info?.memory?.geometries??null,textures:renderer.info?.memory?.textures??null,
+    contactDrawCalls:contactShadowBatch.count?1:0})
 });
+window.__officeQualityDebug=()=>({...visualQuality.stats(),...frameMonitor.stats(),qualityStep,
+  calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
+  textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,
+  contactDrawCalls:contactShadowBatch.count?1:0});
 window.__officeAssetDebug=()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
   calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null});
 var downPos=null,downTime=0;
@@ -12311,6 +12340,8 @@ function animate(now){
     }
     updateStatusDots();
     updateSky(dt,t);
+    visualQuality.apply(qualityStep,camera.position.distanceTo(controls.target),controls.target,bmOpen||bmTopDown);
+    visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun);
     updateGlb(dt,t);
     updateCeoGlb(dt,t);
     updateVivyGlb(dt,t);
@@ -12381,7 +12412,9 @@ function animate(now){
       firstFrameDrawn=true;
       if(window.__officeLoader)window.__officeLoader.mark('scene');
     }
-    adaptRenderQuality(performance.now()-frameStart);
+    const frameCost=performance.now()-frameStart;
+    frameMonitor.sample(frameCost);
+    adaptRenderQuality(frameCost);
   }catch(e){showErr(e.message||String(e));}
 }
 animate(); /* first frame synchronously, then rAF loop */

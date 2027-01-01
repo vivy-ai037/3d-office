@@ -21,6 +21,11 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <h2>鏡頭</h2><label>旋轉速度 <input id="orbitSpeed" type="range" min="25" max="105" value="62"></label>
     <p>單指或滑鼠左鍵拖曳旋轉，雙指平移、捏合縮放。建造時拖地板或未選物件轉視角，點選家具後再拖可搬動，地板可用方向鍵或 Alt 拖動，俯視圖拖動平移。</p>
     <h2>模型及效能</h2>
+    <label>畫面質素 <select id="visualQuality" aria-label="畫面質素">
+      <option value="classic">原有畫質</option><option value="refined">精緻畫質（測試）</option><option value="efficient">流暢畫質</option>
+    </select></label>
+    <button id="visualPreview" type="button">預覽 CEO 辦公區</button>
+    <p id="visualNote" role="status">只影響你嘅畫面，唔改場景。</p>
     <label>家具模型版本 <select id="assetVariant" aria-label="家具模型版本">
       <option value="standard">標準版</option>
       <option value="lite">輕量版</option></select></label>
@@ -28,6 +33,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <label><input id="floorBatch" type="checkbox" checked> 合併地板渲染（遊覽模式）</label>
     <button id="assetStats" type="button">查看渲染統計</button>
     <p id="assetNote" role="status">GLB 家具常駐載入，唔使開關。</p>
+    <output id="perfMonitor" hidden aria-label="即時渲染統計"></output>
     <h2>辦公室配色</h2>
     <div id="swatches"></div>
     <button id="publishColors">套用至全辦公室</button> <button id="resetColors">預覽預設</button>
@@ -67,10 +73,36 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
         finally{variantSel.disabled=false}
       }
     }
-    get('assetStats').onclick=()=>{
-      const s=performanceOptions.stats()
-      note.textContent='地板：'+s.sourceMeshes+' 個 mesh → '+s.instanceDraws+' 批次；擺設：'+(s.propInstances??0)+' 件 / '+(s.propBatches??0)+' 批次（'+(s.variant==='lite'?'輕量版':'標準版')+'）；已載入 '+s.cached+' 款；畫面 draw calls '+(s.calls??'未有')+'；畫質級別 '+s.qualityStep
+    const quality=get('visualQuality'),qualityNote=get('visualNote')
+    if(performanceOptions.setVisualMode){
+      quality.value=performanceOptions.visualMode()
+      quality.onchange=()=>{
+        performanceOptions.setVisualMode(quality.value)
+        qualityNote.textContent='畫質已切換（本機預覽）'
+      }
+      get('visualPreview').onclick=()=>{
+        const found=performanceOptions.previewQuality?.()
+        if(!found){qualityNote.textContent='現有場景搵唔到 CEO 房或工位。';return}
+        quality.value='refined';performanceOptions.setVisualMode('refined')
+        qualityNote.textContent='精緻畫質預覽中'
+        panel.classList.remove('open')
+      }
     }
+    const statsButton=get('assetStats'),monitor=get('perfMonitor')
+    let showStats=false
+    function refreshStats(){
+      if(!showStats||!panel.classList.contains('open')||extras.hidden)return
+      const s=performanceOptions.stats()
+      const fmt=v=>Number.isFinite(v)?v.toLocaleString():'—'
+      monitor.textContent='FPS '+fmt(s.fps)+' · CPU 幀耗時 '+fmt(s.cpuMs)+' ms · Draw Calls '+fmt(s.calls)+' · 三角面 '+fmt(s.triangles)+' · 貼圖 '+fmt(s.textures)+' · 幾何 '+fmt(s.geometries)+' · 陰影 '+fmt(s.shadowSize)+' px · 接觸陰影 '+fmt(s.contactDrawCalls)+' 批次 · 自適應級別 '+fmt(s.qualityStep)
+    }
+    statsButton.onclick=()=>{
+      showStats=!showStats;monitor.hidden=!showStats
+      statsButton.textContent=showStats?'隱藏即時渲染統計':'查看渲染統計'
+      statsButton.setAttribute('aria-pressed',String(showStats))
+      refreshStats()
+    }
+    setInterval(refreshStats,1000)
   }
   const speed=get('orbitSpeed')
   try{speed.value=localStorage.getItem('office.orbit')||'62'}catch{}
