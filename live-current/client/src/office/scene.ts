@@ -6116,6 +6116,10 @@ function bmSyncHitPlanes(){
   });
 }
 var bmSelGroup=new THREE.Group();bmSelGroup.visible=false;scene.add(bmSelGroup);
+var bmRouteGroup=new THREE.Group();scene.add(bmRouteGroup);
+function bmClearRoute(){
+  while(bmRouteGroup.children.length){var line=bmRouteGroup.children[0];bmRouteGroup.remove(line);line.geometry.dispose();line.material.dispose();}
+}
 var bmUnitBox=new THREE.BoxGeometry(1,1,1);
 var bmFillMat=new THREE.MeshBasicMaterial({color:0xe3b57e,transparent:true,
   opacity:0.2,depthWrite:false,depthTest:false});
@@ -6129,6 +6133,7 @@ function bmSelBox(sx,sy,sz,x,y,z,mat){
 }
 function bmSyncSelection(){
   if(!bmSelGroup)return;
+  bmClearRoute();
   while(bmSelGroup.children.length)bmSelGroup.remove(bmSelGroup.children[0]);
   bmHandleHits=[];
   var item=bmOpen?bmSelected():null;
@@ -6293,6 +6298,7 @@ bmHud.innerHTML=
   +'<div id="bmCatalogBar" aria-label="建造目錄">'
   +'<button type="button" id="bmSheetHandle" aria-label="拖動目錄：向上展開，向下收起">'
   +'<span aria-hidden="true"></span></button>'
+  +'<div id="bmSearchWrap"><input id="bmSearch" type="search" placeholder="搜尋家具" aria-label="搜尋家具" autocomplete="off"></div>'
   +'<div id="bmCatHead">'
   +'<div id="bmTabs" role="tablist" aria-label="建造分類"></div>'
   +'<div id="bmResultCount" aria-live="polite" aria-atomic="true"></div>'
@@ -6460,8 +6466,7 @@ function bmSelDismiss(){
 /* Animal-Crossing style bottom catalog: 全部 default tab + clear
    categories with counts, horizontally scrolling preview cards
    (thumbnails are runtime snapshots of the actual 3D piece,
-   rendered lazily and cached). No catalogue search (Leo
-   2027-01-01): tabs are the only filter. */
+   rendered lazily and cached). Search overlays the category filter. */
 var bmCatalogEl=bmHud.querySelector('#bmCatalog'),
     bmTabsEl=bmHud.querySelector('#bmTabs'),
     bmResultCountEl=bmHud.querySelector('#bmResultCount'),
@@ -6470,6 +6475,8 @@ var bmCatalogEl=bmHud.querySelector('#bmCatalog'),
     bmEmptyAllEl=bmHud.querySelector('#bmEmptyAll');
 /* BM_TABS: data in catalog.ts */
 var bmTab='全部',bmCatalogPick=null;
+var bmSearchEl=bmHud.querySelector('#bmSearch'),bmSearchQuery='';
+bmSearchEl.addEventListener('input',function(){bmSearchQuery=bmSearchEl.value.trim().toLowerCase();bmTab='全部';bmRefreshCatalog();bmCatalogEl.scrollTop=0;bmCatalogEl.scrollLeft=0;if(bmSheetState==='collapsed')bmSheetSet('half');});
 var bmTabBtns={},bmCards=[];
 /* 最近使用 + 常用 (favourites): per-device, stored in localStorage so
    the phone keeps its own shortcuts; never touches the saved scene. */
@@ -6536,6 +6543,7 @@ function bmRefreshCatalog(){
       :bmTab==='最近'?bmRecent.indexOf(c.key)>=0
       :bmTab==='常用'?bmFavs.indexOf(c.key)>=0
       :c.cat===bmTab;
+    if(bmSearchQuery)ok=ok&&[c.label,c.kind,c.style||'',c.cat].join(' ').toLowerCase().includes(bmSearchQuery);
     c.el.style.display=ok?'':'none';
     /* 最近/常用 keep their own order (newest first) */
     c.el.style.order=bmTab==='最近'?String(bmRecent.indexOf(c.key))
@@ -6566,9 +6574,8 @@ function bmRefreshCatalog(){
     var showEmpty=!shown;
     bmNoResultEl.hidden=!showEmpty;
     if(showEmpty&&bmNoResultTextEl)
-      bmNoResultTextEl.textContent='呢個分類暫時冇物品';
+      bmNoResultTextEl.textContent=bmSearchQuery?'搵唔到符合嘅家具':'呢個分類暫時冇物品';
   }
-  bmCatalogEl.scrollLeft=0;
 }
 (function bmCatalog(){
   BM_TABS.forEach(function(tab){
@@ -6579,13 +6586,13 @@ function bmRefreshCatalog(){
     b.setAttribute('aria-label','建造分類：'+tab+'，共 '+count+' 種');
     b.addEventListener('click',function(){
       bmTab=tab;
-      bmRefreshCatalog();
+      bmRefreshCatalog();bmCatalogEl.scrollTop=0;bmCatalogEl.scrollLeft=0;
       /* tapping a category slides the sheet up to the card row */
       if(bmSheetState==='collapsed')bmSheetSet('half');});
     bmTabsEl.appendChild(b);bmTabBtns[tab]=b;
   });
   if(bmEmptyAllEl)bmEmptyAllEl.addEventListener('click',function(){
-    bmTab='全部';bmRefreshCatalog();
+    bmTab='全部';bmSearchEl.value='';bmSearchQuery='';bmRefreshCatalog();
     if(bmTabBtns['全部'])bmTabBtns['全部'].focus();
   });
   bmCatalogEntries().forEach(function(entry){
@@ -6599,7 +6606,7 @@ function bmRefreshCatalog(){
     b.setAttribute('aria-label','預覽'+entry.label+'（'+entry.cat+'，'+badge+' 格），拖好位置再撳確認放置');
     b.innerHTML='<span class="bmThumb"><img data-thumb="'+entry.key+'" alt="" style="display:none"></span>'
       +'<span class="bmFav" role="button" tabindex="0" aria-pressed="false">☆</span>'
-      +'<span class="bmCname">'+entry.label.replace('新','')+'</span>';
+      +'<span class="bmCname">'+entry.label+'</span>';
     b.addEventListener('click',function(){
       bmKbDeactivate();bmGhostStart(entry.kind,entry.style,entry.label);});
     var favEl=b.querySelector('.bmFav');
@@ -6863,7 +6870,8 @@ function bmRestoreSnap(snap){
   bmItems=s.items;bmSelectedId=s.sel;
   if(bmSelectedId&&!bmSelected())bmSelectedId=null;
   bmDirty=JSON.stringify(bmItems)!==bmSavedSnapshot;
-  bmApplyToScene();bmRenderSel();bmUpdateSaveLine();bmSyncHistoryBtns();
+  if(bmGhost)bmSelectedId=null;
+  bmApplyToScene();bmRenderSel();if(bmGhost)bmGhostRefresh();bmUpdateSaveLine();bmSyncHistoryBtns();
   if(typeof charLayoutChangedSoon==='function')charLayoutChangedSoon();
 }
 function bmUndo(){
@@ -6973,20 +6981,23 @@ function bmRenderSel(){
   if(bmGhost){
     var g=bmGhost;
     bmSelEl.innerHTML=bmSelToggleHtml()
-      +'<span class="bmClusterLabel bmSelHint bmGhostHint">'+(g.label||bmKindSpec(g.kind).label)+'</span>'
+      +'<span class="bmClusterLabel bmSelHint bmGhostHint"></span>'
       +'<div class="bmCluster">'
       +bmNudgeHtml('data-gnudge',nd,'預覽')
       +'<div class="bmClusterActions">'
       +'<button type="button" data-act="grot" aria-label="旋轉預覽九十度" title="旋轉90°"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
+      +'<button type="button" class="bmRepeat" data-act="grepeat" aria-pressed="'+bmRepeatPlacement+'" aria-label="連續放置">'+(bmRepeatPlacement?'連續 ✓':'單次')+'</button>'
       +'<button type="button" data-act="gconfirm" class="bmConfirm" aria-label="確認放置" title="確認放置"><span aria-hidden="true">✓</span><span class="bmBtnText"> 確認放置</span></button>'
       +'<button type="button" data-act="gcancel" class="bmDel" aria-label="取消放置" title="取消"><span aria-hidden="true">✕</span><span class="bmBtnText"> 取消</span></button>'
       +'</div></div>'
       +'</div>'
       +'<span class="bmReason" id="bmGhostReason" role="status"></span>';
+    bmSelEl.querySelector('.bmGhostHint').textContent=g.label||bmKindSpec(g.kind).label;
     bmSelEl.querySelectorAll('button[data-act]').forEach(function(b){
       b.addEventListener('click',function(){
         if(b.dataset.act==='grot')bmGhostRotate();
         else if(b.dataset.act==='gconfirm')bmGhostConfirm();
+        else if(b.dataset.act==='grepeat'){bmRepeatPlacement=!bmRepeatPlacement;b.setAttribute('aria-pressed',String(bmRepeatPlacement));b.textContent=bmRepeatPlacement?'連續 ✓':'單次';bmGhostReasonSync();}
         else bmGhostEnd();
       });
     });
@@ -7013,13 +7024,14 @@ function bmRenderSel(){
     +'<div class="bmCluster">'
     +bmNudgeHtml('data-nudge',nd,'')
     +'<div class="bmClusterActions">'
-    +'<button type="button" data-act="rot" aria-label="旋轉九十度" title="旋轉90°"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
+    +'<button type="button" data-act="rot" aria-label="旋轉九十度" title="旋轉90°（R / Q）"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
     /* legacy room pieces cannot be duplicated into new rooms */
     +(item.kind==='room'?''
       :'<button type="button" data-act="dup" aria-label="複製呢件物件" title="複製"><span aria-hidden="true">⧉</span><span class="bmBtnText"> 複製</span></button>')
     +'<button type="button" data-act="del" class="bmDel" aria-label="刪除呢件物件" title="刪除"><span aria-hidden="true">🗑</span><span class="bmBtnText"> 刪除</span></button>'
     +'</div></div>'
     +fiOwnerRowHtml(item)
+    +(typeof USABLE_KINDS!=='undefined'&&USABLE_KINDS[item.kind]?'<button type="button" class="bmRouteBtn" data-act="route" title="檢查 Bot 能否行到呢件家具">路線檢查</button>':'')
     +'</div>'
     +'<span class="bmReason" id="bmSelReason" role="status"></span>';
   var nameInput=bmSelEl.querySelector('#bmName');
@@ -7058,7 +7070,7 @@ function bmGhostReasonSync(){
   if(!bmGhost)return;
   var reason=bmGhost.reason||'';
   if(el){
-    el.textContent=reason?('⚠ '+reason):'✓ 可以放';
+    el.textContent=reason?('⚠ '+reason):(bmRepeatPlacement?'✓ 可以放 · 連續放置':'✓ 可以放 · 單次放置');
     el.classList.toggle('bad',!!reason);
   }
   if(btn)btn.disabled=!!reason;
@@ -7648,8 +7660,29 @@ function setQueue(a,pts){
   a.queue=doorPlanInsert([from].concat(filtered),colliders,a).slice(1);
   return true;
 }
+function bmCheckRoute(item){
+  bmClearRoute();
+  var colliders=bmColliders(),results=[];
+  ['ceo','coo','vivy'].forEach(function(who,index){
+    var a=actorOf(who);if(!a||!a.g)return;
+    var from=[a.g.position.x,a.g.position.z],spot=spotForItem(item,who,0);
+    var to=spot.approach||[spot.x,spot.z];
+    if(Math.abs(to[0])>41||Math.abs(to[1])>41){results.push(who.toUpperCase()+': 超出尋路範圍');return;}
+    var bounds=charGridBounds(colliders,from,to),blocked=charBlockedGrid(colliders,bounds);
+    var x=Math.floor((to[0]-bounds.minX)/BM_CELL),z=Math.floor((to[1]-bounds.minZ)/BM_CELL);
+    var free=x>=0&&z>=0&&x<bounds.cols&&z<bounds.rows&&!blocked[z*bounds.cols+x];
+    var path=free&&charLegPath(from,to,blocked,bounds,0);
+    results.push(who.toUpperCase()+': '+(path?'可到達':'通道受阻'));
+    if(path){var pts=[from].concat(path).map(function(pt){return new THREE.Vector3(pt[0],bmGroundY(pt[0],pt[1])+0.13+index*0.04,pt[1]);});
+      var geo=new THREE.BufferGeometry().setFromPoints(pts),mat=new THREE.LineDashedMaterial({color:[0xe8a83c,0x3286c7,0xc84e91][index],dashSize:0.35,gapSize:0.14,depthTest:false});
+      var line=new THREE.Line(geo,mat);line.computeLineDistances();line.renderOrder=10;bmRouteGroup.add(line);}
+
+  });
+  bmToast(results.join(' · '));
+}
 function bmSelAction(act){
   var item=bmSelected();if(!item)return;
+  if(act==='route'){bmCheckRoute(item);return;}
   var before=bmStateSnap();
   var prev={x:item.x,z:item.z,w:item.w,d:item.d,rot:item.rot};
   var prevOverlap=bmOverlapCount(item);
@@ -7664,30 +7697,7 @@ function bmSelAction(act){
   }
   else if(act==='dup'){
     if(item.kind==='room')return; /* no new prebuilt rooms */
-    var copy=bmClone([item])[0];
-    copy.id='add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999);
-    copy.exist=null;copy.hidden=false; /* duplicate is a fresh added piece */
-    delete copy.seatOwner; /* one main chair per person: copy is public */
-    var placed=false;
-    [[0.5,0.5],[-0.5,0.5],[0.5,-0.5],[-0.5,-0.5],[1,0],[-1,0],[0,1],[0,-1],
-     [1.5,0],[-1.5,0],[0,1.5],[0,-1.5],[2,0],[-2,0],[0,2],[0,-2]]
-      .forEach(function(off){
-        if(placed)return;
-        copy.x=bmSnap(item.x+off[0]);copy.z=bmSnap(item.z+off[1]);
-        bmClampCentre(copy);
-        var r=bmPlacementReason(copy);
-        /* grandfathered grass pieces duplicate beside themselves */
-        if(!r||(r==='要地板'&&!bmFloorOK(item)))placed=true;
-      });
-    if(!placed&&!bmFindFloorSpot(copy)){
-      var why=bmPlacementReason(copy);
-      bmSelReasonShow(why||'附近冇位');
-      return;
-    }
-    bmPushHistory(before);
-    bmItems.push(copy);bmSelectedId=copy.id;
-    bmSpawnFlash(copy);
-    bmMarkDirty();bmApplyToScene();bmRenderSel();
+    bmGhostStart(item.kind,item.style,item.label,item);
     return;
   }else if(act==='del'){
     bmPushHistory(before);
@@ -7754,8 +7764,31 @@ function bmFreeSpot(w,d){
    camera (two fingers pan / pinch-zoom / twist-orbit), so the view can
    change mid-placement without moving the ghost. The reason line
    says why a spot is invalid, and nothing is placed until 確認放置
-   is tapped. 取消 / ESC / same card ends the preview, nothing added. */
+   is tapped. Continuous mode keeps the same preview after confirm.
+   取消 / ESC / same card ends the preview, nothing else added. */
 var bmGhost=null,bmGhostDrag=null;
+/* Continuous placement is on by default; a player can switch to one-shot. */
+var bmRepeatPlacement=true;
+function bmGhostNext(g){
+  if(!bmRepeatPlacement){bmGhostEnd();return false;}
+  g.lastSnap=null;
+  if(g.kind==='door'||g.kind==='window'){
+    g.doorWall=null;bmGhostRefresh();return true;
+  }
+  if(!bmIsDesktop()){
+    /* Touch has no hover: move the preview to a nearby free cell, never
+       auto-place. A bounded search avoids a large scan on dense maps. */
+    var ox=g.x,oz=g.z,found=false;
+    for(var r=1;r<=8&&!found;r++)for(var dx=-r;dx<=r&&!found;dx++){
+      var dz=r-Math.abs(dx),zs=dz?[dz,-dz]:[0];
+      for(var j=0;j<zs.length;j++){
+        var t={kind:g.kind,x:bmSnapFor(g,ox+dx*BM_CELL),z:bmSnapFor(g,oz+zs[j]*BM_CELL),w:g.w,d:g.d,rot:g.rot};
+        if(!bmPlacementReason(t)){g.x=t.x;g.z=t.z;found=true;break;}
+      }
+    }
+  }
+  bmGhostRefresh();return true;
+}
 function bmGhostRefresh(){
   var g=bmGhost;if(!g)return;
   var t={kind:g.kind,w:g.w,d:g.d,rot:g.rot,x:g.x,z:g.z};
@@ -7766,6 +7799,7 @@ function bmGhostRefresh(){
     if(g.doorWall){g.x=g.doorWall.x;g.z=g.doorWall.z;g.rot=g.doorWall.rot||0;}
   }else{
     g.reason=bmPlacementReason(t);
+    if(!g.reason&&g.lastPlaced&&g.x===g.lastPlaced.x&&g.z===g.lastPlaced.z&&g.rot===g.lastPlaced.rot)g.reason='移去另一個位置';
     g.ok=!g.reason;
   }
   g.group.position.set(g.x,bmItemY(t),g.z);
@@ -7787,6 +7821,26 @@ window.__bmGhost=function(){
       x:bmGhost.x,z:bmGhost.z,rot:bmGhost.rot,
     ok:bmGhost.ok,reason:bmGhost.reason||''};
 };
+/* Single-piece magnetic alignment. Grid remains default; only snap to a
+   nearby same-kind edge/centre if the proposed footprint is valid. */
+function bmAlignGhost(g,x,z){
+  if(isGroundKind(g.kind)||BM_FINE[g.kind]||BM_NONSOLID[g.kind]||g.kind==='door'||g.kind==='window')return null;
+  if((g.rot||0)%90)return null;
+  var swap=Math.abs((g.rot||0)%180)===90,hw=(swap?g.d:g.w)/2,hd=(swap?g.w:g.d)/2;
+  var best=null,delta=0.3;
+  bmItems.forEach(function(o){
+    if(o.hidden||o.kind!==g.kind||(o.rot||0)%90||Math.hypot(o.x-x,o.z-z)>Math.max(g.w,g.d,o.w,o.d)*2+1)return;
+    var os=Math.abs((o.rot||0)%180)===90,ow=(os?o.d:o.w)/2,od=(os?o.w:o.d)/2;
+    var candidates=[[o.x,z],[x,o.z],[o.x-hw-ow,z],[o.x+hw+ow,z],[x,o.z-hd-od],[x,o.z+hd+od]];
+    candidates.forEach(function(c){
+      var dist=Math.hypot(c[0]-x,c[1]-z);
+      if(dist<0.001||dist>=delta)return;
+      var t={kind:g.kind,x:c[0],z:c[1],w:g.w,d:g.d,rot:g.rot};
+      if(!bmPlacementReason(t)){best={x:c[0],z:c[1]};delta=dist;}
+    });
+  });
+  return best;
+}
 function bmGhostMoveAt(fx,fz){
   var g=bmGhost;if(!g)return;
   var t={kind:g.kind,w:g.w,d:g.d,rot:g.rot};
@@ -7795,17 +7849,22 @@ function bmGhostMoveAt(fx,fz){
     var an=bmStructAnchor(t,fx,fz);
     if(an){x=an.x;z=an.z;if(!g.manualRot)g.rot=an.rot;}
   }
-  g.x=x;g.z=z;bmGhostRefresh();
+  var snapKey=x+'|'+z+'|'+g.rot;
+  if(g.lastSnap===snapKey)return;g.lastSnap=snapKey;
+  var aligned=bmAlignGhost(g,x,z);if(aligned){x=aligned.x;z=aligned.z;}
+  if(g.x===x&&g.z===z&&g.lastRot===g.rot)return;
+  g.x=x;g.z=z;g.lastRot=g.rot;bmGhostRefresh();
 }
 function bmGhostRotate(dir){
   var g=bmGhost;if(!g)return;
-  g.rot=(g.rot+(dir||90)+360)%360;g.manualRot=true;bmGhostRefresh();bmToast('已旋轉');
+  g.rot=(g.rot+(dir||90)+360)%360;g.manualRot=true;g.lastSnap=null;bmGhostRefresh();bmToast('已旋轉');
 }
 function bmGhostEnd(){
   if(!bmGhost)return;
   scene.remove(bmGhost.group);
   bmGhost.mats.forEach(function(m){m.dispose();});
   if(bmGhost.outlineMat)bmGhost.outlineMat.dispose();
+  if(bmGhost.outlineGeo)bmGhost.outlineGeo.dispose();
   bmGhost=null;bmGhostDrag=null;
   bmCatalogPick=null;bmRefreshCatalog();
   if(bmOpen)bmRenderSel();
@@ -7823,11 +7882,12 @@ function bmWindowPreview(style){
   box(group,1,0.08,0.12,frame,0,2.12,0,{metal:0.35,rough:0.35});
   box(group,1,0.08,0.14,frame,0,0.88,0,{metal:0.35,rough:0.35});
   return group;}
-function bmGhostStart(kind,style,label){
+function bmGhostStart(kind,style,label,source){
   if(bmGhost&&bmGhost.kind===kind
     &&(bmGhost.style||null)===(style||null)){bmGhostEnd();return;}
   if(bmGhost)bmGhostEnd();
-  var spec=bmKindSpec(kind);
+  bmSelectedId=null;bmSyncSelection();
+  var spec=source?{...bmKindSpec(kind),w:source.w,d:source.d}:bmKindSpec(kind);
   var group;
   if(kind==='window'){
     group=bmWindowPreview(style);
@@ -7858,8 +7918,8 @@ function bmGhostStart(kind,style,label){
   outline.computeLineDistances();outline.renderOrder=9;group.add(outline);
   scene.add(group);
   bmGhost={kind:kind,style:style||null,label:label||spec.label,
-    w:spec.w,d:spec.d,rot:0,manualRot:false,outlineMat:outlineMat,
-    x:controls.target.x,z:controls.target.z,group:group,mats:mats,
+    w:spec.w,d:spec.d,rot:source?(source.rot||0):0,manualRot:!!source,outlineMat:outlineMat,outlineGeo:outlineGeo,
+    x:source?source.x:controls.target.x,z:source?source.z:controls.target.z,group:group,mats:mats,
     ok:false,reason:'',doorWall:null};
   bmCatalogPick=style?kind+':'+style:kind;bmRefreshCatalog();
   bmCatSetOpen(false); /* drawer shrinks after picking a card */
@@ -7893,8 +7953,8 @@ function bmGhostConfirm(){
     bmNoteRecent(g.style?g.kind+':'+g.style:g.kind);
     bmRefreshCatalog();
     bmMarkDirty();bmApplyToScene();bmSpawnFlash(wall);
-    bmGhostEnd();bmSelectedId=wall.id;bmSyncSelection();bmRenderSel();
-    bmToast('已放置');
+    if(!bmGhostNext(g)){bmSelectedId=wall.id;bmSyncSelection();bmRenderSel();}
+    bmToast(bmGhost?'已放置 · 可繼續放置':'已放置');
     return;
   }
   var item={id:'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999),
@@ -7902,6 +7962,7 @@ function bmGhostConfirm(){
     w:g.w,d:g.d,rot:g.rot,exist:null,hidden:false};
   if(g.style)item.style=g.style;
   var reason=bmPlacementReason(item);
+  if(!reason&&g.lastPlaced&&g.x===g.lastPlaced.x&&g.z===g.lastPlaced.z&&g.rot===g.lastPlaced.rot)reason='移去另一個位置';
   if(reason){ /* stay in preview so the user can drag to a valid spot */
     g.reason=reason;g.ok=false;bmGhostRefresh();bmToast(reason);
     return;
@@ -7910,9 +7971,9 @@ function bmGhostConfirm(){
   bmItems.push(item);
   bmNoteRecent(g.style?g.kind+':'+g.style:g.kind);bmRefreshCatalog();
   bmMarkDirty();bmApplyToScene();bmSpawnFlash(item);
-  bmGhostEnd();
-  bmSelectedId=item.id;bmSyncSelection();bmRenderSel();
-  bmToast('已放置');
+  g.lastPlaced={x:g.x,z:g.z,rot:g.rot};
+  if(!bmGhostNext(g)){bmSelectedId=item.id;bmSyncSelection();bmRenderSel();}
+  bmToast(bmGhost?'已放置 · 可繼續放置':'已放置');
 }
 function bmAddItem(kind){
   var spec=BM_KINDS[kind];
@@ -8083,8 +8144,9 @@ var bmActivePointers={}; /* canvas pointers currently down, by id:
 function bmEndDrag(){
   document.body.classList.remove('bm-dragging');
   if(!bmDrag)return;
-  var changed=bmDragChanged(),before=bmDrag.before,reason=bmDrag.reason;
+  var changed=bmDragChanged(),before=bmDrag.before,reason=bmDrag.reason,previewOnly=bmDrag.previewOnly;
   bmDrag=null;controls.enabled=true;
+  if(previewOnly)bmApplyToScene();
   if(changed){
     if(before)bmPushHistory(before);
     bmMarkDirty();bmRenderSel();
@@ -8141,7 +8203,7 @@ container.addEventListener('pointerdown',function(e){
           if(wall0&&bmGhost.doorWall!==wall0){
             bmGhost.doorWall=wall0;bmGhostRefresh();return;
           }
-          if(!wall0&&!bmGhost.doorWall){bmGhostRefresh();return;}
+          if(!wall0){bmGhost.doorWall=null;bmGhostRefresh();return;}
         }else{
           var gf0=bmFloorPoint(up);
           if(gf0)bmGhostMoveAt(gf0.x,gf0.z);
@@ -8201,6 +8263,16 @@ container.addEventListener('pointerdown',function(e){
     camAnim=null;
     if(e.pointerType==='touch'){
       bmEmptyDown=[e.clientX,e.clientY,pick?.item?.id??null,e.pointerId];
+      if(pick?.item&&!isGroundKind(pick.item.kind)&&pick.item.exist!=='prop1'){
+        var press={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,pointerType:'touch',
+          preventDefault:function(){},stopPropagation:function(){}};
+        var pending=bmEmptyDown;
+        setTimeout(function(){
+          if(!bmOpen||bmGhost||bmDrag||bmEmptyDown!==pending||Object.keys(bmActivePointers).length!==1)return;
+          if(!touch.claimPiece(press.pointerId))return;
+          bmEmptyDown=null;bmStartPieceDrag(press,pick);
+        },320);
+      }
     }else{
       var tappedId=pick?.item?.id??null;
       camStartRotate(e,true,function(){
@@ -8211,10 +8283,14 @@ container.addEventListener('pointerdown',function(e){
     }
     return;
   }
+  bmStartPieceDrag(e,pick);
+},true);
+function bmStartPieceDrag(e,pick){
    /* this finger drags the piece, not the camera */
   e.preventDefault();
   if(e.pointerType==='mouse'||e.pointerType==='pen')e.stopPropagation();
   var item=pick.item;
+  bmClearRoute();
   bmSelectedId=item.id;bmSelCollapsed=false;bmCatSetOpen(false);
   bmSyncSelection();bmRenderSel();
   var floor=bmFloorPoint(e);
@@ -8232,7 +8308,7 @@ container.addEventListener('pointerdown',function(e){
     startOverlap:bmGroupOverlapCount(item,carried0),
     lastGood:{x:item.x,z:item.z,w:item.w,d:item.d,
       carried:carried0.map(function(c){return{x:c.item.x,z:c.item.z};})}};
-},true);
+}
 window.addEventListener('pointermove',function(e){
   if(bmEmptyDown&&bmEmptyDown[3]===e.pointerId&&
       Math.hypot(e.clientX-bmEmptyDown[0],e.clientY-bmEmptyDown[1])>6)bmEmptyDown=null;
@@ -8276,7 +8352,7 @@ window.addEventListener('pointermove',function(e){
   if(!bmOpen||!bmDrag||e.pointerId!==bmDrag.pointerId)return;
   if(!bmDrag.handle&&!bmDrag.moved){
     var jx=e.clientX-bmDrag.px,jy=e.clientY-bmDrag.py;
-    if(jx*jx+jy*jy< (isCoarse?100:0))return; /* finger jitter dead-zone */
+    if(jx*jx+jy*jy< (isCoarse?100:16))return; /* finger jitter dead-zone */
     bmDrag.moved=true;
     document.body.classList.add('bm-dragging');
   }
@@ -8295,8 +8371,10 @@ window.addEventListener('pointermove',function(e){
       bmDrag.carried.forEach(function(c){
         c.item.x=c.x+dx;c.item.z=c.z+dz;bmClampCentre(c.item);
       });
-      return bmGroupOverlapCount(item,bmDrag.carried)<=bmDrag.startOverlap && bmFloorOK(item);
+      return bmGroupOverlapCount(item,bmDrag.carried)<=bmDrag.startOverlap && bmFloorOK(item)
+        && (isGroundKind(item.kind)||bmPlacementReason(item)!=='擋住門口');
     };
+    if(nx===lg.x&&nz===lg.z)return;
     if(tryMove(nx,nz)||tryMove(nx,lg.z)||tryMove(lg.x,nz)){
       lg.x=item.x;lg.z=item.z;
       bmDrag.carried.forEach(function(c,i){
@@ -8343,7 +8421,14 @@ window.addEventListener('pointermove',function(e){
       bmDrag.lastGood.w=item.w;bmDrag.lastGood.d=item.d;
     }
   }
-  bmApplyToScene();
+  if(!bmDrag.handle&&!bmDrag.carried.length&&!isGroundKind(item.kind)
+    &&!BM_FINE[item.kind]&&!BM_DESK_PROP[item.kind]&&item.kind!=='pc_desk'&&item.kind!=='plant'){
+    var base=item.exist?bmRegistry[item.exist]:null;
+    var added=bmAddedGroups[item.id],group=base?base.group:added&&added.group;
+    if(group){group.position.set(item.x,(base?base.baseY:0)+bmItemY(item),item.z);
+      bmSelGroup.position.set(item.x,bmItemY(item),item.z);bmDrag.previewOnly=true;}
+    else bmApplyToScene();
+  }else bmApplyToScene();
   var sizeEl=bmSelEl.querySelector('.bmSize');
   if(sizeEl)sizeEl.textContent=bmSizeText(item);
 });
@@ -8491,7 +8576,7 @@ document.addEventListener('keydown',function(e){
   if(desk&&(key==='w'||key==='a'||key==='s'||key==='d')){
     bmKeysDown[key]=true;camAnim=null;e.preventDefault();return;
   }
-  if(desk&&(e.key==='Tab'||key==='t')){
+  if(desk&&key==='t'){
     bmSetTopDown(!bmTopDown);e.preventDefault();return;
   }
   if(desk&&key==='f'){bmFocusSelected();e.preventDefault();return;}
@@ -8521,7 +8606,7 @@ document.addEventListener('keydown',function(e){
     if(key==='r'){bmGhostRotate(90);e.preventDefault();return;}
     if(desk&&key==='q'){bmGhostRotate(-90);e.preventDefault();return;}
     if((desk&&key==='e')||e.key==='Enter'){
-      bmGhostConfirm();e.preventDefault();return;
+      if(!e.repeat)bmGhostConfirm();e.preventDefault();return;
     }
     if(e.key==='ArrowLeft'){bmGhostNudge(-1,0,fine);e.preventDefault();return;}
     if(e.key==='ArrowRight'){bmGhostNudge(1,0,fine);e.preventDefault();return;}
@@ -8565,6 +8650,7 @@ window.addEventListener('blur',function(){bmKeysDown={};});
 
 /* --- save / revert / reset / enter / exit --- */
 function bmSave(closeAfter){
+  if(bmDrag)bmEndDrag();
   var btn=bmHud.querySelector('#bmSave');
   /* disabled covers taps; this covers the Enter-key path too */
   if(bmSaveState==='saving')return Promise.resolve(false);
@@ -8611,6 +8697,7 @@ function bmSave(closeAfter){
   });
 }
 function bmDone(){
+  if(bmDrag)bmEndDrag();
   /* 退出：唔儲存，還原做上次套用／儲存嘅版本 */
   var snap=JSON.parse(bmSavedSnapshot);
   bmItems=snap;bmSelectedId=null;bmDirty=false;
