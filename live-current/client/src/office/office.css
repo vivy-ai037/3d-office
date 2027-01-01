@@ -1573,3 +1573,40 @@ body.bm-sheet-expanded .bmThumb{height:var(--bmThumbH)}
    portrait wrap order rules for the search row are gone with
    the element). Guard below keeps any stale markup hidden. */
 #bmSearchWrap{display:none!important}
+
+/* Build UX: continuous preview, readable catalogue and stable controls.
+   No category/selection action needs to move the viewport or resize the toolbar. */
+#bmSearchWrap{display:block!important;flex:none;margin:3px 0 6px}
+#bmSearch{box-sizing:border-box;width:100%;min-height:36px;border:1px solid #b08968;
+  background:#fffdf5;border-radius:10px;padding:6px 11px;color:#5b4636;
+  font:inherit;font-size:14px;outline-offset:2px}
+#bmSel button.bmRepeat[aria-pressed="true"]{background:#dcebcf;border-color:#72955e;color:#35562d}
+#bmSel button.bmRepeat{font-size:12px}
+.bmCatCard{height:auto;min-height:calc(var(--bmThumbH) + 40px);flex-shrink:0}
+.bmCname{font-size:12px;line-height:1.25;min-height:2.5em;max-height:2.5em;
+  display:block;white-space:normal;overflow-wrap:anywhere;overflow:hidden}
+@media (pointer:fine) and (min-width:1024px){
+  #bmCatalog{grid-auto-rows:minmax(calc(var(--bmThumbH,88px) + 40px),auto);align-items:start;scroll-snap-type:y proximity}
+  #bmCatalog .bmCatCard{min-height:calc(var(--bmThumbH) + 40px)}
+  #bmSaveLine{flex:0 0 170px;width:170px;max-width:170px}
+  #bmSave{min-width:118px}
+  #bmTopDown{min-width:92px}
+}
+@media (pointer:fine) and (min-width:1280px){
+  .bmBottom{width:280px}
+  #bmCatalogBar{width:280px}
+  .bmCatCard{--bmThumbH:98px}
+  #bmSel{max-width:calc(100vw - 326px)}
+}
+@media (max-width:820px) and (orientation:portrait),(pointer:coarse) and (orientation:portrait){
+  body.bm-sheet-collapsed #bmSearchWrap{display:none!important}
+  #bmCatalogBar{max-height:calc(42dvh - var(--bmCatSafe,6px))}
+  body.bm-sheet-half #bmCatalogWrap{height:124px}
+  body.bm-sheet-expanded #bmCatalogWrap{height:max(0px,calc(42dvh - 118px - var(--bmCatSafe,6px)))}
+  #bmSel button.bmRepeat{min-height:36px}
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  body:not(.bm-sheet-expanded) #bmSearchWrap{display:none!important}
+  #bmSearch{min-height:30px;font-size:13px}
+  #bmCatalogBar{max-height:55dvh}
+}
