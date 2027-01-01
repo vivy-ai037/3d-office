@@ -38,7 +38,13 @@ export interface ActorDef {
 export const ACTOR_DEFS: Record<ActorId, ActorDef> = {
   ceo:{speed:2.7,moving:false,phase:0,sitting:true,atDesk:true,faceYaw:Math.PI,sitY:0.52,waveArm:'ceo',startX:7.6,startZ:-5.05},
   coo:{speed:2.5,moving:false,phase:2.1,sitting:true,atDesk:true,faceYaw:Math.PI,sitY:0.42,waveArm:'coo',startX:-7.5,startZ:-5.25},
-  /* Vivy has no desk of her own yet: deskSpot falls back to any free
-     desk/chair; she starts standing in the courtyard. */
-  vivy:{speed:2.6,moving:false,phase:4.2,sitting:false,atDesk:false,faceYaw:0.15,sitY:0.42,waveArm:'vivy',startX:0.8,startZ:3.4},
+  /* Vivy (CCO) starts standing in the open aisle south of the CCO
+     workstations, a short walk from her CCO隊長 chair. The old start
+     (0.8, 3.4, the former courtyard) is inside the men's toilet in
+     the current scene — walled in, and its 1m door gap is sealed on
+     the 0.5m A* grid, so she could never path out (Leo 2027-01-01
+     「起始位置卡住」). scene.ts charSpawnRescue additionally
+     validates every standing start against the live layout, so a
+     future scene edit cannot strand her again. */
+  vivy:{speed:2.6,moving:false,phase:4.2,sitting:false,atDesk:false,faceYaw:0.15,sitY:0.42,waveArm:'vivy',startX:0,startZ:-10},
 };

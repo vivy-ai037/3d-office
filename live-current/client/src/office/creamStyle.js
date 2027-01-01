@@ -38,10 +38,26 @@ export const CREAM_PALETTE = {
   sage: 0xc9d2b8, apricot: 0xead9c2, ink: 0x5b4636,
 };
 
+// Outdoor grass (Leo 2027-01-01 clarification: 「奶油色係淺色風格
+// 好似動森咁，唔係全黃/奶油白」): the lawn is a light cream GREEN
+// in the Animal Crossing sense — pale, soft, but unmistakably green
+// (green channel dominant), never the grey-sage #c9d2b8 the first
+// cream pass used, which read as cream-white/yellow outdoors. Other
+// cream models keep the palette above; only grass (island lawn +
+// grass floor tiles) uses these. CSS strings: both consumers are
+// canvas textures.
+export const CREAM_GRASS = {
+  base: '#b7e28f',  // pale cream green, the lawn field
+  mid: '#a3d97a',   // checker / triangle shade
+  deep: '#79b657',  // speckle / deepest soft green
+  light: 'rgba(255,249,232,.12)', // cream triangle highlight
+  shade: 'rgba(92,160,74,.14)',   // soft green triangle shade
+};
+
 // Bump when the mapping changes: catalogue thumbnail cache keys and
 // wall-texture processing key off this so no stale-colour thumbnail
 // can survive a palette change.
-export const CREAM_STYLE_VERSION = 'cream-v2';
+export const CREAM_STYLE_VERSION = 'cream-v3';
 
 // Per-kind remap context. Every catalogue kind must appear here
 // (check-cream-style asserts it against catalog.ts BM_KINDS), so a
