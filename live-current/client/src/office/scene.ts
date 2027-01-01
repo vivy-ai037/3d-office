@@ -19,6 +19,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
 import { buildCoastalOfficeFurniture, isCoastalOfficeFurniture } from "./coastalOfficeArt.js";
+import { buildCoastalPantryFurniture, isCoastalPantryFurniture, buildCoastalLamp } from "./coastalPantryArt.js";
 /* CEO/COO/Vivy GLBs embedded in the bundle as gzip+base64
    (Leo 2026-12-30 urgent: blob iframe cannot fetch ./assets).
    Vivy's textures are 1024x1024 JPEG like CEO/COO (owner decision
@@ -4289,7 +4290,7 @@ function bmBuildAdded(item,opts){
   }
   // Phase 4B uses the cached GLB in thumbnails/ghosts when available.
   // Before loading, the matching part descriptor below remains synchronous.
-  if(preview&&isCoastalOfficeFurniture(item.kind)){
+  if(preview&&(isCoastalOfficeFurniture(item.kind)||isCoastalPantryFurniture(item.kind))){
     const model=library.model(item);
     if(model){g.add(model);return g;}
   }
@@ -4528,16 +4529,9 @@ function bmBuildAdded(item,opts){
     /* unified 2x2 tile model + texture style (buildUnifiedFloor) */
     buildUnifiedFloor(g,item);
   }else if(item.kind==='lamp'){
-    cyl(g,0.26,0.3,0.06,0x9a7b5f,0,0.03,0,{});
-    cyl(g,0.03,0.03,1.6,0x9a7b5f,0,0.85,0,{});
-    var shade=cyl(g,0.24,0.36,0.48,0xf6c453,0,1.85,0,{rough:0.85});
-    shade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0xf6d488),
-      roughness:0.85,emissive:0xffbe55,emissiveIntensity:0.7,
-      side:THREE.DoubleSide});
-    var lampBulb=sph(g,0.09,0xfff3d6,0,1.72,0,{cast:false,
-      material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
+    var floorArt=buildCoastalLamp(g,item,{T:THREE,cyl,sph,box});
     if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',itemId:item.id,
-      bulbMat:lampBulb.material,shadeMat:shade.material,
+      bulbMat:floorArt.bulb.material,shadeMat:floorArt.shade.material,
       shadeEmissive:0.95,intensity:20,distance:10,glowScale:1.7});
   }else if(item.kind==='tv'){
     box(g,w*0.7,0.42,d,0x8a6f55,0,0.21,0,{round:0.03,rough:0.7});
@@ -4557,18 +4551,9 @@ function bmBuildAdded(item,opts){
       leg.rotation.x=0.12;
     });
   }else if(item.kind==='fridge'){
-    box(g,w,1.9,d,0xe8eef2,0,0.95,0,{round:0.05,rough:0.35,metal:0.25});
-    box(g,w-0.08,0.03,0.02,0xb9c9d4,0,1.32,d/2+0.01,{cast:false});
-    box(g,0.05,0.5,0.05,0x9a7b5f,w/2-0.14,1.05,d/2+0.05,{metal:0.6,rough:0.35});
-    box(g,0.05,0.34,0.05,0x9a7b5f,w/2-0.14,1.55,d/2+0.05,{metal:0.6,rough:0.35});
-    sph(g,0.06,C.red,-w/4,1.6,d/2+0.03,{cast:false});
-    sph(g,0.06,C.gold,-w/4+0.18,1.45,d/2+0.03,{cast:false});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='counter'){
-    box(g,w,0.95,d,C.wallTeal,0,0.48,0,{round:0.03,rough:0.7});
-    box(g,w+0.08,0.08,d+0.08,C.oak,0,1.0,0,{round:0.02,rough:0.5});
-    box(g,w*0.8,0.6,0.03,0x4e9678,0,0.5,d/2+0.01,{cast:false,rough:0.7});
-    mug(g,-w/4,1.04,0,C.red);mug(g,w/4,1.04,0.08,C.blue);
-    cyl(g,0.14,0.16,0.36,0xb08968,w/2-0.28,1.22,-d/4,{rough:0.4});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='door'){
     /* Double glass meeting door (Leo picked style 2, 2026-12-31):
        aluminium frame posts + lintel stay fixed; two frosted-glass
@@ -4629,20 +4614,7 @@ function bmBuildAdded(item,opts){
     sph(g,0.045,C.gold,-0.09,1.08,d/2+0.05,{metal:0.8,rough:0.3});
     sph(g,0.045,C.gold,0.09,1.08,d/2+0.05,{metal:0.8,rough:0.3});
   }else if(item.kind==='armchair'){
-    /* Leisure armchair: seat cushion top at exactly 0.63m
-       (seats.ts contract), back cushion, padded armrests, wooden
-       legs. Sitter faces local -z; footprint unchanged. */
-    box(g,w,0.42,d,0xf2a65a,0,0.33,0,{round:0.1,rough:0.92});
-    box(g,w,0.88,0.28,0xf2a65a,0,0.9,d/2-0.14,{round:0.1,rough:0.92});
-    var abc=box(g,w-0.5,0.58,0.16,0xf7c489,0,0.98,d/2-0.34,{round:0.07,rough:0.95});
-    abc.rotation.x=0.13;
-    [-1,1].forEach(function(sgn){
-      box(g,0.26,0.4,d,0xe08a3c,sgn*(w/2-0.13),0.7,0,{round:0.09,rough:0.92});
-      box(g,0.28,0.08,d*0.78,0xf7c489,sgn*(w/2-0.13),0.93,-0.04,{round:0.035,rough:0.95});
-      cyl(g,0.032,0.026,0.15,0x8a5a3b,sgn*(w/2-0.16),0.075,-d/2+0.16,{rough:0.6,seg:12});
-      cyl(g,0.032,0.026,0.15,0x8a5a3b,sgn*(w/2-0.16),0.075,d/2-0.16,{rough:0.6,seg:12});
-    });
-    box(g,w-0.56,0.17,d-0.42,0xf7c489,0,0.545,-0.05,{round:0.07,rough:0.95});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='piano'){
     box(g,w,0.62,d*0.72,0x2b2f36,0,0.72,-d*0.1,{round:0.05,rough:0.35});
     box(g,w,0.07,d*0.3,0xffffff,0,0.72,d*0.32,{round:0.02,rough:0.4});
@@ -4854,56 +4826,17 @@ function bmBuildAdded(item,opts){
     [-1,1].forEach(function(sx){
       box(g,0.09,0.62,0.09,0x9a7b5f,sx*(w/2-0.16),0.31,-0.08,{rough:0.6});});
   }else if(item.kind==='coffee_machine'){
-    box(g,w,0.82,d,0x8a6f55,0,0.41,0,{round:0.03,rough:0.7});
-    box(g,w+0.05,0.06,d+0.05,C.oak,0,0.85,0,{round:0.02,rough:0.5});
-    box(g,w*0.72,0.62,d*0.78,0x3b4a5a,0,1.2,-0.04,{round:0.05,rough:0.4,metal:0.4});
-    box(g,w*0.56,0.2,0.04,0xbfe9f7,0,1.38,d*0.36,{cast:false,rough:0.3});
-    cyl(g,0.05,0.05,0.16,0xb9c9d4,-w*0.14,1.02,d*0.3,{metal:0.85,rough:0.25});
-    mug(g,-w*0.14,0.88,d*0.3,C.red);
-    sph(g,0.045,0x5dbb63,w*0.24,1.38,d*0.38,{cast:false});
-    cyl(g,0.09,0.11,0.24,0xfff3d6,w*0.3,1.62,-0.04,{rough:0.6});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='microwave'){
-    box(g,w,0.82,d,0xd8cfc0,0,0.41,0,{round:0.03,rough:0.7});
-    box(g,w+0.05,0.06,d+0.05,C.oak,0,0.85,0,{round:0.02,rough:0.5});
-    box(g,w*0.92,0.56,d*0.9,0xe8eef2,0,1.16,0,{round:0.05,rough:0.35,metal:0.25});
-    box(g,w*0.6,0.4,0.03,0x2b2f36,-w*0.12,1.16,d*0.46,{cast:false,rough:0.3});
-    box(g,w*0.5,0.3,0.02,0x7fd4f2,-w*0.12,1.16,d*0.48,{cast:false,rough:0.25});
-    box(g,w*0.18,0.44,0.03,0xb9c9d4,w*0.34,1.16,d*0.46,{cast:false,rough:0.4});
-    sph(g,0.04,C.red,w*0.34,1.3,d*0.49,{cast:false});
-    sph(g,0.04,0x5dbb63,w*0.34,1.14,d*0.49,{cast:false});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='water_dispenser'){
-    box(g,w,1.02,d,0xe8eef2,0,0.51,0,{round:0.05,rough:0.4});
-    box(g,w*0.8,0.3,0.03,0xb9c9d4,0,0.72,d/2+0.01,{cast:false,rough:0.4});
-    sph(g,0.045,C.red,-w*0.18,0.76,d/2+0.04,{cast:false});
-    sph(g,0.045,0x5da8d8,w*0.18,0.76,d/2+0.04,{cast:false});
-    var wbottle=cyl(g,w*0.36,w*0.4,0.56,0x7fc4e8,0,1.3,0,{rough:0.2,seg:20});
-    wbottle.material=new THREE.MeshStandardMaterial({color:0xcfe0d8,
-      roughness:0.2,transparent:true,opacity:0.8,
-      emissive:0x8fb8a8,emissiveIntensity:0.25});
-    cyl(g,w*0.14,w*0.14,0.1,0x5da8d8,0,1.62,0,{rough:0.4});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='snack_rack'){
-    box(g,w,1.8,0.07,C.walnut,0,0.95,-d/2+0.04,{round:0.02,rough:0.65});
-    var srCols=[0xf6c453,0xef8f6b,0x8fd07a,0x8ec9e8,0xf2b8c6,0xfff3d6];
-    for(var srs=0;srs<4;srs++){
-      var sry=0.32+srs*0.44;
-      box(g,w-0.1,0.05,d-0.06,C.oak,0,sry,0.02,{rough:0.6});
-      var srn=Math.max(3,Math.round(w/0.26));
-      for(var sri=0;sri<srn;sri++)
-        box(g,0.17,0.28,0.12,srCols[(sri+srs)%srCols.length],
-          -w/2+0.2+(w-0.4)*(srn===1?0.5:sri/(srn-1)),sry+0.17,0.04,
-          {round:0.02,rough:0.8});}
-    [-1,1].forEach(function(sx){
-      box(g,0.08,1.85,d,0x9a7b5f,sx*(w/2-0.04),0.93,0,{rough:0.65});});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='pendant_light'){
-    cyl(g,0.018,0.018,1.35,0xb08968,0,3.55,0,{cast:false,rough:0.5});
-    cyl(g,0.09,0.13,0.1,0x5b4636,0,4.18,0,{rough:0.5});
-    var pshade=cyl(g,0.09,0.34,0.36,0x63b18e,0,2.72,0,{rough:0.45,metal:0.25,seg:24});
-    pshade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0x63b18e),
-      roughness:0.45,metalness:0.25,side:THREE.DoubleSide});
-    var pbulb=sph(g,0.1,0xffe2ae,0,2.52,0,{cast:false});
-    pbulb.material=new THREE.MeshBasicMaterial({color:0xffe2ae});
+    var pendantArt=buildCoastalLamp(g,item,{T:THREE,cyl,sph,box});
     if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',itemId:item.id,
-      bulbMat:pbulb.material,shadeMat:pshade.material,shadeEmissive:0.3,
+      bulbMat:pendantArt.bulb.material,shadeMat:pendantArt.shade.material,shadeEmissive:0.3,
       intensity:26,distance:11,glowScale:1.8});
   }else if(item.kind==='sign'){
     [-1,1].forEach(function(sx){

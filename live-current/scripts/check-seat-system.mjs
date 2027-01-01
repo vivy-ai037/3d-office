@@ -7,6 +7,7 @@
 // Run: bun scripts/check-seat-system.mjs
 import { readFileSync } from "node:fs";
 import { stage4bParts } from "../client/src/office/stage4bFurnitureData.js";
+import { stage4cParts } from "../client/src/office/stage4cFurnitureData.js";
 import {
   SEAT_KIND_SPECS, seatSlotCount, seatSlotX, seatOwnerOf,
   seatZoneOwner, canSitOn, isMainWorkstationOf, seatPoseFor,
@@ -97,8 +98,10 @@ const markup = readFileSync(new URL("../client/src/office/markup.ts", import.met
 const css = readFileSync(new URL("../client/src/office/office.css", import.meta.url), "utf8");
 check("chair cushion top 0.54 in GLB fallback builder",
   scene.includes("box(g,0.56,0.17,0.54,fabric,0,0.455,-0.02"));
-check("armchair cushion top 0.63 in builder",
-  scene.includes("box(g,w-0.56,0.17,d-0.42,0xf7c489,0,0.545,-0.05"));
+check("coastal armchair seat top 0.63 in builder",
+  stage4cParts.armchair.seat===SEAT_KIND_SPECS.armchair.seatTop &&
+  stage4cParts.armchair.parts.some(p=>p[0]==="box"&&Math.abs(p[1][1]+p[2][1]/2-.63)<1e-6&&p[1][2]<0) &&
+  scene.includes("buildCoastalPantryFurniture(g,item,{T:THREE,box,sph})"));
 const sofaSpec = stage4bParts.sofa;
 check("coastal sofa cushion top 0.44 and both slots covered",
   sofaSpec.seat === SEAT_KIND_SPECS.sofa.seatTop &&

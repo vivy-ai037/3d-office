@@ -1,7 +1,8 @@
 import { toiletAssets, toiletPayload } from './toiletAsset.js';
 import { stage4Assets } from './stage4FurnitureData.js';
 import { stage4bAssets } from './stage4bFurnitureData.js';
-const bundledAssets=[...toiletAssets,...stage4Assets,...stage4bAssets];
+import { stage4cAssets } from './stage4cFurnitureData.js';
+const bundledAssets=[...toiletAssets,...stage4Assets,...stage4bAssets,...stage4cAssets];
 const bundledIds=new Set(bundledAssets.map(a=>a.id));
 function bundledPayload(asset){
   if(asset.kind==='toilet')return toiletPayload(asset);
@@ -10,6 +11,13 @@ function bundledPayload(asset){
   if(asset.kind==='desk')return import('../../../server/src/assets/furniture/coastal-executive-desk-v1.ts').then(m=>m.payload);
   if(asset.kind==='table')return import('../../../server/src/assets/furniture/coastal-meeting-table-v1.ts').then(m=>m.payload);
   if(asset.kind==='sofa')return import('../../../server/src/assets/furniture/coastal-lounge-sofa-v1.ts').then(m=>m.payload);
+  if(asset.kind==='counter')return import('../../../server/src/assets/furniture/coastal-pantry-counter-v1.ts').then(m=>m.payload);
+  if(asset.kind==='coffee_machine')return import('../../../server/src/assets/furniture/coastal-coffee-station-v1.ts').then(m=>m.payload);
+  if(asset.kind==='microwave')return import('../../../server/src/assets/furniture/coastal-microwave-station-v1.ts').then(m=>m.payload);
+  if(asset.kind==='fridge')return import('../../../server/src/assets/furniture/coastal-retro-fridge-v1.ts').then(m=>m.payload);
+  if(asset.kind==='water_dispenser')return import('../../../server/src/assets/furniture/coastal-water-station-v1.ts').then(m=>m.payload);
+  if(asset.kind==='armchair')return import('../../../server/src/assets/furniture/coastal-lounge-armchair-v1.ts').then(m=>m.payload);
+  if(asset.kind==='snack_rack')return import('../../../server/src/assets/furniture/coastal-snack-rack-v1.ts').then(m=>m.payload);
   return Promise.reject(new Error('Unknown bundled furniture'));
 }
 import { CREAM_KIND_CONTEXT, creamRemapLinearRgb, creamRemapRgb }
@@ -93,7 +101,7 @@ export function assetLibrary(T,api,decode,onChange){
         n.castShadow=true;n.receiveShadow=true
         // The new desk's display is the only screen-colour exception;
         // wood and painted surfaces still use the normal desk palette.
-        const creamContext=(asset.id==='coastal-executive-desk-v1'&&n.material?.name==='CoastalDisplay')?'screen':baseCreamContext
+        const creamContext=((asset.id==='coastal-executive-desk-v1'||asset.id==='coastal-microwave-station-v1')&&n.material?.name==='CoastalDisplay')?'screen':baseCreamContext
         const geo=n.geometry
         if(geo&&!seenGeo.has(geo)){
           seenGeo.add(geo)
