@@ -94,8 +94,8 @@ import { WALL_TEXTURE_DATA } from '../assets/wall-textures-data';
    catalogue thumbnail/ghost colour routes through creamStyle.js;
    furniture GLBs remap in assetLibrary.js. Characters, health
    bars, UI and screen content never pass through it. */
-import { CREAM_STYLE_VERSION, CREAM_WALL_CONTEXT, creamRemapHex,
-  creamRemapRgb, creamRemapCss, creamPatternContrast }
+import { CREAM_STYLE_VERSION, CREAM_WALL_CONTEXT, CREAM_GRASS,
+  creamRemapHex, creamRemapRgb, creamRemapCss, creamPatternContrast }
   from './creamStyle.js';
 import { BEHAVIOUR, pickBehaviour, behaviourDuration,
   pickDeskActivity, departureAllowed, routeJitter } from './behaviour.js';
@@ -581,7 +581,7 @@ function layoutScene(){
 layoutScene();
 
 /* ---------- lights ---------- */
-var hemi=new THREE.HemisphereLight(0xfff6dd,0xc9d2b8,0.95);scene.add(hemi);
+var hemi=new THREE.HemisphereLight(0xfff6dd,0xa9d97e,0.95);scene.add(hemi); /* ground bounce: cream-green lawn */
 var sun=new THREE.DirectionalLight(0xfff3d0,2.2);
 sun.position.set(-10,20,-12);sun.castShadow=true;
 sun.shadow.mapSize.set(1024,1024);
@@ -820,14 +820,16 @@ function islandShape(k){
   shp.closePath();return shp;
 }
 var grassTex=canvasTex(256,256,function(ctx,w,h){
-  ctx.fillStyle='#c9d2b8';ctx.fillRect(0,0,w,h); /* cream style: sage lawn */
+  /* Leo 2027-01-01: 屋外草地係淺奶油綠、動森風 — pale soft green,
+     green-dominant, not cream-white/yellow (CREAM_GRASS) */
+  ctx.fillStyle=CREAM_GRASS.base;ctx.fillRect(0,0,w,h);
   var cell=64;
   for(var gy=0;gy<4;gy++)for(var gx=0;gx<4;gx++){
     var ox=gx*cell,oy=gy*cell;
     ctx.beginPath();ctx.moveTo(ox+32,oy+6);ctx.lineTo(ox+58,oy+58);ctx.lineTo(ox+6,oy+58);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?'rgba(255,249,232,.10)':'rgba(122,139,95,.10)';ctx.fill();
+    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?CREAM_GRASS.light:CREAM_GRASS.shade;ctx.fill();
     ctx.beginPath();ctx.moveTo(ox+32,oy+58);ctx.lineTo(ox+58,oy+6);ctx.lineTo(ox+6,oy+6);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?'rgba(122,139,95,.10)':'rgba(255,249,232,.10)';ctx.fill();
+    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?CREAM_GRASS.shade:CREAM_GRASS.light;ctx.fill();
   }
 });
 grassTex.tex.wrapS=grassTex.tex.wrapT=THREE.RepeatWrapping;
@@ -1205,7 +1207,7 @@ function updateSky(dt,t){
   hemi.intensity=(0.42+0.53*dayF)*(1-cloud*0.22)+nightF*0.05; /* day ~0.95, night floor ~0.47 so GLB characters stay lit */
   hemi.color.setHex(0xfff6dd).lerp(_c2.setHex(0x8fa8d8),nightF*0.85)
     .lerp(_c2.setHex(0xffc9a0),golden*0.4);
-  hemi.groundColor.setHex(0xc9d2b8).lerp(_c2.setHex(0x24382e),nightF*0.85);
+  hemi.groundColor.setHex(0xa9d97e).lerp(_c2.setHex(0x24382e),nightF*0.85);
   fill.intensity=0.22+0.28*dayF*(1-cloud*0.4); /* day 0.5, night floor 0.22 */
 
   /* stars + moon at night, hidden by cloud */
@@ -4269,12 +4271,13 @@ function floorTexture(style){
   var draw=function(ctx,w,h){
     /* cream style palettes: every floor style in the cream family,
        pattern/tone distinction between styles preserved (dark =
-       warm walnut-cream, still darkest; grass = sage; carpet =
+       warm walnut-cream, still darkest; grass = cream green
+       (CREAM_GRASS, Animal-Crossing pale); carpet =
        oat with a sage accent tile; marble = cream terrazzo) */
     var P={oak:['#e8d0a8','#dcbf94','#c9a87c'],dark:['#b08d64','#a5835e','#8a6f55'],
       white:['#fff9e8','#f6ecd9','#e3d3b8'],marble:['#fdf6e9','#f2e6d3','#d9c9a8'],
       tatami:['#e9dfc0','#ded2ac','#a9ba7d'],stone:['#e0d4bc','#d3c4a4','#bfae94'],
-      grass:['#c9d2b8','#b7c4a4','#9aab84'],sand:['#f6e3b8','#eed9a8','#e2c98f'],
+      grass:[CREAM_GRASS.base,CREAM_GRASS.mid,CREAM_GRASS.deep],sand:['#f6e3b8','#eed9a8','#e2c98f'],
       concrete:['#e9dcc4','#ded0b4','#cbbfa8'],carpet:['#f2e6d3','#ead9c2','#d9c9a8'],
       plain:['#f6ecd9','#ead9c2','#d9c9a8']}[style]||['#f6ecd9','#ead9c2','#d9c9a8'];
     ctx.fillStyle=P[0];ctx.fillRect(0,0,w,h);
@@ -7447,6 +7450,84 @@ function charBlockedGrid(colliders,bounds){
     }
   });
   return blocked;
+}
+/* Spawn rescue (Leo 2027-01-01 Vivy「起始位置卡住」): a fixed start
+   point is not validated against the live scene, so a layout edit
+   can strand a standing character inside furniture or in a walled
+   pocket whose door gap is sealed on the 0.5m A* grid (Vivy's old
+   start sat in the men's toilet; every planNext path failed and she
+   idled there forever). On every layout apply/change, a standing,
+   uncommanded character whose reachable area is a pocket (or who
+   is inside a collider) is moved to the nearest clear cell with a
+   genuinely open reachable area. Sitting characters are never
+   moved — a seat inside its chair/desk footprint is legitimate. */
+var CHAR_SPAWN_MIN_CELLS=80; /* 80 x 0.25m2 = 20m2 of open floor */
+function charReachableCount(blocked,bounds,cx,cz,cap){
+  var cols=bounds.cols,rows=bounds.rows;
+  if(cx<0||cz<0||cx>=cols||cz>=rows||blocked[cz*cols+cx])return 0;
+  var seen=new Uint8Array(cols*rows),stack=[cz*cols+cx],n=0;
+  seen[cz*cols+cx]=1;
+  while(stack.length&&n<cap){
+    var cur=stack.pop();n++;
+    var x=cur%cols,z=Math.floor(cur/cols);
+    for(var dz=-1;dz<=1;dz++)for(var dx=-1;dx<=1;dx++){
+      if(!dx&&!dz)continue;
+      var nx=x+dx,nz=z+dz;
+      if(nx<0||nz<0||nx>=cols||nz>=rows)continue;
+      var ni=nz*cols+nx;
+      if(seen[ni]||blocked[ni])continue;
+      if(dx&&dz&&(blocked[z*cols+nx]||blocked[nz*cols+x]))
+        continue; /* same no-corner-cutting rule as A* */
+      seen[ni]=1;stack.push(ni);
+    }
+  }
+  return n;
+}
+function charSpawnRescue(a){
+  if(a.sitting||a.seatAnim)return false;
+  var colliders=bmColliders();
+  var x=a.g.position.x,z=a.g.position.z;
+  var bounds=charGridBounds(colliders,[x,z],[x,z]);
+  var blocked=charBlockedGrid(colliders,bounds);
+  function cellOf(px,pz){
+    return{x:Math.floor((px-bounds.minX)/BM_CELL),
+      z:Math.floor((pz-bounds.minZ)/BM_CELL)};
+  }
+  var inside=colliders.some(function(c){
+    return bmPointInRect(x,z,c,CHAR_R);});
+  var here=cellOf(x,z);
+  if(!inside&&charReachableCount(blocked,bounds,here.x,here.z,
+      CHAR_SPAWN_MIN_CELLS)>=CHAR_SPAWN_MIN_CELLS)
+    return false; /* start is walkable: leave them exactly there */
+  /* nearest clear, open cell to where they stand (deterministic:
+     candidates sorted by distance, then z, then x) */
+  var cands=[];
+  for(var cz=0;cz<bounds.rows;cz++)for(var cx=0;cx<bounds.cols;cx++){
+    if(blocked[cz*bounds.cols+cx])continue;
+    var px=bounds.minX+(cx+0.5)*BM_CELL;
+    var pz=bounds.minZ+(cz+0.5)*BM_CELL;
+    var dist=Math.hypot(px-x,pz-z);
+    if(dist>16)continue;
+    cands.push({cx:cx,cz:cz,x:px,z:pz,dist:dist});
+  }
+  cands.sort(function(p,q){
+    return p.dist-q.dist||p.z-q.z||p.x-q.x;});
+  for(var i=0;i<cands.length;i++){
+    var c=cands[i];
+    if(Math.abs(c.x)>40||c.z>40||c.z<islandZmin(c.x)+0.9)continue;
+    /* clearance beyond the grid cell: not hugging a wall/furniture */
+    var clear=true;
+    for(var j=0;j<colliders.length;j++)
+      if(bmPointInRect(c.x,c.z,colliders[j],CHAR_R+0.2)){
+        clear=false;break;}
+    if(!clear)continue;
+    if(charReachableCount(blocked,bounds,c.cx,c.cz,
+        CHAR_SPAWN_MIN_CELLS)<CHAR_SPAWN_MIN_CELLS)continue;
+    a.g.position.x=c.x;a.g.position.z=c.z;
+    a.queue=[];a.plan=null;a.using=null;a.doorStepAside=null;
+    return true;
+  }
+  return false; /* nowhere open within 16m: leave, never teleport blind */
 }
 function charLegPath(from,to,blockedBase,bounds,routeSeed){
   var cols=bounds.cols,rows=bounds.rows;
@@ -11197,6 +11278,12 @@ function resetActorSeat(who){
 function charLayoutChanged(immediate){
   ['ceo','coo','vivy'].forEach(function(who){
     var a=actorOf(who);
+    /* stranded start / layout landed on them: rescue to open floor
+       before any planning, then replan fresh next tick */
+    if(!modeOf(who)&&charSpawnRescue(a)){
+      resetActorSeat(who);
+      return;
+    }
     charCollidePush(a);
     var arrive=charArrives[who];
     if(modeOf(who)){

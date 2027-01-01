@@ -198,7 +198,7 @@ const actorRows = [...actors.matchAll(
 const EXPECTED_ACTORS = [
   "ceo|2.7|false|0|true|true|Math.PI|0.52|ceo|7.6|-5.05",
   "coo|2.5|false|2.1|true|true|Math.PI|0.42|coo|-7.5|-5.25",
-  "vivy|2.6|false|4.2|false|false|0.15|0.42|vivy|0.8|3.4",
+  "vivy|2.6|false|4.2|false|false|0.15|0.42|vivy|0|-10",
 ];
 if (JSON.stringify(actorRows) !== JSON.stringify(EXPECTED_ACTORS)) {
   failed = true;
