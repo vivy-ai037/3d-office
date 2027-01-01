@@ -2,19 +2,16 @@
 // sharp installed in an authoring environment (no runtime dependency).
 import * as T from 'three'
 import { createRequire } from 'node:module'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { writeFileSync, mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { WALL_STYLES } from '../client/src/office/wallSystem.js'
 import { FLOOR_STYLES } from '../client/src/office/floorSystem.js'
-import { CREAM_WALL_CONTEXT, creamRemapRgb, creamPatternContrast } from '../client/src/office/creamStyle.js'
-import { drawFloorPattern } from '../client/src/office/floorPatterns.js'
-const require=createRequire(import.meta.url),sharp=require('sharp'),{createCanvas}=require('@napi-rs/canvas')
-const source=readFileSync(new URL('../client/src/assets/wall-textures-data.ts',import.meta.url),'utf8')
-const wallUris=Object.fromEntries([...source.matchAll(/"([^"]+)":\s*"data:image\/jpeg;base64,([^"]+)"/g)].map(m=>[m[1],m[2]]))
+import { renderStructureTexture } from './structure-texture-art.mjs'
+const require=createRequire(import.meta.url),sharp=require('sharp')
 const dir=new URL('../assets/stage4e/',import.meta.url)
 mkdirSync(dir,{recursive:true})
 const bundle={}
-function glb(family,style,def,image,w,h){
+function glb(family,style,def,image,w,h,mimeType){
   const wall=family==='wall',size=wall?[2,2.5,.1]:[2,.05,2]
   const geo=new T.BoxGeometry(...size)
   const uv=geo.attributes.uv.clone()
@@ -44,7 +41,7 @@ function glb(family,style,def,image,w,h){
   const j={asset:{version:'2.0',generator:'3D Office modular structure'},scene:0,scenes:[{nodes:[0]}],
     nodes:[{mesh:0,name:id,translation:[0,size[1]/2,0]}],
     meshes:[{name:id,primitives:[{attributes:{POSITION:position,NORMAL:normal,TEXCOORD_0:texcoord},indices,material:0}]}],
-    materials:[material],textures:[{source:0,sampler:0}],images:[{bufferView:imageView,mimeType:'image/jpeg',extras:{width:w,height:h}}],
+    materials:[material],textures:[{source:0,sampler:0}],images:[{bufferView:imageView,mimeType,extras:{width:w,height:h}}],
     samplers:[{magFilter:9729,minFilter:9987,wrapS:wall?33071:10497,wrapT:wall?33071:10497}],
     accessors,bufferViews:views,buffers:[{byteLength:offset}],extras:{family,style,size}}
   let js=Buffer.from(JSON.stringify(j));js=Buffer.concat([js,Buffer.alloc((4-js.length%4)%4,32)])
@@ -55,26 +52,12 @@ function glb(family,style,def,image,w,h){
 }
 for(const [family,defs] of [['wall',WALL_STYLES],['floor',FLOOR_STYLES]]){
   for(const [style,def] of Object.entries(defs)){
-    const wall=family==='wall',w=wall?512:256,h=wall?640:256
-    let raw
-    if(wall){
-      raw=await sharp(Buffer.from(wallUris[def.texture],'base64')).removeAlpha().raw().toBuffer()
-      const context=CREAM_WALL_CONTEXT[style]||'wall',sum=[0,0,0]
-      for(let i=0;i<raw.length;i+=3){
-        const rgb=creamRemapRgb(raw[i]/255,raw[i+1]/255,raw[i+2]/255,{context})
-        for(let c=0;c<3;c++){raw[i+c]=Math.round(rgb[c]*255);sum[c]+=rgb[c]}
-      }
-      const mean=sum.map(v=>v/(w*h))
-      for(let i=0;i<raw.length;i+=3){
-        const rgb=creamPatternContrast([raw[i]/255,raw[i+1]/255,raw[i+2]/255],mean,context)
-        for(let c=0;c<3;c++)raw[i+c]=Math.round(rgb[c]*255)
-      }
-    }else{
-      const cv=createCanvas(w,h);drawFloorPattern(style,cv.getContext('2d'),w,h)
-      raw=await sharp(cv.toBuffer('image/png')).removeAlpha().raw().toBuffer()
-    }
-    const image=await sharp(raw,{raw:{width:w,height:h,channels:3}}).jpeg({quality:91,chromaSubsampling:'4:4:4'}).toBuffer()
-    const bytes=glb(family,style,def,image,w,h),id=family+'-'+style
+    const wall=family==='wall',w=512,h=wall?640:512
+    const art=renderStructureTexture(family,style,w,h)
+    const encoder=sharp(art.data,{raw:{width:w,height:h,channels:art.channels}})
+    const image=art.alpha?await encoder.png({compressionLevel:9,palette:true,quality:96}).toBuffer():
+      await encoder.jpeg({quality:88,chromaSubsampling:'4:4:4'}).toBuffer()
+    const bytes=glb(family,style,def,image,w,h,art.alpha?'image/png':'image/jpeg'),id=family+'-'+style
     writeFileSync(new URL(id+'.glb',dir),bytes)
     bundle[id]=bytes.toString('base64')
     console.log(id,bytes.length,createHash('sha256').update(bytes).digest('hex').slice(0,12))

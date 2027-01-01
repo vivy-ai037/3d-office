@@ -4114,6 +4114,7 @@ function wallTexture(style){
     var img=new Image();
     img.onload=function(){
       var cx=cv.getContext('2d',{willReadFrequently:true});
+      if(glb?.uri.startsWith('data:image/png;'))cx.clearRect(0,0,WALL_TEX_W,WALL_TEX_H);
       cx.drawImage(img,0,0,WALL_TEX_W,WALL_TEX_H);
       if(!glb)try{
         var id=cx.getImageData(0,0,WALL_TEX_W,WALL_TEX_H),px=id.data;
@@ -4177,6 +4178,7 @@ function wallMaterial(style,uv){
       /* mint_glass opacity 0.68 (was 0.55): at 0.55 over cream
          floors/walls the glass frame pattern washed out */
       transparent:!!def.transparent,opacity:asset?.opacity??(def.transparent?0.68:1),
+      depthWrite:!def.transparent,
       side:THREE.DoubleSide});
     finishes.apply(wallMatCache[key],def.transparent?'glass':'wall',style);
   }
@@ -4192,7 +4194,7 @@ function buildUnifiedWall(g,item){
   wallPanels(item).forEach(function(pn){
     var mesh=structures.mesh('wall',style,pn.w,pn.h,0.1,wallMaterial(style,pn.uv));
     mesh.position.set(pn.x+pn.w/2,pn.y+pn.h/2,0);
-    mesh.castShadow=true;mesh.receiveShadow=true;g.add(mesh);
+    mesh.castShadow=!WALL_STYLES[style].transparent;mesh.receiveShadow=true;g.add(mesh);
   });
   /* Leo 2027-01-01: no end posts — flat panel only
      (2.0x2.5x0.1m inside the unchanged 2.0x0.5m footprint,
@@ -4221,7 +4223,7 @@ var floorTexCache={},floorMatCache={};
 function floorTexture(style){
   if(floorTexCache[style])return floorTexCache[style];
   var draw=function(ctx,w,h){drawFloorPattern(style,ctx,w,h);};
-  var made=canvasTex(256,256,draw);
+  var made=canvasTex(512,512,draw);
   made.tex.wrapS=made.tex.wrapT=THREE.RepeatWrapping;
   floorTexCache[style]=made.tex;
   var asset=structures.get('floor',style);
@@ -4229,7 +4231,7 @@ function floorTexture(style){
     var img=new Image();
     img.onload=function(){
       // Keep the fixed-size canvas shared by all UV clones.
-      made.ctx.drawImage(img,0,0,256,256);made.tex.needsUpdate=true;
+      made.ctx.drawImage(img,0,0,512,512);made.tex.needsUpdate=true;
       Object.keys(floorMatCache).forEach(function(k){
         if(k.indexOf(style+'|')===0)floorMatCache[k].map.needsUpdate=true;
       });
@@ -4265,7 +4267,7 @@ function buildUnifiedFloor(g,item){
 window.__officeWallFloorDebug=function(){
   return{...structures.stats(),wallStyles:Object.keys(WALL_STYLES),
     floorStyles:Object.keys(FLOOR_STYLES),
-    floorGroups:groupFloorTiles(bmItems).map(function(gr){
+    floorGroups:groupFloorTiles(bmItems.filter(function(i){return bmIsFloorKind(i.kind)&&!i.hidden;})).map(function(gr){
       return{style:gr.style,count:gr.count};}),
     walls:bmItems.filter(function(i){return isWallKind(i.kind)&&!i.hidden;}).length,
     floors:bmItems.filter(function(i){return bmIsFloorKind(i.kind)&&!i.hidden;}).length};

@@ -1,5 +1,6 @@
 # Phase 4E — GLB structural modules
 
+> Texture artwork and floor resolution were subsequently updated in [Phase 4F](STAGE4F-TEXTURE-HANDOVER.md). The structural contract below still applies.
 All 7 build-catalogue wall styles and 11 floor styles now use self-contained GLB bases. Existing style IDs, footprint, item IDs, layout and interaction data are unchanged. No seed, database, API, server asset registry or character changes.
 
 ![All eighteen actual GLB models, rendered with Three.js r160](assets/stage4e/preview.jpg)
