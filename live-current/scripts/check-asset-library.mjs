@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {readFileSync,existsSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {gunzipSync} from 'node:zlib'
 import {assetFits,assetLibrary} from '../client/src/office/assetLibrary.js'
@@ -7,10 +7,13 @@ import {floorBatches} from '../client/src/office/floorBatches.js'
 const T=await import(process.argv[2]||'three')
 const C=JSON.parse(readFileSync(new URL('../server/src/assets/furniture.ts',import.meta.url),'utf8').match(/furnitureCatalog = (.*?) as const;/)[1])
 for(const a of C){
- const buf=readFileSync(new URL('../client/src/assets/furniture/'+a.id+'.glb',import.meta.url))
- assert.equal(createHash('sha256').update(buf).digest('hex'),a.sha256)
  const payload=JSON.parse(readFileSync(new URL('../server/src/assets/furniture/'+a.id+'.ts',import.meta.url),'utf8').match(/payload = (.*);/)[1])
- assert.deepEqual(gunzipSync(Buffer.from(payload.chunk,'base64')),buf)
+ const buf=gunzipSync(Buffer.from(payload.chunk,'base64'))
+ assert.equal(buf.length,a.bytes)
+ assert.equal(payload.bytes,a.bytes)
+ assert.equal(createHash('sha256').update(buf).digest('hex'),a.sha256)
+ const sourceFile=new URL('../client/src/assets/furniture/'+a.id+'.glb',import.meta.url)
+ if(existsSync(sourceFile))assert.deepEqual(readFileSync(sourceFile),buf)
  const j=JSON.parse(buf.subarray(20,20+buf.readUInt32LE(12)))
  // Colour comes from baseColorFactor or COLOR_0 vertex colours
  // (desk-nook props); a material with neither would render plain.
@@ -50,7 +53,7 @@ const library=assetLibrary({...T,GLTFLoader:Loader},{listOfficeAssets:async()=>(
 const chair={kind:'sofa',w:2.5,d:1,label:'梳化',hidden:false}
 assert.equal(library.model(chair),null)
 library.refresh([chair,chair]) // always:true — no toggle to enable
-await new Promise(r=>{const t=setInterval(()=>{if(requests>=1){clearInterval(t);r()}},10);setTimeout(()=>{clearInterval(t);r()},3000)})
+for(let attempt=0;attempt<300&&!library.stats().cached;attempt++)await new Promise(r=>setTimeout(r,10))
 const first=library.model(chair),second=library.model(chair)
 assert(first&&second);assert.notEqual(first,second)
 assert.equal(first.children[0].geometry,second.children[0].geometry)

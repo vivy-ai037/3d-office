@@ -1,6 +1,14 @@
 """Generate original compact GLBs with metre units and PBR material colours."""
-import json, struct, pathlib, gzip, base64, math, hashlib
-root=pathlib.Path(__file__).resolve().parents[1]
+import json, struct, pathlib, gzip, base64, math, hashlib, argparse
+parser=argparse.ArgumentParser(description="Historical R3 furniture generator (isolated output only).")
+parser.add_argument("--output",required=True,help="New empty output directory outside the repository")
+root=pathlib.Path(parser.parse_args().output).resolve()
+repo=pathlib.Path(__file__).resolve().parents[1]
+if root == repo or repo in root.parents or root in repo.parents:
+    parser.error("Choose a new directory outside the live repository")
+if root.exists() and any(root.iterdir()):
+    parser.error("Output directory must be empty")
+
 out=root/'client/src/assets/furniture'
 server=root/'server/src/assets/furniture'
 out.mkdir(parents=True,exist_ok=True);server.mkdir(parents=True,exist_ok=True)

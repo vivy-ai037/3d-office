@@ -63,7 +63,11 @@ export function touchCamera(T, canvas, camera, controls, interrupt) {
   function end(e){
     if(points.delete(e.pointerId))mode=points.size?'hold':null
   }
-  return {start,move,end,reset,get mode(){return mode},get moved(){return moved}}
+  function claimPiece(id){
+    if(points.size!==1||!points.has(id)||mode!=='single'||moved)return false
+    mode='piece';return true
+  }
+  return {start,move,end,reset,claimPiece,get mode(){return mode},get moved(){return moved}}
 }
 
 // Ground layers cover the indoor floor: floor tiles, the big
@@ -103,7 +107,8 @@ export function pointerRoute(o) {
     if(pointerType==='touch')return ghostHit?'ghost-drag':'rotate'
     return 'ghost-pending'
   }
-  return editDrag(pick,selected,isGroundKind,alt)?'piece'
+  return (editDrag(pick,selected,isGroundKind,alt)
+    || (pointerType!=='touch' && pick?.item && !isFloorPickItem(pick.item)))?'piece'
     :(pointerType==='touch'?'rotate':'rotate-pending')
 }
 

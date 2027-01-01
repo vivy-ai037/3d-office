@@ -56,12 +56,12 @@ for(const a of ASSETS){
     &&entry.always===true&&entry.instanced===false
     &&entry.w===a.w&&entry.d===a.d&&entry.bytes===a.bytes&&entry.sha256===a.sha256,
     `asset catalogue ${a.id} (${a.variant}, always clone, bytes/sha exact)`)
-  const buf=readFileSync(new URL('../client/src/assets/furniture/'+a.id+'.glb',import.meta.url))
-  ok(buf.length===a.bytes&&createHash('sha256').update(buf).digest('hex')===a.sha256,
-    `${a.id} file bytes/sha256 match`)
   const payload=JSON.parse(read('server/src/assets/furniture/'+a.id+'.ts').match(/payload = (.*);/)[1])
-  ok(payload.bytes===a.bytes&&gunzipSync(Buffer.from(payload.chunk,'base64')).equals(buf),
-    `${a.id} Actions payload decodes byte-identical`)
+  const buf=gunzipSync(Buffer.from(payload.chunk,'base64'))
+  ok(buf.length===a.bytes&&payload.bytes===a.bytes&&createHash('sha256').update(buf).digest('hex')===a.sha256,
+    `${a.id} Actions payload bytes/sha256 match`)
+  const source=new URL('../client/src/assets/furniture/'+a.id+'.glb',import.meta.url)
+  if(existsSync(source))ok(readFileSync(source).equals(buf),`${a.id} source matches`)
   const j=JSON.parse(buf.subarray(20,20+buf.readUInt32LE(12)))
   const prim=j.meshes[0].primitives[0]
   ok(j.meshes.length===1&&Object.keys(prim.attributes).sort().join()==='COLOR_0,NORMAL,POSITION'
@@ -113,7 +113,8 @@ const items=[{id:'c1',kind:'chair',w:1,d:1,label:'CEO主椅',hidden:false},
              {id:'c2',kind:'chair',w:1,d:1,label:'會議椅',hidden:false},
              {id:'w1',kind:'workstation',w:2,d:1,label:'工位',hidden:false}]
 library.refresh(items) // no toggle: always assets still load
-await new Promise(r=>{const t=setInterval(()=>{if(requests.length>=3){clearInterval(t);r()}},10);setTimeout(()=>{clearInterval(t);r()},3000)})
+for(let attempt=0;attempt<300&&library.stats().cached<3;attempt++)await new Promise(r=>setTimeout(r,10))
+ok(library.stats().cached===3,'all three asynchronous GLBs parsed and cached')
 ok(requests.sort().join()==='office-chair-black,office-chair-teal,workstation-desk-5',
   'teal+black chair and workstation auto-load once each without toggle')
 ok(library.key(items[0])==='office-chair-teal'&&library.key(items[1])==='office-chair-black'

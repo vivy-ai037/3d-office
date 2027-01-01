@@ -1,3 +1,4 @@
+import { toiletAssets, toiletPayload } from './toiletAsset.js';
 import { CREAM_KIND_CONTEXT, creamRemapLinearRgb, creamRemapRgb }
   from './creamStyle.js';
 
@@ -25,7 +26,7 @@ export function assetFits(asset,item,variant){
     (!asset.variant || !variant || asset.variant===variant)
 }
 export function assetLibrary(T,api,decode,onChange){
-  let generation=0, catalogue=[], revision=0
+  let generation=0, catalogue=[...toiletAssets], revision=0, catalogueRequest=null, catalogueReady=false
   let variant='standard'
   try{variant=localStorage.getItem('office.assetVariant')==='lite'?'lite':'standard'}catch{}
   const cache=new Map(),pending=new Map(),failed=new Set()
@@ -33,7 +34,11 @@ export function assetLibrary(T,api,decode,onChange){
     if(cache.has(asset.id))return cache.get(asset.id)
     if(pending.has(asset.id))return pending.get(asset.id)
     const task=(async()=>{
-      const payload=await api.getOfficeAsset({id:asset.id})
+      // Local builds lazy-load the exact authored bytes. Muse hosts that
+      // cannot fetch a split chunk retain the existing Actions transport.
+      const payload=asset.kind==='toilet'
+        ? await toiletPayload(asset).catch(()=>api.getOfficeAsset({id:asset.id}))
+        : await api.getOfficeAsset({id:asset.id})
       const buffer=await decode(asset.id,payload,[payload.chunk],true)
       if(buffer.byteLength!==asset.bytes)throw Error('模型長度不符')
       if(globalThis.crypto?.subtle){
@@ -56,6 +61,9 @@ export function assetLibrary(T,api,decode,onChange){
         Math.abs(bounds.min.y)>.03)
         throw Error('模型尺寸超出家具範圍')
       if(wallSign)g.scene.position.y=1.35
+      // Authored sofa faces +Z; all seat anchors use front -Z.
+      // Correct the asset once, without altering the saved placement.
+      if(asset.kind==='sofa')g.scene.rotation.y+=Math.PI
       // Cream style (Leo 2027-01-01): remap authored colours into
       // the cream family at load, once, on the cached scene — every
       // clone and the InstancedMesh batch share the remapped
@@ -73,6 +81,7 @@ export function assetLibrary(T,api,decode,onChange){
         const geo=n.geometry
         if(geo&&!seenGeo.has(geo)){
           seenGeo.add(geo)
+          geo.userData.officeShared=true // cached GLB meshes must survive thumbnail disposal
           const col=geo.attributes?.color
           if(col){
             for(let i=0;i<col.count;i++){
@@ -124,9 +133,9 @@ export function assetLibrary(T,api,decode,onChange){
           }
           // Material colour is linear working-space in three.js;
           // white (vertex-colour GLBs) remaps to cream-white tint
-          // only when there is no vertex colour carrying the look,
+          // only when there is no base map or vertex colour carrying the look,
           // otherwise it must stay white or it would double-tint.
-          if(m.color&&!geo?.attributes?.color){
+          if(m.color&&!m.map&&!geo?.attributes?.color){
             const [r,g2,b]=creamRemapLinearRgb(
               m.color.r,m.color.g,m.color.b,{context:creamContext})
             m.color.setRGB(r,g2,b)
@@ -147,12 +156,18 @@ export function assetLibrary(T,api,decode,onChange){
     return a&&a.always?a:null
   }
   async function ensureCatalogue(){
-    if(!catalogue.length)catalogue=(await api.listOfficeAssets({})).assets
+    if(catalogueReady)return
+    if(!catalogueRequest)catalogueRequest=api.listOfficeAssets({}).then(r=>{
+      catalogue=[...r.assets.filter(a=>a.kind!=='toilet'),...toiletAssets]
+      catalogueReady=true
+    }).catch(e=>console.warn('[office assets] catalogue unavailable; bundled toilet remains available',e))
+      .finally(()=>{catalogueRequest=null})
+    await catalogueRequest
   }
   async function loadNeeded(items,token){
     const needed=catalogue.filter(a=>a.always&&
       items.some(i=>!i.hidden&&assetFits(a,i,variant)))
-    const results=await Promise.allSettled(needed.map(a=>load(a).catch(e=>{failed.add(a.id);throw e})))
+    const results=await Promise.allSettled(needed.map(a=>load(a).catch(e=>{failed.add(a.id);console.error('[office assets]',a.id,e);throw e})))
     if(token!==generation)return {cancelled:true}
     revision++;onChange()
     return {loaded:results.filter(r=>r.status==='fulfilled').length,failed:results.filter(r=>r.status==='rejected').length}
@@ -200,17 +215,22 @@ export function assetLibrary(T,api,decode,onChange){
     // Called after layout changes so new matching kinds load on demand.
     refresh(items){
       const start=async()=>{
-        try{await ensureCatalogue()}catch{return}
-        for(const a of catalogue){
+        // Start the bundled toilet immediately, even if the backend is stale/offline.
+        schedule(toiletAssets)
+        await ensureCatalogue()
+        schedule(catalogue)
+      }
+      function schedule(entries){
+        for(const a of entries){
           if(!a.always)continue
           if(cache.has(a.id)||pending.has(a.id)||!items.some(i=>!i.hidden&&assetFits(a,i,variant)))continue
           // Retry only on another explicit variant switch after a failure.
           if(failed.has(a.id))continue
-          load(a).then(()=>{revision++;onChange()}).catch(()=>failed.add(a.id))
+          load(a).then(()=>{revision++;onChange()}).catch(e=>{failed.add(a.id);console.error('[office assets]',a.id,e)})
         }
       }
       start()
     },
-    stats(){return {variant,revision,catalogue:catalogue.length,cached:cache.size,pending:pending.size}}
+    stats(){return {variant,revision,catalogue:catalogue.length,cached:cache.size,pending:pending.size,failed:[...failed]}}
   }
 }

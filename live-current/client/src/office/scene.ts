@@ -45,7 +45,7 @@ import {
   seatOwnerOf, seatZoneOwner, canSitOn, seatZoneName, seatScore, seatPoseFor,
   seatFacesAway, seatVisualYaw, seatServeTarget,
   playerSeatOwner, assignSeatOwner, isOwnershipKind, seatOwnerLabel,
-  seatLiftFor, seatForwardFor
+  seatLiftFor, seatForwardFor, CHAR_SEAT_CALIBRATION
 } from "./seats";
 import {
   FI_PEOPLE, classifyInteraction, interactionEligibility,
@@ -78,6 +78,7 @@ import { floorBatches } from './floorBatches.js';
 import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
   from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
+import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './humanoidRig.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
    to an existing wall, wall geometry digs the hole, leaf animates
    independently. Pure logic in doorAttach.js + wallSystem.js. */
@@ -1411,7 +1412,7 @@ document.addEventListener('visibilitychange',function(){
    SW corner stepped back. Gross floor area ~837 m2. */
 var office=new THREE.Group();scene.add(office);
 const instanceFloors=floorBatches(THREE,office,bmIsFloorKind);
-const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>bmApplyToScene());
+const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>{bmApplyToScene();bmRefreshToiletPreviews();});
 let batchingEnabled=true;
 try{batchingEnabled=localStorage.getItem('office.batchFloors')!=='off'}catch{}
 var FW=PLATE_W,FD=PLATE_D,WH=4.2; /* overall plate w/d (m), slab-to-slab height */
@@ -2841,15 +2842,8 @@ var liveState={ceoQuota:null,cooQuota:null,vivyQuota:null,
 var myTabId='tab-'+Math.random().toString(36).slice(2,10);
 var myRole='訪客';
 var peers={};peers[myTabId]={role:myRole,at:Date.now(),self:true};
-var bc=null;
-bc=null; /* server-backed: no BroadcastChannel, realtime push via React */
 
 function el(id){return document.getElementById(id);}
-function fmtClock(ts){
-  if(!ts)return '—';
-  var d=new Date(ts);
-  return pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
-}
 function fmtAge(ts){
   if(!ts)return '未更新過';
   var s=Math.max(0,Math.round((Date.now()-ts)/1000));
@@ -3038,41 +3032,6 @@ function updateStatusDots(){
 function sendPresence(){
   if(window.__officePresence)window.__officePresence(myRole);
 }
-if(bc){
-  bc.onmessage=function(ev){
-    var m=ev.data||{};
-    if(!m.from||m.from===myTabId)return;
-    if(m.type==='presence'){
-      peers[m.from]={role:String(m.role||'訪客'),at:Date.now()};
-      renderPresence();
-    }else if(m.type==='hello'){
-      peers[m.from]={role:String(m.role||'訪客'),at:Date.now()};
-      sendPresence();
-      if(liveState.localTs>0){
-        try{bc.postMessage({type:'state',reason:'hello-reply',from:myTabId,
-          ts:liveState.localTs,ceoQuota:liveState.ceoQuota,cooQuota:liveState.cooQuota,
-          ceoWorking:liveState.ceoWorking,cooWorking:liveState.cooWorking,tasks:tasks});}catch(e){}
-      }
-      renderPresence();
-    }else if(m.type==='bye'){
-      delete peers[m.from];renderPresence();
-    }else if(m.type==='state'){
-      if(m.ts&&m.ts<liveState.localTs)return; /* local edit is newer */
-      applyQuota('ceo',m.ceoQuota);applyQuota('coo',m.cooQuota);
-      if(m.ceoWorking!==undefined)applyWorking('ceo',m.ceoWorking);
-      if(m.cooWorking!==undefined)applyWorking('coo',m.cooWorking);
-      var rt=cleanTasks(m.tasks);
-      if(rt){tasks=rt;if(typeof renderTasks==='function')renderTasks();}
-      liveState.source='同一部機其他分頁';
-      liveState.dataAt=m.ts||Date.now();
-      renderSyncLine();
-    }
-  };
-  try{bc.postMessage({type:'hello',from:myTabId,role:myRole,ts:Date.now()});}catch(e){}
-}
-window.addEventListener('beforeunload',function(){
-  if(bc){try{bc.postMessage({type:'bye',from:myTabId});}catch(e){}}
-});
 document.addEventListener('visibilitychange',function(){
   if(!document.hidden){syncStatusJson();sendPresence();}
 });
@@ -3831,10 +3790,6 @@ window.__officeECS=function(){
    scripts/check-catalog-consistency.mjs fails if the lists drift. */
 /* BM_KINDS / BM_NONSOLID / BM_FLOOR_KIND: data in catalog.ts */
 function bmIsFloorKind(k){return !!BM_FLOOR_KIND[k];}
-/* Ground for pointer routing: floor tiles + room plate + rug.
-   Dragging ground rotates the camera (Alt+drag moves it); see
-   isGroundKind/pointerRoute in camera.js. */
-function bmIsGroundKind(k){return isGroundKind(k);}
 /* A grass tile is outdoor ground, not an indoor floor: indoor pieces
    may not stand on it (they still need a real floor / room / plate). */
 function bmIsSupportFloor(o){
@@ -4349,7 +4304,15 @@ window.__officeWallFloorDebug=function(){
 function bmBuildAdded(item,opts){
   var preview=!!(opts&&opts.preview);
   var g=new THREE.Group(),w=item.w,d=item.d;
-  // Shared GLB geometry is never given to thumbnail/ghost disposal.
+  // Toilet previews use the cached authored GLB (shared geometry is marked
+  // officeShared). Until its asynchronous load completes, show the matching
+  // lightweight silhouette below so build placement never blocks.
+  if(preview&&item.kind==='toilet'){
+    const model=library.model(item);
+    if(model){g.add(model);return g;}
+    library.refresh([item]);
+  }
+  // Other previews retain their lightweight procedural models.
   if(!preview){
     /* desk-nook props render through the InstancedMesh batch
        (bmSyncPropBatches); the per-item group stays empty so
@@ -4555,10 +4518,10 @@ function bmBuildAdded(item,opts){
        2026-12-31 入Live PR14): cream蓬鬆 frame, mint cushions,
        light-wood arm tops, authored 1.600x0.720x0.820m bottom
        pivot x/z centred inside the locked 2.5x1 footprint.
-       Seat slots/anchors unchanged (seats.ts); sitter faces
+       Cushion top 0.44m (actual GLB surface); sitter faces
        local -z, backrest at local +z. */
     box(g,1.44,0.1,0.7,0xebbf8b,0,0.05,0,{round:0.03,rough:0.7});
-    box(g,1.6,0.34,0.82,0xf2e5cc,0,0.27,0,{round:0.1,rough:0.95});
+    box(g,1.6,0.28,0.82,0xf2e5cc,0,0.20,0,{round:0.1,rough:0.95});
     box(g,1.6,0.42,0.24,0xf2e5cc,0,0.51,0.29,{round:0.1,rough:0.95});
     [-1,1].forEach(function(sgn){
       box(g,0.26,0.3,0.82,0xf2e5cc,sgn*0.67,0.5,0,{round:0.1,rough:0.95});
@@ -4567,7 +4530,7 @@ function bmBuildAdded(item,opts){
     var nC=seatSlotCount(item);
     for(var ci=0;ci<nC;ci++){
       var cx2=(ci-(nC-1)/2)*0.52;
-      box(g,0.5,0.16,0.52,0x9fcab7,cx2,0.46,-0.08,{round:0.08,rough:0.95});
+      box(g,0.5,0.10,0.52,0x9fcab7,cx2,0.39,-0.08,{round:0.08,rough:0.95});
       var bc2=box(g,0.5,0.34,0.14,0x83baae,cx2,0.6,0.2,{round:0.08,rough:0.95});
       bc2.rotation.x=0.14;
     }
@@ -4773,11 +4736,16 @@ function bmBuildAdded(item,opts){
     cyl(g,0.028,0.028,0.34,0xb9c9d4,0,1.0,-d/2+0.1,{metal:0.85,rough:0.25});
     box(g,0.05,0.04,0.26,0xb9c9d4,0,1.16,-d/2+0.2,{metal:0.85,rough:0.25});
   }else if(item.kind==='toilet'){
-    box(g,w,0.62,0.24,0xffffff,0,0.72,-d/2+0.12,{round:0.04,rough:0.35});
-    cyl(g,w*0.42,w*0.3,0.42,0xffffff,0,0.21,d*0.08,{rough:0.35,seg:20});
-    var seat=cyl(g,w*0.48,w*0.48,0.07,0xe8eef2,0,0.45,d*0.1,{rough:0.4,seg:22});
-    seat.scale.z=1.25;
-    cyl(g,w*0.34,w*0.34,0.03,0xbfe9f7,0,0.47,d*0.12,{cast:false,seg:20});
+    // Ceramic GLB approximation used only until the real asset loads.
+    // Footprint remains 0.5x1; tank at -Z, bowl at +Z.
+    box(g,0.43,0.47,0.22,0xf8f6f0,0,0.63,-0.27,{round:0.065,rough:0.35});
+    box(g,0.44,0.055,0.23,0xffffff,0,0.88,-0.27,{round:0.02,rough:0.35});
+    cyl(g,0.16,0.12,0.34,0xf8f6f0,0,0.17,0.10,{rough:0.35,seg:20});
+    var bowl=sph(g,0.235,0xf8f6f0,0,0.36,0.10,{sy:0.65,sz:1.22,rough:0.35});
+    var seat=cyl(g,0.23,0.23,0.045,0xffffff,0,0.50,0.10,{rough:0.35,seg:24});
+    seat.scale.z=1.22;
+    var water=cyl(g,0.155,0.15,0.025,0xbfe9f7,0,0.526,0.10,{cast:false,seg:24});
+    water.scale.z=1.25;
   }else if(item.kind==='bathtub'){
     box(g,w,0.58,d,0xffffff,0,0.29,0,{round:0.12,rough:0.35});
     box(g,w-0.22,0.1,d-0.22,0x9fd8ef,0,0.55,0,{round:0.08,cast:false,rough:0.25});
@@ -5880,7 +5848,7 @@ var _propM=new THREE.Matrix4(),_propQ=new THREE.Quaternion(),
 function bmSyncPropBatches(){
   var byAsset={};
   bmItems.forEach(function(item){
-    if(item.hidden||item.exist||(!BM_DESK_PROP[item.kind]&&item.kind!=='pc_desk'&&item.kind!=='plant'))return;
+    if(item.hidden||item.exist||(!BM_DESK_PROP[item.kind]&&item.kind!=='pc_desk'&&item.kind!=='plant'&&item.kind!=='toilet'))return;
     var m=library.meshFor(item);
     if(!m)return;
     (byAsset[m.id]=byAsset[m.id]||{mesh:m,items:[]}).items.push(item);
@@ -6116,6 +6084,10 @@ function bmSyncHitPlanes(){
   });
 }
 var bmSelGroup=new THREE.Group();bmSelGroup.visible=false;scene.add(bmSelGroup);
+var bmRouteGroup=new THREE.Group();scene.add(bmRouteGroup);
+function bmClearRoute(){
+  while(bmRouteGroup.children.length){var line=bmRouteGroup.children[0];bmRouteGroup.remove(line);line.geometry.dispose();line.material.dispose();}
+}
 var bmUnitBox=new THREE.BoxGeometry(1,1,1);
 var bmFillMat=new THREE.MeshBasicMaterial({color:0xe3b57e,transparent:true,
   opacity:0.2,depthWrite:false,depthTest:false});
@@ -6129,6 +6101,7 @@ function bmSelBox(sx,sy,sz,x,y,z,mat){
 }
 function bmSyncSelection(){
   if(!bmSelGroup)return;
+  bmClearRoute();
   while(bmSelGroup.children.length)bmSelGroup.remove(bmSelGroup.children[0]);
   bmHandleHits=[];
   var item=bmOpen?bmSelected():null;
@@ -6293,6 +6266,7 @@ bmHud.innerHTML=
   +'<div id="bmCatalogBar" aria-label="建造目錄">'
   +'<button type="button" id="bmSheetHandle" aria-label="拖動目錄：向上展開，向下收起">'
   +'<span aria-hidden="true"></span></button>'
+  +'<div id="bmSearchWrap"><input id="bmSearch" type="search" placeholder="搜尋家具" aria-label="搜尋家具" autocomplete="off"></div>'
   +'<div id="bmCatHead">'
   +'<div id="bmTabs" role="tablist" aria-label="建造分類"></div>'
   +'<div id="bmResultCount" aria-live="polite" aria-atomic="true"></div>'
@@ -6460,8 +6434,7 @@ function bmSelDismiss(){
 /* Animal-Crossing style bottom catalog: 全部 default tab + clear
    categories with counts, horizontally scrolling preview cards
    (thumbnails are runtime snapshots of the actual 3D piece,
-   rendered lazily and cached). No catalogue search (Leo
-   2027-01-01): tabs are the only filter. */
+   rendered lazily and cached). Search overlays the category filter. */
 var bmCatalogEl=bmHud.querySelector('#bmCatalog'),
     bmTabsEl=bmHud.querySelector('#bmTabs'),
     bmResultCountEl=bmHud.querySelector('#bmResultCount'),
@@ -6470,6 +6443,8 @@ var bmCatalogEl=bmHud.querySelector('#bmCatalog'),
     bmEmptyAllEl=bmHud.querySelector('#bmEmptyAll');
 /* BM_TABS: data in catalog.ts */
 var bmTab='全部',bmCatalogPick=null;
+var bmSearchEl=bmHud.querySelector('#bmSearch'),bmSearchQuery='';
+bmSearchEl.addEventListener('input',function(){bmSearchQuery=bmSearchEl.value.trim().toLowerCase();bmTab='全部';bmRefreshCatalog();bmCatalogEl.scrollTop=0;bmCatalogEl.scrollLeft=0;if(bmSheetState==='collapsed')bmSheetSet('half');});
 var bmTabBtns={},bmCards=[];
 /* 最近使用 + 常用 (favourites): per-device, stored in localStorage so
    the phone keeps its own shortcuts; never touches the saved scene. */
@@ -6536,6 +6511,7 @@ function bmRefreshCatalog(){
       :bmTab==='最近'?bmRecent.indexOf(c.key)>=0
       :bmTab==='常用'?bmFavs.indexOf(c.key)>=0
       :c.cat===bmTab;
+    if(bmSearchQuery)ok=ok&&[c.label,c.kind,c.style||'',c.cat].join(' ').toLowerCase().includes(bmSearchQuery);
     c.el.style.display=ok?'':'none';
     /* 最近/常用 keep their own order (newest first) */
     c.el.style.order=bmTab==='最近'?String(bmRecent.indexOf(c.key))
@@ -6566,9 +6542,8 @@ function bmRefreshCatalog(){
     var showEmpty=!shown;
     bmNoResultEl.hidden=!showEmpty;
     if(showEmpty&&bmNoResultTextEl)
-      bmNoResultTextEl.textContent='呢個分類暫時冇物品';
+      bmNoResultTextEl.textContent=bmSearchQuery?'搵唔到符合嘅家具':'呢個分類暫時冇物品';
   }
-  bmCatalogEl.scrollLeft=0;
 }
 (function bmCatalog(){
   BM_TABS.forEach(function(tab){
@@ -6579,13 +6554,13 @@ function bmRefreshCatalog(){
     b.setAttribute('aria-label','建造分類：'+tab+'，共 '+count+' 種');
     b.addEventListener('click',function(){
       bmTab=tab;
-      bmRefreshCatalog();
+      bmRefreshCatalog();bmCatalogEl.scrollTop=0;bmCatalogEl.scrollLeft=0;
       /* tapping a category slides the sheet up to the card row */
       if(bmSheetState==='collapsed')bmSheetSet('half');});
     bmTabsEl.appendChild(b);bmTabBtns[tab]=b;
   });
   if(bmEmptyAllEl)bmEmptyAllEl.addEventListener('click',function(){
-    bmTab='全部';bmRefreshCatalog();
+    bmTab='全部';bmSearchEl.value='';bmSearchQuery='';bmRefreshCatalog();
     if(bmTabBtns['全部'])bmTabBtns['全部'].focus();
   });
   bmCatalogEntries().forEach(function(entry){
@@ -6599,7 +6574,7 @@ function bmRefreshCatalog(){
     b.setAttribute('aria-label','預覽'+entry.label+'（'+entry.cat+'，'+badge+' 格），拖好位置再撳確認放置');
     b.innerHTML='<span class="bmThumb"><img data-thumb="'+entry.key+'" alt="" style="display:none"></span>'
       +'<span class="bmFav" role="button" tabindex="0" aria-pressed="false">☆</span>'
-      +'<span class="bmCname">'+entry.label.replace('新','')+'</span>';
+      +'<span class="bmCname">'+entry.label+'</span>';
     b.addEventListener('click',function(){
       bmKbDeactivate();bmGhostStart(entry.kind,entry.style,entry.label);});
     var favEl=b.querySelector('.bmFav');
@@ -6748,11 +6723,44 @@ function bmItemThumbnail(entry){
         &&n.geometry.userData.officeShared))n.geometry.dispose();
     });
     bmThumbCache[key]=url;
+    if(kind==='toilet')bmToiletThumbAsset=library.key({kind:'toilet',w:0.5,d:1,label:'馬桶',exist:null});
     return url;
   }catch(e){return '';}
 }
+var bmToiletThumbAsset='procedural';
+function bmRefreshToiletPreviews(){
+  if(!bmThumbCache||!bmOpen)return;
+  var item={kind:'toilet',w:0.5,d:1,label:'馬桶',exist:null,hidden:false};
+  var asset=library.key(item);
+  if(asset===bmToiletThumbAsset)return;
+  bmToiletThumbAsset=asset;
+  delete bmThumbCache[CREAM_STYLE_VERSION+':toilet'];
+  var entry=bmCatalogEntries().find(function(e){return e.kind==='toilet';});
+  if(entry){
+    var url=bmItemThumbnail(entry);
+    if(url)bmCatalogEl.querySelectorAll('img[data-thumb="toilet"]').forEach(function(img){
+      img.src=url;img.style.display='';
+    });
+  }
+  // Keep an already-active ghost at exactly its existing coordinates and
+  // orientation while swapping its silhouette for the loaded asset.
+  if(asset!=='procedural'&&bmGhost&&bmGhost.kind==='toilet'){
+    var model=library.model(item);
+    if(model){
+      var ghost=bmGhost, group=ghost.group;
+      group.children.slice().forEach(function(c){
+        if(!c.isLineLoop)group.remove(c);
+      });
+      ghost.mats.forEach(function(m){m.dispose();});
+      group.add(model);
+      ghost.mats=bmGhostMaterials(model);
+      bmGhostRefresh();
+    }
+  }
+}
 var bmThumbsQueued=false;
 function bmEnsureThumbs(){
+  bmRefreshToiletPreviews();
   /* one thumbnail per tick so entering build mode never freezes.
      A kind whose render throws is retried once at the end of the
      queue (a transient WebGL hiccup must not leave a permanently
@@ -6863,7 +6871,8 @@ function bmRestoreSnap(snap){
   bmItems=s.items;bmSelectedId=s.sel;
   if(bmSelectedId&&!bmSelected())bmSelectedId=null;
   bmDirty=JSON.stringify(bmItems)!==bmSavedSnapshot;
-  bmApplyToScene();bmRenderSel();bmUpdateSaveLine();bmSyncHistoryBtns();
+  if(bmGhost)bmSelectedId=null;
+  bmApplyToScene();bmRenderSel();if(bmGhost)bmGhostRefresh();bmUpdateSaveLine();bmSyncHistoryBtns();
   if(typeof charLayoutChangedSoon==='function')charLayoutChangedSoon();
 }
 function bmUndo(){
@@ -6973,20 +6982,23 @@ function bmRenderSel(){
   if(bmGhost){
     var g=bmGhost;
     bmSelEl.innerHTML=bmSelToggleHtml()
-      +'<span class="bmClusterLabel bmSelHint bmGhostHint">'+(g.label||bmKindSpec(g.kind).label)+'</span>'
+      +'<span class="bmClusterLabel bmSelHint bmGhostHint"></span>'
       +'<div class="bmCluster">'
       +bmNudgeHtml('data-gnudge',nd,'預覽')
       +'<div class="bmClusterActions">'
       +'<button type="button" data-act="grot" aria-label="旋轉預覽九十度" title="旋轉90°"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
+      +'<button type="button" class="bmRepeat" data-act="grepeat" aria-pressed="'+bmRepeatPlacement+'" aria-label="連續放置">'+(bmRepeatPlacement?'連續 ✓':'單次')+'</button>'
       +'<button type="button" data-act="gconfirm" class="bmConfirm" aria-label="確認放置" title="確認放置"><span aria-hidden="true">✓</span><span class="bmBtnText"> 確認放置</span></button>'
       +'<button type="button" data-act="gcancel" class="bmDel" aria-label="取消放置" title="取消"><span aria-hidden="true">✕</span><span class="bmBtnText"> 取消</span></button>'
       +'</div></div>'
       +'</div>'
       +'<span class="bmReason" id="bmGhostReason" role="status"></span>';
+    bmSelEl.querySelector('.bmGhostHint').textContent=g.label||bmKindSpec(g.kind).label;
     bmSelEl.querySelectorAll('button[data-act]').forEach(function(b){
       b.addEventListener('click',function(){
         if(b.dataset.act==='grot')bmGhostRotate();
         else if(b.dataset.act==='gconfirm')bmGhostConfirm();
+        else if(b.dataset.act==='grepeat'){bmRepeatPlacement=!bmRepeatPlacement;b.setAttribute('aria-pressed',String(bmRepeatPlacement));b.textContent=bmRepeatPlacement?'連續 ✓':'單次';bmGhostReasonSync();}
         else bmGhostEnd();
       });
     });
@@ -7013,13 +7025,14 @@ function bmRenderSel(){
     +'<div class="bmCluster">'
     +bmNudgeHtml('data-nudge',nd,'')
     +'<div class="bmClusterActions">'
-    +'<button type="button" data-act="rot" aria-label="旋轉九十度" title="旋轉90°"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
+    +'<button type="button" data-act="rot" aria-label="旋轉九十度" title="旋轉90°（R / Q）"><span aria-hidden="true">⟳</span><span class="bmBtnText"> 旋轉90°</span></button>'
     /* legacy room pieces cannot be duplicated into new rooms */
     +(item.kind==='room'?''
       :'<button type="button" data-act="dup" aria-label="複製呢件物件" title="複製"><span aria-hidden="true">⧉</span><span class="bmBtnText"> 複製</span></button>')
     +'<button type="button" data-act="del" class="bmDel" aria-label="刪除呢件物件" title="刪除"><span aria-hidden="true">🗑</span><span class="bmBtnText"> 刪除</span></button>'
     +'</div></div>'
     +fiOwnerRowHtml(item)
+    +(typeof USABLE_KINDS!=='undefined'&&USABLE_KINDS[item.kind]?'<button type="button" class="bmRouteBtn" data-act="route" title="檢查 Bot 能否行到呢件家具">路線檢查</button>':'')
     +'</div>'
     +'<span class="bmReason" id="bmSelReason" role="status"></span>';
   var nameInput=bmSelEl.querySelector('#bmName');
@@ -7058,7 +7071,7 @@ function bmGhostReasonSync(){
   if(!bmGhost)return;
   var reason=bmGhost.reason||'';
   if(el){
-    el.textContent=reason?('⚠ '+reason):'✓ 可以放';
+    el.textContent=reason?('⚠ '+reason):(bmRepeatPlacement?'✓ 可以放 · 連續放置':'✓ 可以放 · 單次放置');
     el.classList.toggle('bad',!!reason);
   }
   if(btn)btn.disabled=!!reason;
@@ -7212,14 +7225,6 @@ function bmOverlapCount(item,ignoreIds){
   });
   return n;
 }
-/* structure pieces rotate in 90-degree steps only (like 明日之後: walls
-   sit on the grid, 4 orientations; no free 45-degree walls) */
-function bmRotStep(item){
-  /* mobile build: every piece rotates in 90-degree steps only, so a
-     tap always lands square on the grid (walls/floors were already
-     90-only; furniture no longer does 45-degree diagonals) */
-  return 90;
-}
 /* 明日之後 wall placement: snap to the nearest floor-tile edge midpoint
    (auto-orientated along the edge) or to the end of an existing wall so
    walls chain into a straight run. Returns null when nothing is close. */
@@ -7279,24 +7284,6 @@ function bmFloorOK(item){
     return floors.some(function(f){return bmPointInRect(p[0],p[1],f,0.02);});
   });
 }
-function bmFloorToast(kind){bmToast('要地板');}
-function bmFindFloorSpot(item){
-  for(var i=0;i<bmItems.length;i++){
-    var o=bmItems[i];
-    if(o.hidden)continue;
-    if(!bmIsSupportFloor(o))continue;
-    for(var k=0;k<5;k++){
-      var tx=o.x+(k===1?o.w/4:k===2?-o.w/4:0);
-      var tz=o.z+(k===3?o.d/4:k===4?-o.d/4:0);
-      var ox=item.x,oz=item.z;
-      item.x=bmSnapFor(item,tx);item.z=bmSnapFor(item,tz);bmClampCentre(item);
-      if(bmFloorOK(item)&&!bmOverlapCount(item))return true;
-      item.x=ox;item.z=oz;
-    }
-  }
-  return false;
-}
-var bmToastEl=null,bmToastT=0;
 function bmToast(msg){
   if(!bmToastEl){bmToastEl=document.createElement('div');bmToastEl.id='bmToast';
     bmToastEl.setAttribute('role','status');
@@ -7648,8 +7635,29 @@ function setQueue(a,pts){
   a.queue=doorPlanInsert([from].concat(filtered),colliders,a).slice(1);
   return true;
 }
+function bmCheckRoute(item){
+  bmClearRoute();
+  var colliders=bmColliders(),results=[];
+  ['ceo','coo','vivy'].forEach(function(who,index){
+    var a=actorOf(who);if(!a||!a.g)return;
+    var from=[a.g.position.x,a.g.position.z],spot=spotForItem(item,who,0);
+    var to=spot.approach||[spot.x,spot.z];
+    if(Math.abs(to[0])>41||Math.abs(to[1])>41){results.push(who.toUpperCase()+': 超出尋路範圍');return;}
+    var bounds=charGridBounds(colliders,from,to),blocked=charBlockedGrid(colliders,bounds);
+    var x=Math.floor((to[0]-bounds.minX)/BM_CELL),z=Math.floor((to[1]-bounds.minZ)/BM_CELL);
+    var free=x>=0&&z>=0&&x<bounds.cols&&z<bounds.rows&&!blocked[z*bounds.cols+x];
+    var path=free&&charLegPath(from,to,blocked,bounds,0);
+    results.push(who.toUpperCase()+': '+(path?'可到達':'通道受阻'));
+    if(path){var pts=[from].concat(path).map(function(pt){return new THREE.Vector3(pt[0],bmGroundY(pt[0],pt[1])+0.13+index*0.04,pt[1]);});
+      var geo=new THREE.BufferGeometry().setFromPoints(pts),mat=new THREE.LineDashedMaterial({color:[0xe8a83c,0x3286c7,0xc84e91][index],dashSize:0.35,gapSize:0.14,depthTest:false});
+      var line=new THREE.Line(geo,mat);line.computeLineDistances();line.renderOrder=10;bmRouteGroup.add(line);}
+
+  });
+  bmToast(results.join(' · '));
+}
 function bmSelAction(act){
   var item=bmSelected();if(!item)return;
+  if(act==='route'){bmCheckRoute(item);return;}
   var before=bmStateSnap();
   var prev={x:item.x,z:item.z,w:item.w,d:item.d,rot:item.rot};
   var prevOverlap=bmOverlapCount(item);
@@ -7664,30 +7672,7 @@ function bmSelAction(act){
   }
   else if(act==='dup'){
     if(item.kind==='room')return; /* no new prebuilt rooms */
-    var copy=bmClone([item])[0];
-    copy.id='add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999);
-    copy.exist=null;copy.hidden=false; /* duplicate is a fresh added piece */
-    delete copy.seatOwner; /* one main chair per person: copy is public */
-    var placed=false;
-    [[0.5,0.5],[-0.5,0.5],[0.5,-0.5],[-0.5,-0.5],[1,0],[-1,0],[0,1],[0,-1],
-     [1.5,0],[-1.5,0],[0,1.5],[0,-1.5],[2,0],[-2,0],[0,2],[0,-2]]
-      .forEach(function(off){
-        if(placed)return;
-        copy.x=bmSnap(item.x+off[0]);copy.z=bmSnap(item.z+off[1]);
-        bmClampCentre(copy);
-        var r=bmPlacementReason(copy);
-        /* grandfathered grass pieces duplicate beside themselves */
-        if(!r||(r==='要地板'&&!bmFloorOK(item)))placed=true;
-      });
-    if(!placed&&!bmFindFloorSpot(copy)){
-      var why=bmPlacementReason(copy);
-      bmSelReasonShow(why||'附近冇位');
-      return;
-    }
-    bmPushHistory(before);
-    bmItems.push(copy);bmSelectedId=copy.id;
-    bmSpawnFlash(copy);
-    bmMarkDirty();bmApplyToScene();bmRenderSel();
+    bmGhostStart(item.kind,item.style,item.label,item);
     return;
   }else if(act==='del'){
     bmPushHistory(before);
@@ -7722,40 +7707,37 @@ function bmSelAction(act){
   bmMarkDirty();bmApplyToScene();bmRenderSel();
   if(act==='rot'||act==='rot-')bmToast('已旋轉');
 }
-function bmFreeSpot(w,d){
-  /* first free grid spot near the office (south open floor first),
-     then widening over the whole 280x280 map, so new pieces never
-     spawn hidden inside a room */
-  function free(x,z){
-    var hw=w/2,hd=d/2,lim=BM_MAP_R-0.5;
-    if(x-hw<-lim||x+hw>lim||z+hd>lim||z-hd<islandZmin(x)+0.8)return false;
-    var cand={kind:'desk',x:x,z:z,w:w,d:d,rot:0};
-    return !bmItems.some(function(o){
-      if(o.hidden||BM_NONSOLID[o.kind]||o.kind==='room')return false;
-      return bmRectOverlap(cand,o);
-    });
-  }
-  var xs=[0];
-  for(var i=1;i<=33;i++){xs.push(i*BM_CELL);xs.push(-i*BM_CELL);}
-  for(var z=10.5;z>=-10.5;z-=BM_CELL)
-    for(var j=0;j<xs.length;j++)
-      if(free(xs[j],z))return{x:xs[j],z:z};
-  for(var rad=1;rad<=280;rad++)
-    for(var dx=-rad;dx<=rad;dx++){
-      var dz=rad-Math.abs(dx);
-      if(free(dx*BM_CELL,9+dz*BM_CELL))return{x:dx*BM_CELL,z:9+dz*BM_CELL};
-      if(dz&&free(dx*BM_CELL,9-dz*BM_CELL))return{x:dx*BM_CELL,z:9-dz*BM_CELL};
-    }
-  return{x:0,z:9.5};
-}
 /* ---------- ghost placement (mobile-first) --------------------------
    Tapping a catalog card shows a translucent preview only. Dragging
    the preview itself moves it; dragging empty background orbits the
    camera (two fingers pan / pinch-zoom / twist-orbit), so the view can
    change mid-placement without moving the ghost. The reason line
    says why a spot is invalid, and nothing is placed until 確認放置
-   is tapped. 取消 / ESC / same card ends the preview, nothing added. */
+   is tapped. Continuous mode keeps the same preview after confirm.
+   取消 / ESC / same card ends the preview, nothing else added. */
 var bmGhost=null,bmGhostDrag=null;
+/* Continuous placement is on by default; a player can switch to one-shot. */
+var bmRepeatPlacement=true;
+function bmGhostNext(g){
+  if(!bmRepeatPlacement){bmGhostEnd();return false;}
+  g.lastSnap=null;
+  if(g.kind==='door'||g.kind==='window'){
+    g.doorWall=null;bmGhostRefresh();return true;
+  }
+  if(!bmIsDesktop()){
+    /* Touch has no hover: move the preview to a nearby free cell, never
+       auto-place. A bounded search avoids a large scan on dense maps. */
+    var ox=g.x,oz=g.z,found=false;
+    for(var r=1;r<=8&&!found;r++)for(var dx=-r;dx<=r&&!found;dx++){
+      var dz=r-Math.abs(dx),zs=dz?[dz,-dz]:[0];
+      for(var j=0;j<zs.length;j++){
+        var t={kind:g.kind,x:bmSnapFor(g,ox+dx*BM_CELL),z:bmSnapFor(g,oz+zs[j]*BM_CELL),w:g.w,d:g.d,rot:g.rot};
+        if(!bmPlacementReason(t)){g.x=t.x;g.z=t.z;found=true;break;}
+      }
+    }
+  }
+  bmGhostRefresh();return true;
+}
 function bmGhostRefresh(){
   var g=bmGhost;if(!g)return;
   var t={kind:g.kind,w:g.w,d:g.d,rot:g.rot,x:g.x,z:g.z};
@@ -7766,6 +7748,7 @@ function bmGhostRefresh(){
     if(g.doorWall){g.x=g.doorWall.x;g.z=g.doorWall.z;g.rot=g.doorWall.rot||0;}
   }else{
     g.reason=bmPlacementReason(t);
+    if(!g.reason&&g.lastPlaced&&g.x===g.lastPlaced.x&&g.z===g.lastPlaced.z&&g.rot===g.lastPlaced.rot)g.reason='移去另一個位置';
     g.ok=!g.reason;
   }
   g.group.position.set(g.x,bmItemY(t),g.z);
@@ -7787,6 +7770,26 @@ window.__bmGhost=function(){
       x:bmGhost.x,z:bmGhost.z,rot:bmGhost.rot,
     ok:bmGhost.ok,reason:bmGhost.reason||''};
 };
+/* Single-piece magnetic alignment. Grid remains default; only snap to a
+   nearby same-kind edge/centre if the proposed footprint is valid. */
+function bmAlignGhost(g,x,z){
+  if(isGroundKind(g.kind)||BM_FINE[g.kind]||BM_NONSOLID[g.kind]||g.kind==='door'||g.kind==='window')return null;
+  if((g.rot||0)%90)return null;
+  var swap=Math.abs((g.rot||0)%180)===90,hw=(swap?g.d:g.w)/2,hd=(swap?g.w:g.d)/2;
+  var best=null,delta=0.3;
+  bmItems.forEach(function(o){
+    if(o.hidden||o.kind!==g.kind||(o.rot||0)%90||Math.hypot(o.x-x,o.z-z)>Math.max(g.w,g.d,o.w,o.d)*2+1)return;
+    var os=Math.abs((o.rot||0)%180)===90,ow=(os?o.d:o.w)/2,od=(os?o.w:o.d)/2;
+    var candidates=[[o.x,z],[x,o.z],[o.x-hw-ow,z],[o.x+hw+ow,z],[x,o.z-hd-od],[x,o.z+hd+od]];
+    candidates.forEach(function(c){
+      var dist=Math.hypot(c[0]-x,c[1]-z);
+      if(dist<0.001||dist>=delta)return;
+      var t={kind:g.kind,x:c[0],z:c[1],w:g.w,d:g.d,rot:g.rot};
+      if(!bmPlacementReason(t)){best={x:c[0],z:c[1]};delta=dist;}
+    });
+  });
+  return best;
+}
 function bmGhostMoveAt(fx,fz){
   var g=bmGhost;if(!g)return;
   var t={kind:g.kind,w:g.w,d:g.d,rot:g.rot};
@@ -7795,17 +7798,22 @@ function bmGhostMoveAt(fx,fz){
     var an=bmStructAnchor(t,fx,fz);
     if(an){x=an.x;z=an.z;if(!g.manualRot)g.rot=an.rot;}
   }
-  g.x=x;g.z=z;bmGhostRefresh();
+  var snapKey=x+'|'+z+'|'+g.rot;
+  if(g.lastSnap===snapKey)return;g.lastSnap=snapKey;
+  var aligned=bmAlignGhost(g,x,z);if(aligned){x=aligned.x;z=aligned.z;}
+  if(g.x===x&&g.z===z&&g.lastRot===g.rot)return;
+  g.x=x;g.z=z;g.lastRot=g.rot;bmGhostRefresh();
 }
 function bmGhostRotate(dir){
   var g=bmGhost;if(!g)return;
-  g.rot=(g.rot+(dir||90)+360)%360;g.manualRot=true;bmGhostRefresh();bmToast('已旋轉');
+  g.rot=(g.rot+(dir||90)+360)%360;g.manualRot=true;g.lastSnap=null;bmGhostRefresh();bmToast('已旋轉');
 }
 function bmGhostEnd(){
   if(!bmGhost)return;
   scene.remove(bmGhost.group);
   bmGhost.mats.forEach(function(m){m.dispose();});
   if(bmGhost.outlineMat)bmGhost.outlineMat.dispose();
+  if(bmGhost.outlineGeo)bmGhost.outlineGeo.dispose();
   bmGhost=null;bmGhostDrag=null;
   bmCatalogPick=null;bmRefreshCatalog();
   if(bmOpen)bmRenderSel();
@@ -7823,17 +7831,7 @@ function bmWindowPreview(style){
   box(group,1,0.08,0.12,frame,0,2.12,0,{metal:0.35,rough:0.35});
   box(group,1,0.08,0.14,frame,0,0.88,0,{metal:0.35,rough:0.35});
   return group;}
-function bmGhostStart(kind,style,label){
-  if(bmGhost&&bmGhost.kind===kind
-    &&(bmGhost.style||null)===(style||null)){bmGhostEnd();return;}
-  if(bmGhost)bmGhostEnd();
-  var spec=bmKindSpec(kind);
-  var group;
-  if(kind==='window'){
-    group=bmWindowPreview(style);
-  }else group=bmBuildAdded({id:'ghost',kind:kind,
-    label:label||spec.label,style:style||undefined,x:0,z:0,
-    w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},{preview:true});
+function bmGhostMaterials(group){
   var mats=[];
   group.traverse(function(o){
     if(!o.isMesh)return;
@@ -7845,6 +7843,21 @@ function bmGhostStart(kind,style,label){
       o.material=m;mats.push(m);
     }
   });
+    return mats;
+}
+function bmGhostStart(kind,style,label,source){
+  if(bmGhost&&bmGhost.kind===kind
+    &&(bmGhost.style||null)===(style||null)){bmGhostEnd();return;}
+  if(bmGhost)bmGhostEnd();
+  bmSelectedId=null;bmSyncSelection();
+  var spec=source?{...bmKindSpec(kind),w:source.w,d:source.d}:bmKindSpec(kind);
+  var group;
+  if(kind==='window'){
+    group=bmWindowPreview(style);
+  }else group=bmBuildAdded({id:'ghost',kind:kind,
+    label:label||spec.label,style:style||undefined,x:0,z:0,
+    w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},{preview:true});
+  var mats=bmGhostMaterials(group);
   /* footprint outline: solid line = valid, dashed = invalid, so the
      state reads without relying on colour alone. Sized to the item
      footprint; the item itself does not move or resize. */
@@ -7858,8 +7871,8 @@ function bmGhostStart(kind,style,label){
   outline.computeLineDistances();outline.renderOrder=9;group.add(outline);
   scene.add(group);
   bmGhost={kind:kind,style:style||null,label:label||spec.label,
-    w:spec.w,d:spec.d,rot:0,manualRot:false,outlineMat:outlineMat,
-    x:controls.target.x,z:controls.target.z,group:group,mats:mats,
+    w:spec.w,d:spec.d,rot:source?(source.rot||0):0,manualRot:!!source,outlineMat:outlineMat,outlineGeo:outlineGeo,
+    x:source?source.x:controls.target.x,z:source?source.z:controls.target.z,group:group,mats:mats,
     ok:false,reason:'',doorWall:null};
   bmCatalogPick=style?kind+':'+style:kind;bmRefreshCatalog();
   bmCatSetOpen(false); /* drawer shrinks after picking a card */
@@ -7893,8 +7906,8 @@ function bmGhostConfirm(){
     bmNoteRecent(g.style?g.kind+':'+g.style:g.kind);
     bmRefreshCatalog();
     bmMarkDirty();bmApplyToScene();bmSpawnFlash(wall);
-    bmGhostEnd();bmSelectedId=wall.id;bmSyncSelection();bmRenderSel();
-    bmToast('已放置');
+    if(!bmGhostNext(g)){bmSelectedId=wall.id;bmSyncSelection();bmRenderSel();}
+    bmToast(bmGhost?'已放置 · 可繼續放置':'已放置');
     return;
   }
   var item={id:'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999),
@@ -7902,6 +7915,7 @@ function bmGhostConfirm(){
     w:g.w,d:g.d,rot:g.rot,exist:null,hidden:false};
   if(g.style)item.style=g.style;
   var reason=bmPlacementReason(item);
+  if(!reason&&g.lastPlaced&&g.x===g.lastPlaced.x&&g.z===g.lastPlaced.z&&g.rot===g.lastPlaced.rot)reason='移去另一個位置';
   if(reason){ /* stay in preview so the user can drag to a valid spot */
     g.reason=reason;g.ok=false;bmGhostRefresh();bmToast(reason);
     return;
@@ -7910,43 +7924,9 @@ function bmGhostConfirm(){
   bmItems.push(item);
   bmNoteRecent(g.style?g.kind+':'+g.style:g.kind);bmRefreshCatalog();
   bmMarkDirty();bmApplyToScene();bmSpawnFlash(item);
-  bmGhostEnd();
-  bmSelectedId=item.id;bmSyncSelection();bmRenderSel();
-  bmToast('已放置');
-}
-function bmAddItem(kind){
-  var spec=BM_KINDS[kind];
-  /* spawn at the centre of the camera view (the orbit target), snapped
-     to the grid; if that spot is occupied, spiral out to the nearest
-     free cell so the new piece never lands inside a wall or another
-     piece */
-  var cx=bmSnap(controls.target.x),cz=bmSnap(controls.target.z);
-  var item={id:'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999),
-    kind:kind,label:spec.label,x:cx,z:cz,
-    w:spec.w,d:spec.d,rot:0,exist:null,hidden:false};
-  bmClampCentre(item);
-  if(bmOverlapCount(item)){
-    var found=null;
-    for(var rad=1;rad<=60&&!found;rad++)
-      for(var dx=-rad;dx<=rad&&!found;dx++){
-        var dz=rad-Math.abs(dx);
-        var tries=dz?[[dx,dz],[dx,-dz]]:[[dx,0]];
-        for(var ti=0;ti<tries.length;ti++){
-          item.x=bmSnap(cx+tries[ti][0]*BM_CELL);
-          item.z=bmSnap(cz+tries[ti][1]*BM_CELL);
-          bmClampCentre(item);
-          if(!bmOverlapCount(item)){found=true;break;}
-        }
-      }
-    if(!found){var spot=bmFreeSpot(spec.w,spec.d);item.x=spot.x;item.z=spot.z;}
-  }
-  if(!bmFloorOK(item)&&!bmFindFloorSpot(item)){
-    bmFloorToast(kind);return;
-  }
-  bmItems.push(item);bmSelectedId=item.id;
-  bmMarkDirty();bmApplyToScene();bmRenderSel();
-  bmSpawnFlash(item); /* highlight ring so the new piece is obvious */
-  bmToast('已放置');
+  g.lastPlaced={x:g.x,z:g.z,rot:g.rot};
+  if(!bmGhostNext(g)){bmSelectedId=item.id;bmSyncSelection();bmRenderSel();}
+  bmToast(bmGhost?'已放置 · 可繼續放置':'已放置');
 }
 /* expanding highlight ring at a freshly spawned / duplicated piece */
 var bmSpawnRing=null,bmSpawnUntil=0;
@@ -8083,8 +8063,9 @@ var bmActivePointers={}; /* canvas pointers currently down, by id:
 function bmEndDrag(){
   document.body.classList.remove('bm-dragging');
   if(!bmDrag)return;
-  var changed=bmDragChanged(),before=bmDrag.before,reason=bmDrag.reason;
+  var changed=bmDragChanged(),before=bmDrag.before,reason=bmDrag.reason,previewOnly=bmDrag.previewOnly;
   bmDrag=null;controls.enabled=true;
+  if(previewOnly)bmApplyToScene();
   if(changed){
     if(before)bmPushHistory(before);
     bmMarkDirty();bmRenderSel();
@@ -8141,7 +8122,7 @@ container.addEventListener('pointerdown',function(e){
           if(wall0&&bmGhost.doorWall!==wall0){
             bmGhost.doorWall=wall0;bmGhostRefresh();return;
           }
-          if(!wall0&&!bmGhost.doorWall){bmGhostRefresh();return;}
+          if(!wall0){bmGhost.doorWall=null;bmGhostRefresh();return;}
         }else{
           var gf0=bmFloorPoint(up);
           if(gf0)bmGhostMoveAt(gf0.x,gf0.z);
@@ -8201,6 +8182,16 @@ container.addEventListener('pointerdown',function(e){
     camAnim=null;
     if(e.pointerType==='touch'){
       bmEmptyDown=[e.clientX,e.clientY,pick?.item?.id??null,e.pointerId];
+      if(pick?.item&&!isGroundKind(pick.item.kind)&&pick.item.exist!=='prop1'){
+        var press={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,pointerType:'touch',
+          preventDefault:function(){},stopPropagation:function(){}};
+        var pending=bmEmptyDown;
+        setTimeout(function(){
+          if(!bmOpen||bmGhost||bmDrag||bmEmptyDown!==pending||Object.keys(bmActivePointers).length!==1)return;
+          if(!touch.claimPiece(press.pointerId))return;
+          bmEmptyDown=null;bmStartPieceDrag(press,pick);
+        },320);
+      }
     }else{
       var tappedId=pick?.item?.id??null;
       camStartRotate(e,true,function(){
@@ -8211,10 +8202,14 @@ container.addEventListener('pointerdown',function(e){
     }
     return;
   }
+  bmStartPieceDrag(e,pick);
+},true);
+function bmStartPieceDrag(e,pick){
    /* this finger drags the piece, not the camera */
   e.preventDefault();
   if(e.pointerType==='mouse'||e.pointerType==='pen')e.stopPropagation();
   var item=pick.item;
+  bmClearRoute();
   bmSelectedId=item.id;bmSelCollapsed=false;bmCatSetOpen(false);
   bmSyncSelection();bmRenderSel();
   var floor=bmFloorPoint(e);
@@ -8232,7 +8227,7 @@ container.addEventListener('pointerdown',function(e){
     startOverlap:bmGroupOverlapCount(item,carried0),
     lastGood:{x:item.x,z:item.z,w:item.w,d:item.d,
       carried:carried0.map(function(c){return{x:c.item.x,z:c.item.z};})}};
-},true);
+}
 window.addEventListener('pointermove',function(e){
   if(bmEmptyDown&&bmEmptyDown[3]===e.pointerId&&
       Math.hypot(e.clientX-bmEmptyDown[0],e.clientY-bmEmptyDown[1])>6)bmEmptyDown=null;
@@ -8276,7 +8271,7 @@ window.addEventListener('pointermove',function(e){
   if(!bmOpen||!bmDrag||e.pointerId!==bmDrag.pointerId)return;
   if(!bmDrag.handle&&!bmDrag.moved){
     var jx=e.clientX-bmDrag.px,jy=e.clientY-bmDrag.py;
-    if(jx*jx+jy*jy< (isCoarse?100:0))return; /* finger jitter dead-zone */
+    if(jx*jx+jy*jy< (isCoarse?100:16))return; /* finger jitter dead-zone */
     bmDrag.moved=true;
     document.body.classList.add('bm-dragging');
   }
@@ -8295,8 +8290,10 @@ window.addEventListener('pointermove',function(e){
       bmDrag.carried.forEach(function(c){
         c.item.x=c.x+dx;c.item.z=c.z+dz;bmClampCentre(c.item);
       });
-      return bmGroupOverlapCount(item,bmDrag.carried)<=bmDrag.startOverlap && bmFloorOK(item);
+      return bmGroupOverlapCount(item,bmDrag.carried)<=bmDrag.startOverlap && bmFloorOK(item)
+        && (isGroundKind(item.kind)||bmPlacementReason(item)!=='擋住門口');
     };
+    if(nx===lg.x&&nz===lg.z)return;
     if(tryMove(nx,nz)||tryMove(nx,lg.z)||tryMove(lg.x,nz)){
       lg.x=item.x;lg.z=item.z;
       bmDrag.carried.forEach(function(c,i){
@@ -8343,7 +8340,14 @@ window.addEventListener('pointermove',function(e){
       bmDrag.lastGood.w=item.w;bmDrag.lastGood.d=item.d;
     }
   }
-  bmApplyToScene();
+  if(!bmDrag.handle&&!bmDrag.carried.length&&!isGroundKind(item.kind)
+    &&!BM_FINE[item.kind]&&!BM_DESK_PROP[item.kind]&&item.kind!=='pc_desk'&&item.kind!=='plant'){
+    var base=item.exist?bmRegistry[item.exist]:null;
+    var added=bmAddedGroups[item.id],group=base?base.group:added&&added.group;
+    if(group){group.position.set(item.x,(base?base.baseY:0)+bmItemY(item),item.z);
+      bmSelGroup.position.set(item.x,bmItemY(item),item.z);bmDrag.previewOnly=true;}
+    else bmApplyToScene();
+  }else bmApplyToScene();
   var sizeEl=bmSelEl.querySelector('.bmSize');
   if(sizeEl)sizeEl.textContent=bmSizeText(item);
 });
@@ -8491,7 +8495,7 @@ document.addEventListener('keydown',function(e){
   if(desk&&(key==='w'||key==='a'||key==='s'||key==='d')){
     bmKeysDown[key]=true;camAnim=null;e.preventDefault();return;
   }
-  if(desk&&(e.key==='Tab'||key==='t')){
+  if(desk&&key==='t'){
     bmSetTopDown(!bmTopDown);e.preventDefault();return;
   }
   if(desk&&key==='f'){bmFocusSelected();e.preventDefault();return;}
@@ -8521,7 +8525,7 @@ document.addEventListener('keydown',function(e){
     if(key==='r'){bmGhostRotate(90);e.preventDefault();return;}
     if(desk&&key==='q'){bmGhostRotate(-90);e.preventDefault();return;}
     if((desk&&key==='e')||e.key==='Enter'){
-      bmGhostConfirm();e.preventDefault();return;
+      if(!e.repeat)bmGhostConfirm();e.preventDefault();return;
     }
     if(e.key==='ArrowLeft'){bmGhostNudge(-1,0,fine);e.preventDefault();return;}
     if(e.key==='ArrowRight'){bmGhostNudge(1,0,fine);e.preventDefault();return;}
@@ -8565,6 +8569,7 @@ window.addEventListener('blur',function(){bmKeysDown={};});
 
 /* --- save / revert / reset / enter / exit --- */
 function bmSave(closeAfter){
+  if(bmDrag)bmEndDrag();
   var btn=bmHud.querySelector('#bmSave');
   /* disabled covers taps; this covers the Enter-key path too */
   if(bmSaveState==='saving')return Promise.resolve(false);
@@ -8611,6 +8616,7 @@ function bmSave(closeAfter){
   });
 }
 function bmDone(){
+  if(bmDrag)bmEndDrag();
   /* 退出：唔儲存，還原做上次套用／儲存嘅版本 */
   var snap=JSON.parse(bmSavedSnapshot);
   bmItems=snap;bmSelectedId=null;bmDirty=false;
@@ -9882,14 +9888,16 @@ function installCharacterGlb(who,gltf,look=who){
   return ensureBaseMaps(THREE,gltf,look).then(()=>prepareCharacterTextures(gltf.scene,who)).then(async function(texInfo){
     var rig=null;
     if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene);
-    installCharacterGlbReady(who,gltf,texInfo,rig);
+    installCharacterGlbReady(who,gltf,texInfo,rig,look);
   });
 }
-function installCharacterGlbReady(who,gltf,texInfo,rig){
+function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   var state=who==='ceo'?ceoGlb:(who==='vivy'?vivyGlb:glbState);
   var holder=who==='ceo'?ceoGlbHolder:(who==='vivy'?vivyGlbHolder:glbHolder);
   var model=gltf.scene;
   if(!model)throw new Error('GLB 入面冇場景');
+  var universal=bindHumanoidRig(THREE,model);
+  if(!universal.valid)console.warn('[office rig]',look,universal.reason,universal.missing||[]);
   var wrapper=new THREE.Group();wrapper.add(model);
   wrapper.updateMatrixWorld(true);
   var bbox=new THREE.Box3().setFromObject(wrapper);
@@ -9931,6 +9939,26 @@ function installCharacterGlbReady(who,gltf,texInfo,rig){
       });
     }
   }
+  // Measure the avatar in a full seated pose before installing the model.
+  // Restore authored transforms so the live idle clip starts untouched.
+  var savedBones=Object.values(universal.bones).filter(Boolean).map(b=>[b,b.position.clone(),b.quaternion.clone(),b.scale.clone()]);
+  var seatContact=null;
+  if(universal.valid&&(rig||actions.desk)){
+    var rootY=0;
+    if(rig){
+      var sit=vivyPoseAngles({sitting:true,sitBlend:1,seatPose:'desk',atDesk:true,seatLift:0,t:0});
+      rootY=sit.rootY;
+      Object.entries(sit.angles).forEach(([n,v])=>universal.bones[n]?.rotation.set(...v));
+    }else{
+      actions.desk.reset().play();
+      mixer.setTime(Math.min(.8,actions.desk.getClip().duration*.5));
+    }
+    try{seatContact=measureSeatContact(THREE,wrapper,universal,rootY);}
+    catch(e){console.warn('[office rig] seat sample failed',e);}
+    if(mixer)mixer.stopAllAction();
+    savedBones.forEach(([b,p,q,sc])=>{b.position.copy(p);b.quaternion.copy(q);b.scale.copy(sc);});
+    wrapper.updateMatrixWorld(true);
+  }
   if(state.mixer)state.mixer.stopAllAction();
   if(state.model){
     const old=new Set();
@@ -9950,12 +9978,16 @@ function installCharacterGlbReady(who,gltf,texInfo,rig){
   holder.position.y=0;holder.rotation.set(0,0,0);
   state.model=wrapper;state.mixer=mixer;state.actions=actions;
   state.texInfo=texInfo||null;
-  state.upperArmR=model.getObjectByName('upperArm_R')||model.getObjectByName('office_armR');
-  state.foreArmR=model.getObjectByName('foreArm_R')||model.getObjectByName('office_elbowR');
-  state.handR=model.getObjectByName('hand_R')||model.getObjectByName('office_handR');
+  state.upperArmR=universal.bones.upperArm_R||model.getObjectByName('upperArm_R')||model.getObjectByName('office_armR');
+  state.foreArmR=universal.bones.foreArm_R||model.getObjectByName('foreArm_R')||model.getObjectByName('office_elbowR');
+  state.handR=universal.bones.hand_R||model.getObjectByName('hand_R')||model.getObjectByName('office_handR');
   state.current=null;state.currentAction=null;state.hasClips=clips.length>0;
-  state.bones=rig?rig.bones:null;
-  state.rigStats=rig?rig.stats:null;
+  state.bones=rig?universal.bones:null;
+  state.humanoid=universal;
+  state.seatContact=seatContact||CHAR_SEAT_CALIBRATION[look==='vivy1'?'vivy':look]||null;
+  state.seatContactSource=seatContact?'mesh':'fallback';
+  state.rigStats={...(rig?.stats||{}),boneCount:universal.count,skinJointCount:universal.skinJointCount||0,
+    valid:universal.valid,added:universal.added||[],reason:universal.reason||null,seatContact:state.seatContact,seatContactSource:state.seatContactSource};
   if(rig){state.upperArmR=rig.bones.upperArm_R;
     state.foreArmR=rig.bones.foreArm_R;state.handR=rig.bones.hand_R;
     /* snap the idle hang on at install: the bind pose arms reach
@@ -9970,7 +10002,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig){
   tagClickable(wrapper,who==='ceo'?'ceo':(who==='vivy'?'vivy':'leo'));
   if(who==='ceo')ceoGlbPlay('idle');
   else if(who==='coo')playGlbAction('idle');
-  /* vivy: no clips in file — real 19-bone skeleton posed in updateVivyGlb */
+  /* Vivy: original procedural poses use the canonical rig adapter. */
 }
 /* tex-v14 diagnostics (Leo: tablet textured, desktop Chrome/Brave
    white — upload hardening in prepareCharacterTextures above;
@@ -10396,7 +10428,7 @@ async function changeLook(who,id,commit,file){
     const report=file&&el('rigAuto').checked?fitAvatar(THREE,gltf):'本機預覽';
     await installLook(who,id,gltf);
     charLoad[who]='loaded';charLoadError[who]='';refreshCharLoadUi();
-    if(file)note.textContent=report;else commit();
+    if(file){const r=rigStateOf(who).humanoid;note.textContent=r?.valid?report+'；已接入 23 關節共用骨架':report+'；未能映射共用骨架，原模型保留';}else commit();
     reportTextures(who);
   }catch(err){note.textContent='未能切換造型。'+err.message;}
   finally{switching.delete(who);}
@@ -10421,7 +10453,7 @@ window.__officeCharDebug=function(){
         if(!m||mats.indexOf(m)>=0)return;mats.push(m);
       });
     });
-    return{loaded:true,texInfo:state.texInfo||null,
+    return{loaded:true,rig:state.rigStats||null,texInfo:state.texInfo||null,
       materials:mats.map(function(m){
       return{name:m.name||'',type:m.type,
         map:!!m.map,
@@ -10496,77 +10528,36 @@ function deskClipScale(a){
   return act==='burst'?1.15:(act==='mouse'?0.55:
     (act==='think'?0.18:0.35));
 }
-function updateCeoGlb(dt,t){
-  if(ceoGlb.bones)return updateVivyGlb(dt,t,ceoGlb,ceoGlbHolder,actors.ceo,waveUntil);
-  if(!ceoGlb.model)return;
-  if(ceoGlb.mixer)ceoGlb.mixer.update(dt*deskClipScale(actors.ceo));
-  applyDoorReach(ceoGlb,actors.ceo);
-  var a=actors.ceo,want;
-  if(ceoGlb.actions.wave&&performance.now()<waveUntil)want='wave';
-  else if(a.moving)want='walk';
-  else if((a.sitBlend||0)>0.4&&ceoGlb.actions.desk)want='desk';
-  else want='idle';
-  ceoGlbPlay(want);
-  /* hips rest on the seat: lift only for seats above chair height */
-  var lift=(!a.moving&&a.seatLift!==null&&a.seatLift!==undefined)
-    ?a.seatLift*(a.sitBlend||0):0;
-  ceoGlbHolder.position.y+=(lift-ceoGlbHolder.position.y)*Math.min(1,dt*6);
+function rigStateOf(who){return who==='ceo'?ceoGlb:who==='vivy'?vivyGlb:glbState;}
+function liveSeatLift(state,a){
+  var spot=a.seatAnim?.spot||a.currentSeat;
+  if(spot?.seatTop!=null)
+    return spot.seatTop/(a.g.scale.y||1)-(state.seatContact?.buttY??.31);
+  return a.seatLift||0;
 }
+function updateCeoGlb(dt,t){updateHumanoid(dt,t,ceoGlb,ceoGlbHolder,actors.ceo,waveUntil);}
 function updateGlb(dt,t){
-  if(glbState.bones){
-    leoQuota.position.y+=(2.28-0.62*(actors.coo.sitBlend||0)-leoQuota.position.y)*Math.min(1,dt*6);
-    return updateVivyGlb(dt,t,glbState,glbHolder,actors.coo,cooWaveUntil);
-  }
-  if(!glbState.model)return;
-  if(glbState.mixer)glbState.mixer.update(dt*deskClipScale(actors.coo));
-  applyDoorReach(glbState,actors.coo);
-  var a=actors.coo;
-  var want;
-  if(glbState.actions.wave&&performance.now()<cooWaveUntil)want='wave';
-  else if(a.moving)want='walk';
-  else if((a.sitBlend||0)>0.4&&glbState.actions.desk)want='desk';
-  else want='idle';
-  playGlbAction(want);
-  /* the rigged sit clip already drops the hips to chair height
-     (sofa cushion is higher, so lift a little there) */
-  var targetY=0;
-  if(!a.moving&&(a.sitBlend||0)>0)
-    targetY=(a.seatLift!==null&&a.seatLift!==undefined?a.seatLift:0.16)
-      *(a.sitBlend||0);
-  if(!glbState.hasClips){
-    if(a.moving){
-      targetY+=Math.abs(Math.sin(t*9))*(reduced?0.015:0.045);
-      glbHolder.rotation.z=Math.sin(t*9)*(reduced?0.01:0.035);
-    }else{
-      targetY+=Math.sin(t*1.8)*(reduced?0.004:0.012);
-      glbHolder.rotation.z*=0.9;
-    }
-  }
-  glbHolder.position.y+=(targetY-glbHolder.position.y)*Math.min(1,dt*6);
-  /* quota bar follows head height: lower while seated */
-  var quotaY=2.28-0.62*(a.sitBlend||0);
-  leoQuota.position.y+=(quotaY-leoQuota.position.y)*Math.min(1,dt*6);
+  updateHumanoid(dt,t,glbState,glbHolder,actors.coo,cooWaveUntil);
+  leoQuota.position.y+=(2.28-0.62*(actors.coo.sitBlend||0)-leoQuota.position.y)*Math.min(1,dt*6);
 }
-/* Vivy skeletal animation: walk/sit/wave/idle/door-reach are posed
-   by rotating her real 19 bones (vivyPoseAngles). The holder only
-   carries root height (walk bob / sit sink); it never leans, rocks
-   or sways as a whole model. */
-function updateVivyGlb(dt,t,state,holder,actor,until){
-  if(!state)return updateVivyGlb(dt,t,vivyGlb,vivyGlbHolder,actors.vivy,vivyWaveUntil);
+function updateHumanoid(dt,t,state,holder,a,until){
   if(!state.model)return;
-  if(!state.bones){
-    if(!state.mixer)return;
-    state.mixer.update(dt*deskClipScale(actor));
-    applyDoorReach(state,actor);
-    const a=state.actions;
-    const next=(performance.now()<until&&a.wave)||(actor.moving&&a.walk)||
-      ((actor.sitBlend||0)>.4&&a.desk)||a.idle;
-    if(next&&state.currentAction!==next){
-      state.currentAction?.fadeOut(.22);next.reset().fadeIn(.22).play();state.currentAction=next;
-    }
-    holder.position.y+=((actor.seatLift||0)*(actor.sitBlend||0)-holder.position.y)*Math.min(1,dt*6);
-    return;
+  if(state.bones)return updateVivyGlb(dt,t,state,holder,a,until);
+  if(state.mixer){
+    playMotion(state,motionName(a,state.actions,performance.now()<until));
+    state.mixer.update(dt*deskClipScale(a));
+    applyDoorReach(state,a);
   }
+  var targetY=a.moving?0:liveSeatLift(state,a)*(a.sitBlend||0);
+  if(!state.hasClips){
+    targetY+=a.moving?Math.abs(Math.sin(t*9))*(reduced?.015:.045):Math.sin(t*1.8)*(reduced?.004:.012);
+    holder.rotation.z=a.moving?Math.sin(t*9)*(reduced?.01:.035):holder.rotation.z*.9;
+  }
+  holder.position.y+=(targetY-holder.position.y)*Math.min(1,dt*6);
+}
+function updateVivyGlb(dt,t,state,holder,actor,until){
+  if(!state)return updateHumanoid(dt,t,vivyGlb,vivyGlbHolder,actors.vivy,vivyWaveUntil);
+  if(!state.model)return;
   if(!updateVivyGlb._euler){
     updateVivyGlb._euler=new THREE.Euler();
     updateVivyGlb._quat=new THREE.Quaternion();
@@ -10575,7 +10566,7 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
   var pose=vivyPoseAngles({
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
-    seatLift:a.seatLift||0,phase:a.phase||0,t:t,reduced:reduced,
+    seatLift:liveSeatLift(state,a),phase:a.phase||0,t:t,reduced:reduced,
     deskActivity:a.deskActivity||'burst',
     waving:performance.now()<until,
     doorReach:a.doorReach||0});
@@ -10711,7 +10702,7 @@ function spotForItem(item,who,slot){
     if(flipped)faceYaw=th;
     var lx=seatSlotX(item,slot)*(flipped?-1:1);
     var anchorZ=(item.kind==='bed'||item.kind==='smallbed'
-      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind))*(flipped?-1:1);
+      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind,rigStateOf(who).seatContact))*(flipped?-1:1);
     pt=local(lx,anchorZ);sitting=true;seatTop=spec.seatTop;seatAnchor=spec.seatAnchor;
     /* approach/exit behind the chair as rendered, opposite the
        served desk/table: local -z when flipped (desk on +z),
@@ -10745,9 +10736,9 @@ function spotForItem(item,who,slot){
      the root so the holder-local lift lands the butt on the
      world seatTop. seatAnchor stays as spec data. */
   var seatLift=seatTop===null?null
-    :seatLiftFor(who,seatTop,ceoRoot.scale.x||1);
+    :seatLiftFor(who,seatTop,actorOf(who)?.g.scale.y||1,rigStateOf(who).seatContact);
   return{x:pt[0],z:pt[1],sitting:sitting,atDesk:atDesk,faceYaw:faceYaw,
-    approach:approach,seatLift:seatLift,seatAnchor:seatAnchor,seatPose:pose,flipped:flipped,
+    approach:approach,seatTop:seatTop,seatLift:seatLift,seatAnchor:seatAnchor,seatPose:pose,flipped:flipped,
     owner:owner,isMain:isMain,slot:slot,
     use:item.kind,itemId:item.id,label:item.label,
     key:seatKeyOf(item,slot)};
@@ -10931,6 +10922,7 @@ function startSitAnim(who,spot){
     fromX:a.g.position.x,fromZ:a.g.position.z,
     fromYaw:a.g.rotation.y};
   a.faceYaw=spot.faceYaw;
+  a.seatLift=spot.seatLift;a.seatPose=spot.seatPose;a.atDesk=spot.atDesk;
 }
 function startStandAnim(who){
   var a=actorOf(who);
@@ -11049,16 +11041,6 @@ function planIdle(who,dur,wave){
   a.using=null;
   a.plan={state:'idle',until:performance.now()+dur*1000,spot:null};
   if(wave)setWave(who,2000);
-}
-/* walk-in / stand-up legs for seats: leave via the front approach
-   point of the seat you are on, enter via the front approach point
-   of the seat you are heading to — never through a backrest */
-function seatQueue(a,spot){
-  var pts=[];
-  if(a.sitting&&a.seatExit)pts.push(a.seatExit);
-  if(spot.sitting&&spot.approach)pts.push(spot.approach);
-  else pts.push([spot.x,spot.z]);
-  return pts;
 }
 function exitQueue(a,pts){
   return a.seatExit?[a.seatExit].concat(pts):pts;
@@ -11721,10 +11703,6 @@ function itemSpotsFor(who,item){
     return spots;
   }
   return[spotForItem(item,who,0)];
-}
-function itemSpotFor(who,item){
-  var spots=itemSpotsFor(who,item);
-  return spots.length?spots[0]:null;
 }
 function fiCallToItem(who,item){
   var elig=interactionEligibility(who,item,bmItems,seatLocks);
