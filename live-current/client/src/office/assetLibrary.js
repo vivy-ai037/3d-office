@@ -73,6 +73,7 @@ export function assetLibrary(T,api,decode,onChange){
         const geo=n.geometry
         if(geo&&!seenGeo.has(geo)){
           seenGeo.add(geo)
+          geo.userData.officeShared=true // cached GLB meshes must survive thumbnail disposal
           const col=geo.attributes?.color
           if(col){
             for(let i=0;i<col.count;i++){
@@ -124,9 +125,9 @@ export function assetLibrary(T,api,decode,onChange){
           }
           // Material colour is linear working-space in three.js;
           // white (vertex-colour GLBs) remaps to cream-white tint
-          // only when there is no vertex colour carrying the look,
+          // only when there is no base map or vertex colour carrying the look,
           // otherwise it must stay white or it would double-tint.
-          if(m.color&&!geo?.attributes?.color){
+          if(m.color&&!m.map&&!geo?.attributes?.color){
             const [r,g2,b]=creamRemapLinearRgb(
               m.color.r,m.color.g,m.color.b,{context:creamContext})
             m.color.setRGB(r,g2,b)

@@ -1411,7 +1411,7 @@ document.addEventListener('visibilitychange',function(){
    SW corner stepped back. Gross floor area ~837 m2. */
 var office=new THREE.Group();scene.add(office);
 const instanceFloors=floorBatches(THREE,office,bmIsFloorKind);
-const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>bmApplyToScene());
+const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>{bmApplyToScene();bmRefreshToiletPreviews();});
 let batchingEnabled=true;
 try{batchingEnabled=localStorage.getItem('office.batchFloors')!=='off'}catch{}
 var FW=PLATE_W,FD=PLATE_D,WH=4.2; /* overall plate w/d (m), slab-to-slab height */
@@ -2841,15 +2841,8 @@ var liveState={ceoQuota:null,cooQuota:null,vivyQuota:null,
 var myTabId='tab-'+Math.random().toString(36).slice(2,10);
 var myRole='訪客';
 var peers={};peers[myTabId]={role:myRole,at:Date.now(),self:true};
-var bc=null;
-bc=null; /* server-backed: no BroadcastChannel, realtime push via React */
 
 function el(id){return document.getElementById(id);}
-function fmtClock(ts){
-  if(!ts)return '—';
-  var d=new Date(ts);
-  return pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
-}
 function fmtAge(ts){
   if(!ts)return '未更新過';
   var s=Math.max(0,Math.round((Date.now()-ts)/1000));
@@ -3038,41 +3031,6 @@ function updateStatusDots(){
 function sendPresence(){
   if(window.__officePresence)window.__officePresence(myRole);
 }
-if(bc){
-  bc.onmessage=function(ev){
-    var m=ev.data||{};
-    if(!m.from||m.from===myTabId)return;
-    if(m.type==='presence'){
-      peers[m.from]={role:String(m.role||'訪客'),at:Date.now()};
-      renderPresence();
-    }else if(m.type==='hello'){
-      peers[m.from]={role:String(m.role||'訪客'),at:Date.now()};
-      sendPresence();
-      if(liveState.localTs>0){
-        try{bc.postMessage({type:'state',reason:'hello-reply',from:myTabId,
-          ts:liveState.localTs,ceoQuota:liveState.ceoQuota,cooQuota:liveState.cooQuota,
-          ceoWorking:liveState.ceoWorking,cooWorking:liveState.cooWorking,tasks:tasks});}catch(e){}
-      }
-      renderPresence();
-    }else if(m.type==='bye'){
-      delete peers[m.from];renderPresence();
-    }else if(m.type==='state'){
-      if(m.ts&&m.ts<liveState.localTs)return; /* local edit is newer */
-      applyQuota('ceo',m.ceoQuota);applyQuota('coo',m.cooQuota);
-      if(m.ceoWorking!==undefined)applyWorking('ceo',m.ceoWorking);
-      if(m.cooWorking!==undefined)applyWorking('coo',m.cooWorking);
-      var rt=cleanTasks(m.tasks);
-      if(rt){tasks=rt;if(typeof renderTasks==='function')renderTasks();}
-      liveState.source='同一部機其他分頁';
-      liveState.dataAt=m.ts||Date.now();
-      renderSyncLine();
-    }
-  };
-  try{bc.postMessage({type:'hello',from:myTabId,role:myRole,ts:Date.now()});}catch(e){}
-}
-window.addEventListener('beforeunload',function(){
-  if(bc){try{bc.postMessage({type:'bye',from:myTabId});}catch(e){}}
-});
 document.addEventListener('visibilitychange',function(){
   if(!document.hidden){syncStatusJson();sendPresence();}
 });
@@ -3831,10 +3789,6 @@ window.__officeECS=function(){
    scripts/check-catalog-consistency.mjs fails if the lists drift. */
 /* BM_KINDS / BM_NONSOLID / BM_FLOOR_KIND: data in catalog.ts */
 function bmIsFloorKind(k){return !!BM_FLOOR_KIND[k];}
-/* Ground for pointer routing: floor tiles + room plate + rug.
-   Dragging ground rotates the camera (Alt+drag moves it); see
-   isGroundKind/pointerRoute in camera.js. */
-function bmIsGroundKind(k){return isGroundKind(k);}
 /* A grass tile is outdoor ground, not an indoor floor: indoor pieces
    may not stand on it (they still need a real floor / room / plate). */
 function bmIsSupportFloor(o){
@@ -4349,7 +4303,15 @@ window.__officeWallFloorDebug=function(){
 function bmBuildAdded(item,opts){
   var preview=!!(opts&&opts.preview);
   var g=new THREE.Group(),w=item.w,d=item.d;
-  // Shared GLB geometry is never given to thumbnail/ghost disposal.
+  // Toilet previews use the cached authored GLB (shared geometry is marked
+  // officeShared). Until its asynchronous load completes, show the matching
+  // lightweight silhouette below so build placement never blocks.
+  if(preview&&item.kind==='toilet'){
+    const model=library.model(item);
+    if(model){g.add(model);return g;}
+    library.refresh([item]);
+  }
+  // Other previews retain their lightweight procedural models.
   if(!preview){
     /* desk-nook props render through the InstancedMesh batch
        (bmSyncPropBatches); the per-item group stays empty so
@@ -4773,11 +4735,16 @@ function bmBuildAdded(item,opts){
     cyl(g,0.028,0.028,0.34,0xb9c9d4,0,1.0,-d/2+0.1,{metal:0.85,rough:0.25});
     box(g,0.05,0.04,0.26,0xb9c9d4,0,1.16,-d/2+0.2,{metal:0.85,rough:0.25});
   }else if(item.kind==='toilet'){
-    box(g,w,0.62,0.24,0xffffff,0,0.72,-d/2+0.12,{round:0.04,rough:0.35});
-    cyl(g,w*0.42,w*0.3,0.42,0xffffff,0,0.21,d*0.08,{rough:0.35,seg:20});
-    var seat=cyl(g,w*0.48,w*0.48,0.07,0xe8eef2,0,0.45,d*0.1,{rough:0.4,seg:22});
-    seat.scale.z=1.25;
-    cyl(g,w*0.34,w*0.34,0.03,0xbfe9f7,0,0.47,d*0.12,{cast:false,seg:20});
+    // Ceramic GLB approximation used only until the real asset loads.
+    // Footprint remains 0.5x1; tank at -Z, bowl at +Z.
+    box(g,0.43,0.47,0.22,0xf8f6f0,0,0.63,-0.27,{round:0.065,rough:0.35});
+    box(g,0.44,0.055,0.23,0xffffff,0,0.88,-0.27,{round:0.02,rough:0.35});
+    cyl(g,0.16,0.12,0.34,0xf8f6f0,0,0.17,0.10,{rough:0.35,seg:20});
+    var bowl=sph(g,0.235,0xf8f6f0,0,0.36,0.10,{sy:0.65,sz:1.22,rough:0.35});
+    var seat=cyl(g,0.23,0.23,0.045,0xffffff,0,0.50,0.10,{rough:0.35,seg:24});
+    seat.scale.z=1.22;
+    var water=cyl(g,0.155,0.15,0.025,0xbfe9f7,0,0.526,0.10,{cast:false,seg:24});
+    water.scale.z=1.25;
   }else if(item.kind==='bathtub'){
     box(g,w,0.58,d,0xffffff,0,0.29,0,{round:0.12,rough:0.35});
     box(g,w-0.22,0.1,d-0.22,0x9fd8ef,0,0.55,0,{round:0.08,cast:false,rough:0.25});
@@ -5880,7 +5847,7 @@ var _propM=new THREE.Matrix4(),_propQ=new THREE.Quaternion(),
 function bmSyncPropBatches(){
   var byAsset={};
   bmItems.forEach(function(item){
-    if(item.hidden||item.exist||(!BM_DESK_PROP[item.kind]&&item.kind!=='pc_desk'&&item.kind!=='plant'))return;
+    if(item.hidden||item.exist||(!BM_DESK_PROP[item.kind]&&item.kind!=='pc_desk'&&item.kind!=='plant'&&item.kind!=='toilet'))return;
     var m=library.meshFor(item);
     if(!m)return;
     (byAsset[m.id]=byAsset[m.id]||{mesh:m,items:[]}).items.push(item);
@@ -6755,11 +6722,44 @@ function bmItemThumbnail(entry){
         &&n.geometry.userData.officeShared))n.geometry.dispose();
     });
     bmThumbCache[key]=url;
+    if(kind==='toilet')bmToiletThumbAsset=library.key({kind:'toilet',w:0.5,d:1,label:'馬桶',exist:null});
     return url;
   }catch(e){return '';}
 }
+var bmToiletThumbAsset='procedural';
+function bmRefreshToiletPreviews(){
+  if(!bmThumbCache||!bmOpen)return;
+  var item={kind:'toilet',w:0.5,d:1,label:'馬桶',exist:null,hidden:false};
+  var asset=library.key(item);
+  if(asset===bmToiletThumbAsset)return;
+  bmToiletThumbAsset=asset;
+  delete bmThumbCache[CREAM_STYLE_VERSION+':toilet'];
+  var entry=bmCatalogEntries().find(function(e){return e.kind==='toilet';});
+  if(entry){
+    var url=bmItemThumbnail(entry);
+    if(url)bmCatalogEl.querySelectorAll('img[data-thumb="toilet"]').forEach(function(img){
+      img.src=url;img.style.display='';
+    });
+  }
+  // Keep an already-active ghost at exactly its existing coordinates and
+  // orientation while swapping its silhouette for the loaded asset.
+  if(asset!=='procedural'&&bmGhost&&bmGhost.kind==='toilet'){
+    var model=library.model(item);
+    if(model){
+      var ghost=bmGhost, group=ghost.group;
+      group.children.slice().forEach(function(c){
+        if(!c.isLineLoop)group.remove(c);
+      });
+      ghost.mats.forEach(function(m){m.dispose();});
+      group.add(model);
+      ghost.mats=bmGhostMaterials(model);
+      bmGhostRefresh();
+    }
+  }
+}
 var bmThumbsQueued=false;
 function bmEnsureThumbs(){
+  bmRefreshToiletPreviews();
   /* one thumbnail per tick so entering build mode never freezes.
      A kind whose render throws is retried once at the end of the
      queue (a transient WebGL hiccup must not leave a permanently
@@ -7224,14 +7224,6 @@ function bmOverlapCount(item,ignoreIds){
   });
   return n;
 }
-/* structure pieces rotate in 90-degree steps only (like 明日之後: walls
-   sit on the grid, 4 orientations; no free 45-degree walls) */
-function bmRotStep(item){
-  /* mobile build: every piece rotates in 90-degree steps only, so a
-     tap always lands square on the grid (walls/floors were already
-     90-only; furniture no longer does 45-degree diagonals) */
-  return 90;
-}
 /* 明日之後 wall placement: snap to the nearest floor-tile edge midpoint
    (auto-orientated along the edge) or to the end of an existing wall so
    walls chain into a straight run. Returns null when nothing is close. */
@@ -7291,24 +7283,6 @@ function bmFloorOK(item){
     return floors.some(function(f){return bmPointInRect(p[0],p[1],f,0.02);});
   });
 }
-function bmFloorToast(kind){bmToast('要地板');}
-function bmFindFloorSpot(item){
-  for(var i=0;i<bmItems.length;i++){
-    var o=bmItems[i];
-    if(o.hidden)continue;
-    if(!bmIsSupportFloor(o))continue;
-    for(var k=0;k<5;k++){
-      var tx=o.x+(k===1?o.w/4:k===2?-o.w/4:0);
-      var tz=o.z+(k===3?o.d/4:k===4?-o.d/4:0);
-      var ox=item.x,oz=item.z;
-      item.x=bmSnapFor(item,tx);item.z=bmSnapFor(item,tz);bmClampCentre(item);
-      if(bmFloorOK(item)&&!bmOverlapCount(item))return true;
-      item.x=ox;item.z=oz;
-    }
-  }
-  return false;
-}
-var bmToastEl=null,bmToastT=0;
 function bmToast(msg){
   if(!bmToastEl){bmToastEl=document.createElement('div');bmToastEl.id='bmToast';
     bmToastEl.setAttribute('role','status');
@@ -7732,32 +7706,6 @@ function bmSelAction(act){
   bmMarkDirty();bmApplyToScene();bmRenderSel();
   if(act==='rot'||act==='rot-')bmToast('已旋轉');
 }
-function bmFreeSpot(w,d){
-  /* first free grid spot near the office (south open floor first),
-     then widening over the whole 280x280 map, so new pieces never
-     spawn hidden inside a room */
-  function free(x,z){
-    var hw=w/2,hd=d/2,lim=BM_MAP_R-0.5;
-    if(x-hw<-lim||x+hw>lim||z+hd>lim||z-hd<islandZmin(x)+0.8)return false;
-    var cand={kind:'desk',x:x,z:z,w:w,d:d,rot:0};
-    return !bmItems.some(function(o){
-      if(o.hidden||BM_NONSOLID[o.kind]||o.kind==='room')return false;
-      return bmRectOverlap(cand,o);
-    });
-  }
-  var xs=[0];
-  for(var i=1;i<=33;i++){xs.push(i*BM_CELL);xs.push(-i*BM_CELL);}
-  for(var z=10.5;z>=-10.5;z-=BM_CELL)
-    for(var j=0;j<xs.length;j++)
-      if(free(xs[j],z))return{x:xs[j],z:z};
-  for(var rad=1;rad<=280;rad++)
-    for(var dx=-rad;dx<=rad;dx++){
-      var dz=rad-Math.abs(dx);
-      if(free(dx*BM_CELL,9+dz*BM_CELL))return{x:dx*BM_CELL,z:9+dz*BM_CELL};
-      if(dz&&free(dx*BM_CELL,9-dz*BM_CELL))return{x:dx*BM_CELL,z:9-dz*BM_CELL};
-    }
-  return{x:0,z:9.5};
-}
 /* ---------- ghost placement (mobile-first) --------------------------
    Tapping a catalog card shows a translucent preview only. Dragging
    the preview itself moves it; dragging empty background orbits the
@@ -7882,6 +7830,20 @@ function bmWindowPreview(style){
   box(group,1,0.08,0.12,frame,0,2.12,0,{metal:0.35,rough:0.35});
   box(group,1,0.08,0.14,frame,0,0.88,0,{metal:0.35,rough:0.35});
   return group;}
+function bmGhostMaterials(group){
+  var mats=[];
+  group.traverse(function(o){
+    if(!o.isMesh)return;
+    o.castShadow=false;o.receiveShadow=false;
+    if(o.material){
+      var m=o.material.clone();
+      m.transparent=true;m.opacity=0.55;m.depthWrite=false;
+      m.userData={orig:(m.color?m.color.getHex():0xffffff)};
+      o.material=m;mats.push(m);
+    }
+  });
+    return mats;
+}
 function bmGhostStart(kind,style,label,source){
   if(bmGhost&&bmGhost.kind===kind
     &&(bmGhost.style||null)===(style||null)){bmGhostEnd();return;}
@@ -7894,17 +7856,7 @@ function bmGhostStart(kind,style,label,source){
   }else group=bmBuildAdded({id:'ghost',kind:kind,
     label:label||spec.label,style:style||undefined,x:0,z:0,
     w:spec.w,d:spec.d,rot:0,exist:null,hidden:false},{preview:true});
-  var mats=[];
-  group.traverse(function(o){
-    if(!o.isMesh)return;
-    o.castShadow=false;o.receiveShadow=false;
-    if(o.material){
-      var m=o.material.clone();
-      m.transparent=true;m.opacity=0.55;m.depthWrite=false;
-      m.userData={orig:(m.color?m.color.getHex():0xffffff)};
-      o.material=m;mats.push(m);
-    }
-  });
+  var mats=bmGhostMaterials(group);
   /* footprint outline: solid line = valid, dashed = invalid, so the
      state reads without relying on colour alone. Sized to the item
      footprint; the item itself does not move or resize. */
@@ -7974,40 +7926,6 @@ function bmGhostConfirm(){
   g.lastPlaced={x:g.x,z:g.z,rot:g.rot};
   if(!bmGhostNext(g)){bmSelectedId=item.id;bmSyncSelection();bmRenderSel();}
   bmToast(bmGhost?'已放置 · 可繼續放置':'已放置');
-}
-function bmAddItem(kind){
-  var spec=BM_KINDS[kind];
-  /* spawn at the centre of the camera view (the orbit target), snapped
-     to the grid; if that spot is occupied, spiral out to the nearest
-     free cell so the new piece never lands inside a wall or another
-     piece */
-  var cx=bmSnap(controls.target.x),cz=bmSnap(controls.target.z);
-  var item={id:'add-'+Date.now().toString(36)+'-'+Math.floor(Math.random()*9999),
-    kind:kind,label:spec.label,x:cx,z:cz,
-    w:spec.w,d:spec.d,rot:0,exist:null,hidden:false};
-  bmClampCentre(item);
-  if(bmOverlapCount(item)){
-    var found=null;
-    for(var rad=1;rad<=60&&!found;rad++)
-      for(var dx=-rad;dx<=rad&&!found;dx++){
-        var dz=rad-Math.abs(dx);
-        var tries=dz?[[dx,dz],[dx,-dz]]:[[dx,0]];
-        for(var ti=0;ti<tries.length;ti++){
-          item.x=bmSnap(cx+tries[ti][0]*BM_CELL);
-          item.z=bmSnap(cz+tries[ti][1]*BM_CELL);
-          bmClampCentre(item);
-          if(!bmOverlapCount(item)){found=true;break;}
-        }
-      }
-    if(!found){var spot=bmFreeSpot(spec.w,spec.d);item.x=spot.x;item.z=spot.z;}
-  }
-  if(!bmFloorOK(item)&&!bmFindFloorSpot(item)){
-    bmFloorToast(kind);return;
-  }
-  bmItems.push(item);bmSelectedId=item.id;
-  bmMarkDirty();bmApplyToScene();bmRenderSel();
-  bmSpawnFlash(item); /* highlight ring so the new piece is obvious */
-  bmToast('已放置');
 }
 /* expanding highlight ring at a freshly spawned / duplicated piece */
 var bmSpawnRing=null,bmSpawnUntil=0;
@@ -11137,16 +11055,6 @@ function planIdle(who,dur,wave){
   a.plan={state:'idle',until:performance.now()+dur*1000,spot:null};
   if(wave)setWave(who,2000);
 }
-/* walk-in / stand-up legs for seats: leave via the front approach
-   point of the seat you are on, enter via the front approach point
-   of the seat you are heading to — never through a backrest */
-function seatQueue(a,spot){
-  var pts=[];
-  if(a.sitting&&a.seatExit)pts.push(a.seatExit);
-  if(spot.sitting&&spot.approach)pts.push(spot.approach);
-  else pts.push([spot.x,spot.z]);
-  return pts;
-}
 function exitQueue(a,pts){
   return a.seatExit?[a.seatExit].concat(pts):pts;
 }
@@ -11808,10 +11716,6 @@ function itemSpotsFor(who,item){
     return spots;
   }
   return[spotForItem(item,who,0)];
-}
-function itemSpotFor(who,item){
-  var spots=itemSpotsFor(who,item);
-  return spots.length?spots[0]:null;
 }
 function fiCallToItem(who,item){
   var elig=interactionEligibility(who,item,bmItems,seatLocks);

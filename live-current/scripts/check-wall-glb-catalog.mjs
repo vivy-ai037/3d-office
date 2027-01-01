@@ -14,7 +14,7 @@
 // three GLB-sourced styles above stay registered unchanged.
 // Run: bun scripts/check-wall-glb-catalog.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { BM_KINDS, BM_FINE, BM_FLOOR_REQ } from "../client/src/office/catalog.ts";
@@ -61,15 +61,14 @@ for (const { style, texKind, label, ids } of WALLS) {
   for (const a of variants) {
     ok(ids.includes(a.id) && a.w === 2 && a.d === 0.5 && a.always === false
       && a.instanced === false, `${a.id} catalogue entry 2.0x0.5 texture-source (unified panel renders)`);
-    const buf = readFileSync(new URL(
-      "../client/src/assets/furniture/" + a.id + ".glb", import.meta.url));
-    ok(buf.length === a.bytes
-      && createHash("sha256").update(buf).digest("hex") === a.sha256,
-      `${a.id} bytes=${a.bytes} sha256 match`);
     const payload = JSON.parse(read("server/src/assets/furniture/" + a.id + ".ts")
       .match(/payload = (.*);/)[1]);
-    ok(gunzipSync(Buffer.from(payload.chunk, "base64")).equals(buf),
-      `${a.id} Actions payload decodes byte-identical`);
+    const buf=gunzipSync(Buffer.from(payload.chunk,"base64"));
+    ok(buf.length === a.bytes && payload.bytes === a.bytes
+      && createHash("sha256").update(buf).digest("hex") === a.sha256,
+      `${a.id} Actions payload bytes/sha256 match`);
+    const source=new URL("../client/src/assets/furniture/" + a.id + ".glb",import.meta.url);
+    if(existsSync(source))ok(readFileSync(source).equals(buf),`${a.id} source matches`);
     const j = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)));
     ok(j.meshes.length === 1 && j.meshes[0].primitives.length === 1
       && j.materials.length === 1 && (j.images || []).length === 1,
@@ -89,9 +88,9 @@ for (const { style, texKind, label, ids } of WALLS) {
       `${a.id} assetFits only at locked 2.0x0.5`);
   }
 }
-ok(Object.keys(BM_KINDS).length === 59,
-  `catalogue 59 kinds (${Object.keys(BM_KINDS).length})`);
-ok(C.length === 31, `asset catalogue 31 GLBs (${C.length})`);
+ok(Object.keys(BM_KINDS).length === 58,
+  `catalogue 58 kinds (${Object.keys(BM_KINDS).length})`);
+ok(C.length === 33, `asset catalogue 33 GLBs (${C.length})`);
 // Unified model only: legacy wall kinds gone from catalogue.
 ok(BM_KINDS.wall.w === 2 && !BM_KINDS.glasswall && !BM_KINDS.doorwall
   && scene.includes("item.kind==='wall'"),

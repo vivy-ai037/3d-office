@@ -6,18 +6,18 @@
 // approximations (old looks deleted), like chair/workstation.
 // Run: node scripts/check-all-glb-live.mjs
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {readFileSync,existsSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {gunzipSync} from 'node:zlib'
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
 let n=0;const ok=(c,m)=>{assert(c,m);console.log('ok',m);n++}
 const C=JSON.parse(read('server/src/assets/furniture.ts')
   .match(/furnitureCatalog = (.*?) as const;/)[1])
-ok(C.length===31,`catalogue has all 31 GLBs (${C.length})`)
+ok(C.length===33,`catalogue has all 33 GLBs (${C.length})`)
 const kinds=[...new Set(C.map(a=>a.kind))].sort()
 ok(kinds.join()===['chair','nook_coffee','nook_journal','nook_lamp',
   'nook_planter','pc_desk','plant','sofa','table',
-  'toilet_men_sign','toilet_women_sign','wall_cream_panel',
+  'toilet','toilet_men_sign','toilet_women_sign','wall_cream_panel',
   'wall_glass_mint','wall_wood_slat','workstation'].join(),
   'GLB kinds: '+kinds.join(','))
 for(const a of C){
@@ -25,12 +25,12 @@ for(const a of C){
   // every other GLB always replaces its kind. Sofa v2 standard+lite.
   const wallRetired=a.kind.startsWith('wall_')
   ok(a.always===!wallRetired,`${a.id} always:${a.always} (${wallRetired?'wall texture source, unified panel renders':'replaces old '+a.kind})`)
-  const buf=readFileSync(new URL('../client/src/assets/furniture/'+a.id+'.glb',import.meta.url))
-  ok(buf.length===a.bytes&&createHash('sha256').update(buf).digest('hex')===a.sha256,
-    `${a.id} file bytes/sha256 match catalogue`)
   const payload=JSON.parse(read('server/src/assets/furniture/'+a.id+'.ts').match(/payload = (.*);/)[1])
-  ok(gunzipSync(Buffer.from(payload.chunk,'base64')).equals(buf),
-    `${a.id} Actions payload decodes byte-identical`)
+  const buf=gunzipSync(Buffer.from(payload.chunk,'base64'))
+  ok(buf.length===a.bytes&&payload.bytes===a.bytes&&createHash('sha256').update(buf).digest('hex')===a.sha256,
+    `${a.id} Actions payload bytes/sha256 match catalogue`)
+  const sourceFile=new URL('../client/src/assets/furniture/'+a.id+'.glb',import.meta.url)
+  if(existsSync(sourceFile))ok(readFileSync(sourceFile).equals(buf),`${a.id} optional source matches runtime payload`)
 }
 const dash=read('client/src/office/dashboard.js')
 const lib=read('client/src/office/assetLibrary.js')
@@ -53,6 +53,6 @@ ok(sofa.find(a=>a.variant==='standard').bytes===1037288
   &&sofa.find(a=>a.variant==='lite').bytes===333260,
   'sofa v2 bytes 1037288 / lite 333260')
 ok(scene.includes('buildUnifiedWall')&&scene.includes('buildUnifiedFloor')
-  &&scene.includes('WALL_TEXTURE_DATA')&&scene.includes("bmGhostStart('window')"),
+  &&scene.includes('WALL_TEXTURE_DATA')&&scene.includes("bmGhostStart(entry.kind,entry.style,entry.label)")&&scene.includes("g.kind==='window'"),
   'unified wall/floor renderer + window attach entry wired in scene')
 console.log('sofa/wall/floor renderer checks ok')
