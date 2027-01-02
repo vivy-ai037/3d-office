@@ -10241,8 +10241,18 @@ function retryCharacterGlbs(){
 if(glbRetryBtn)glbRetryBtn.addEventListener('click',retryCharacterGlbs);
 var charErrorRetry=document.getElementById('charErrorRetry');
 if(charErrorRetry)charErrorRetry.addEventListener('click',retryCharacterGlbs);
+const wardrobeBuffers=new Map();
 async function readLook(id){
   if(['ceo','coo','vivy'].includes(id))return decodeEmbeddedGlb(id);
+  // Cache only the alternate Vivy look when it is actually requested.
+  if(id==='vivy1'){
+    if(!wardrobeBuffers.has(id)){
+      const task=api.getOfficeLook({id}).then(payload=>decodeEmbeddedGlbBytes(id,payload,[payload.chunk],true))
+        .catch(e=>{wardrobeBuffers.delete(id);throw e;});
+      wardrobeBuffers.set(id,task);
+    }
+    return wardrobeBuffers.get(id);
+  }
   const payload=await api.getOfficeLook({id});
   return decodeEmbeddedGlbBytes(id,payload,[payload.chunk],true);
 }
@@ -11934,8 +11944,37 @@ function staffRoute(from,to){
   const bounds=charGridBounds(colliders,from,to);
   return charLegPath(from,to,charBlockedGrid(colliders,bounds),bounds,0);
 }
+// Furniture-relative standing destinations. Use the same catalogue sizes,
+  // saved rotations and collider clearance as the build/navigation system.
+let staffDestinationCache={at:-Infinity,rows:[]};
+function staffDestinations(from){
+  const now=performance.now();
+  if(now-staffDestinationCache.at>1800){
+    const rows=[],colliders=bmColliders();
+    const categories={workstation:'work',pc_desk:'work',desk:'work',whiteboard:'work',
+      coffee_machine:'pantry',water_dispenser:'pantry',snack_rack:'pantry',fridge:'pantry',
+      counter:'pantry',sofa:'rest',armchair:'rest',bench:'rest'};
+    for(const item of bmItems){
+      const kind=categories[item.kind];if(item.hidden||!kind)continue;
+      const t=(item.rot||0)*Math.PI/180,cs=Math.cos(t),sn=Math.sin(t);
+      for(const [lx,lz] of [[0,item.d/2+.66],[0,-item.d/2-.66],[item.w/2+.66,0],[-item.w/2-.66,0]]){
+        const x=item.x+lx*cs+lz*sn,z=item.z-lx*sn+lz*cs;
+        if(staffFree(x,z,colliders))rows.push({x,z,kind,faceYaw:Math.atan2(item.x-x,item.z-z)});
+      }
+    }
+    staffDestinationCache={at:now,rows};
+  }
+  // Empty scene or a blocked furniture group still offers safe short walks.
+  const fallback=[];
+  for(let i=0;i<8;i++){
+    const a=i*Math.PI/4,x=from[0]+3*Math.cos(a),z=from[1]+3*Math.sin(a);
+    fallback.push({x,z,kind:'roam',faceYaw:a});
+  }
+  return staffDestinationCache.rows.concat(fallback);
+}
 const staff=staffLayer(THREE,scene,api,{
   ground:bmGroundY,point:bmFloorPoint,valid:staffFree,route:staffRoute,
+  candidates:staffDestinations,camera,
   spawn:(x,z)=>{
     const cols=bmColliders();
     if(staffFree(x,z,cols))return [x,z];
@@ -12223,7 +12262,7 @@ function animate(now){
     visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun,skyElevNow);
     finishes.update(profile,scene.background,hemi,sun,skyDayF,!!bmDrag);
     updateGlb(dt,t);
-    staff.tick(dt);
+    staff.tick(dt,profile);
     updateCeoGlb(dt,t);
     updateVivyGlb(dt,t);
     updateEmojiBubbles();

@@ -1,6 +1,7 @@
 import { defineAction, z } from "@hatch/space-sdk";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
+import {staffLitePayloads} from "./assets/staff-lite";
 const table = schema.officeStaff;
 const coordinate = z.number().finite().min(-40).max(40);
 const fields = z.object({
@@ -14,6 +15,12 @@ const identifier=z.object({id:z.string().uuid()});
 const record=fields.extend({...position.shape,...identifier.shape,updatedAt:z.number()});
 const ok=z.object({ok:z.boolean()});
 export const staffActions={
+  getOfficeStaffLite:defineAction({
+    description:"Fetch the on-demand, distance-optimized staff GLB; shared by all employees of the same model.",
+    request:z.object({model:z.enum(["female","male"])}),
+    response:z.object({bytes:z.number(),sha256:z.string(),chunk:z.string()}),
+    async handler(_ctx,args){return staffLitePayloads[args.model];}
+  }),
   listOfficeStaff:defineAction({
     description:"List persistent office employees for all collaborating clients. Independent of scene layout.",
     request:z.object({}), response:z.object({staff:z.array(record)}),

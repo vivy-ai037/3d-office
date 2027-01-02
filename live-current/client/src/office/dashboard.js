@@ -109,7 +109,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
       if(!showStats||!panel.classList.contains('open')||extras.hidden)return
       const s=performanceOptions.stats()
       const fmt=v=>Number.isFinite(v)?v.toLocaleString():'—'
-      monitor.textContent=(tierName[s.effectiveTier]||'')+' · FPS '+fmt(s.fps)+' · CPU 幀耗時 '+fmt(s.cpuMs)+' ms · Draw Calls '+fmt(s.calls)+' · 三角面 '+fmt(s.triangles)+' · 貼圖 '+fmt(s.textures)+' · 幾何 '+fmt(s.geometries)+' · 陰影 '+fmt(s.shadowSize)+' px · 接觸陰影 '+fmt(s.contactDrawCalls)+' 批次 · 自適應級別 '+fmt(s.qualityStep)
+      monitor.textContent=(tierName[s.effectiveTier]||'')+' · FPS '+fmt(s.fps)+' · CPU 幀耗時 '+fmt(s.cpuMs)+' ms · Draw Calls '+fmt(s.calls)+' · 三角面 '+fmt(s.triangles)+' · 貼圖 '+fmt(s.textures)+' · 幾何 '+fmt(s.geometries)+' · 陰影 '+fmt(s.shadowSize)+' px · 接觸陰影 '+fmt(s.contactDrawCalls)+' 批次 · 自適應級別 '+fmt(s.qualityStep)+' · 員工 '+fmt(s.visibleStaff)+'/'+fmt(s.staff)+' · 遠距模型 '+fmt(s.liteStaff)+' · 員工三角面 '+fmt(s.staffTriangles)
     }
     statsButton.onclick=()=>{
       showStats=!showStats;monitor.hidden=!showStats

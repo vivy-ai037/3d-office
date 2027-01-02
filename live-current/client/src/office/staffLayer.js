@@ -1,34 +1,49 @@
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { bindHumanoidRig } from './humanoidRig.js';
 import { normalizeStaffModel, STAFF_HEIGHT } from './staffPlacement.js';
+import {firstDeparture,staffEpisode,planStaffTrip,staffRenderPolicy} from './staffRoutine.js';
 import * as female from '../assets/staffFemale.js';
 import * as male from '../assets/staffMale.js';
 
 // One parsed template per model; SkeletonUtils gives every employee a private
 // skeleton, while textures/materials/geometries are shared.
 export function staffLayer(T,scene,api,options){
-  const {ground,point,valid,route,spawn,notify,decode,canShow}=options;
+  const {ground,point,valid,route,spawn,notify,decode,canShow,candidates,camera}=options;
   const templates=new Map(), live=new Map();
   let rows=[], pending=null, busy=false, selected='', lastSignature='', refreshQueued=false;
-  const loadModel=async kind=>{
-    const pack=kind==='female' ? female : male;
-    const bytes=await decode('staff-'+kind,{bytes:pack.bytes},pack.chunks,true);
+  let nextPlanner=0,nextRenderCheck=0,lastTier='balanced',liteRetryAt=0;
+  const frustum=new T.Frustum(),viewProjection=new T.Matrix4(),sphere=new T.Sphere(new T.Vector3(),1.25);
+  const poseQuat=new T.Quaternion();
+  const distance=a=>camera?camera.position.distanceTo(a.root.position):10;
+  const desiredLod=a=>staffRenderPolicy(distance(a),lastTier,a.lod,a.row.model).lod;
+  const visibleStatus={work:'工位附近',pantry:'茶水區',rest:'休息區',roam:'散步',manual:'移動中'};
+  function showActivity(a,text){
+    if(a.activityText===text)return;
+    a.activityText=text;
+    if(a.tag){disposeLabel(a);a.tag=label(a.row.name+' · '+text);a.tag.visible=a.visible&&a.labelVisible!==false;a.root.add(a.tag);}
+    const node=list?.querySelector('[data-staff-activity="'+a.row.id+'"]');
+    if(node)node.textContent=text;
+  }
+  const loadModel=async (kind,lod)=>{
+    const pack=lod==='lite'?await api.getOfficeStaffLite({model:kind}):(kind==='female'?female:male);
+    const bytes=await decode('staff-'+kind+'-'+lod,{bytes:pack.bytes},pack.chunks||[pack.chunk],true);
     if(globalThis.crypto?.subtle){const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');if(hash!==pack.sha256)throw Error('Staff GLB checksum mismatch');}
     const gltf=await new T.GLTFLoader().parseAsync(bytes,'');
     const wrapper=normalizeStaffModel(T,gltf.scene);
-    wrapper.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;
+    wrapper.traverse(o=>{if(o.isMesh){o.castShadow=false;o.receiveShadow=true;
       // Shared materials; preserve embedded base color and normal maps.
       if(o.material){o.material.metalness=Math.min(o.material.metalness??0,.15);o.material.roughness=Math.max(o.material.roughness??.6,.55);}
     }});
     if(!bindHumanoidRig(T,wrapper).valid)throw Error('Staff rig failed validation');
     return wrapper;
   };
-  function template(kind){
-    if(!templates.has(kind)){
-      const p=loadModel(kind).catch(e=>{templates.delete(kind);throw e;});
-      templates.set(kind,p);
+  function template(kind,lod){
+    const key=kind+':'+lod;
+    if(!templates.has(key)){
+      const p=loadModel(kind,lod).catch(e=>{templates.delete(key);throw e;});
+      templates.set(key,p);
     }
-    return templates.get(kind);
+    return templates.get(key);
   }
   function label(text){
     const c=document.createElement('canvas');c.width=384;c.height=88;
@@ -49,16 +64,20 @@ export function staffLayer(T,scene,api,options){
     const root=new T.Group();root.name='staff:'+row.id;
     const p=spawn(row.x,row.z);root.position.set(p[0],ground(p[0],p[1]),p[1]);
     root.rotation.y=Math.PI;scene.add(root);
-    const a={root,row,model:null,tag:label(row.name),path:[],target:[row.x,row.z],phase:0,pose:[],loadToken:0,failedAt:0};root.add(a.tag);live.set(row.id,a);
-    install(a,row.model);return a;
+    const a={root,row,model:null,tag:label(row.name),path:[],target:[row.x,row.z],phase:0,pose:[],loadToken:0,failedAt:0,
+      episode:0,nextDeparture:performance.now()+firstDeparture(row.id),activity:null,activityText:'待命',visible:true,lod:'standard',loading:false,poseClock:0,triangles:0};
+    root.add(a.tag);live.set(row.id,a);
+    install(a,row.model,performance.now()<liteRetryAt?'standard':desiredLod(a));return a;
   }
-  function install(a,kind){
+  function install(a,kind,lod='standard'){
     const token=++a.loadToken;
-    template(kind).then(src=>{
+    a.loading=true;
+    template(kind,lod).then(src=>{
       if(live.get(a.row.id)!==a||a.loadToken!==token)return;
       const model=clone(src);
       if(a.model){a.root.remove(a.model);a.model.traverse(o=>{if(o.isSkinnedMesh)o.skeleton.dispose();});}
-      a.model=model;a.root.add(model);a.root.updateMatrixWorld(true);
+      a.model=model;a.kind=kind;a.lod=lod;a.triangles=0;a.root.add(model);a.root.updateMatrixWorld(true);
+      model.traverse(o=>{if(o.isMesh)a.triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;});
       const rig=bindHumanoidRig(T,model);a.pose=[];
       // Convert the office-world X axis into each joint's rest-local frame.
       // This supports down-arms A-pose as well as articulated humanoid rigs.
@@ -68,44 +87,99 @@ export function staffLayer(T,scene,api,options){
         const axis=new T.Vector3(1,0,0).applyQuaternion(a.root.getWorldQuaternion(new T.Quaternion())).applyQuaternion(q.invert());
         a.pose.push({name,b,rest:b.quaternion.clone(),axis});
       }
-      a.failedAt=0;
-    }).catch(e=>{if(live.get(a.row.id)===a){a.failedAt=Date.now();notify('員工模型暫未載入：'+String(e.message||e));}});
+      a.failedAt=0;a.loading=false;a.model.visible=a.visible;a.shadow=undefined;
+    }).catch(e=>{
+      if(live.get(a.row.id)!==a||a.loadToken!==token)return;
+      a.loading=false;
+      if(lod==='lite'){liteRetryAt=performance.now()+60000;if(!a.model||a.kind!==kind)install(a,kind,'standard');return;}
+      a.failedAt=Date.now();notify('員工模型暫未載入：'+String(e.message||e));
+    });
   }
   function sync(next){
     const ids=new Set(next.map(r=>r.id));for(const id of live.keys())if(!ids.has(id))remove(id);
     for(const row of next){
       let a=live.get(row.id);if(!a){add(row);continue;}
-      if(a.row.name!==row.name){disposeLabel(a);a.tag=label(row.name);a.root.add(a.tag);}
-      if(a.row.model!==row.model)install(a,row.model);
+      if(a.row.name!==row.name){disposeLabel(a);a.tag=label(row.name+' · '+a.activityText);a.root.add(a.tag);}
+      if(a.row.mode!==row.mode){if(a.activity?.goal){a.path=[];a.activity=null;}a.nextDeparture=performance.now()+firstDeparture(row.id);showActivity(a,'待命');}
+      if(a.row.model!==row.model)install(a,row.model,performance.now()<liteRetryAt?'standard':desiredLod(a));
       else if(a.failedAt&&Date.now()-a.failedAt>20000){a.failedAt=0;install(a,row.model);}
-      if(a.target[0]!==row.x||a.target[1]!==row.z){
+      const sameFields=['name','department','model','mode'].every(k=>a.row[k]===row[k]);
+      if(a.target[0]!==row.x||a.target[1]!==row.z||(sameFields&&a.row.updatedAt!==row.updatedAt)){
         a.target=[row.x,row.z];
         const path=route([a.root.position.x,a.root.position.z],a.target);
-        a.path=path||[];if(!path)notify(row.name+' 嘅目的地通道受阻');
+        a.path=path||[];a.activity={manual:true};a.nextDeparture=performance.now()+30000;
+        showActivity(a,path?'移動中':'通道受阻');if(!path)notify(row.name+' 嘅目的地通道受阻');
       }
       a.row=row;
     }
     rows=next;
   }
-  function tick(dt){
+  function plan(a,now){
+    const from=[a.root.position.x,a.root.position.z];
+    const episode=staffEpisode(a.row.id,a.episode++);
+    const occupied=[...live.values()].filter(b=>b!==a).map(b=>b.activity?.goal?[b.activity.goal.x,b.activity.goal.z]:[b.root.position.x,b.root.position.z]);
+    const trip=planStaffTrip({from,episode,candidates:candidates(from),occupied,route,valid});
+    if(!trip){a.nextDeparture=now+7000+firstDeparture(a.row.id);showActivity(a,'待命');return;}
+    a.activity=trip;a.path=trip.path.slice();showActivity(a,'前往'+visibleStatus[trip.goal.kind]);
+  }
+  function updateRenderBudget(now,profile){
+    lastTier=profile?.tier||lastTier;
+    if(now<nextRenderCheck)return;
+    nextRenderCheck=now+350;
+    if(camera){camera.updateMatrixWorld(true);frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));}
+    const ranked=[...live.values()].map(a=>({a,d:distance(a)})).sort((a,b)=>a.d-b.d);
+    const shadowBudget=lastTier==='efficient'?3:lastTier==='balanced'?6:10;
+    let shadows=0;
+    for(const {a,d} of ranked){
+      sphere.center.copy(a.root.position);sphere.center.y+=.85;
+      a.visible=!camera||frustum.intersectsSphere(sphere);
+      const policy=staffRenderPolicy(d,lastTier,a.lod,a.row.model);a.poseHz=policy.poseHz;
+      a.labelVisible=policy.label;if(a.tag)a.tag.visible=a.visible&&policy.label;
+      if(a.model){
+        a.model.visible=a.visible;
+        const shadow=a.visible&&d<34&&shadows<shadowBudget;if(shadow)shadows++;
+        if(a.shadow!==shadow){a.shadow=shadow;a.model.traverse(o=>{if(o.isMesh)o.castShadow=shadow;});}
+      }
+      if(a.visible&&a.model&&!a.loading&&policy.lod!==a.lod&&!(policy.lod==='lite'&&now<liteRetryAt)){
+        install(a,a.row.model,policy.lod);
+      }
+    }
+  }
+  function tick(dt,profile){
+    const now=performance.now();const show=canShow();
+    if(show)updateRenderBudget(now,profile);
     for(const a of live.values()){
-      const root=a.root;root.visible=canShow();
-      if(!root.visible)continue;
+      const root=a.root;root.visible=show;
+      if(!show)continue;
+      // Stagger planning, cap A* work to one NPC per window. AI/player do
+      // not get autonomous orders; their explicit move target is respected.
+      if(a.row.mode==='npc'&&a.model&&!a.path.length&&now>=a.nextDeparture&&now>=nextPlanner){
+        nextPlanner=now+700;plan(a,now);
+      }
       let moving=false;
       if(a.path.length){
         const [x,z]=a.path[0],dx=x-root.position.x,dz=z-root.position.z,d=Math.hypot(dx,dz);
-        if(d<.05)a.path.shift();
-        else{
+        if(d<.05){
+          a.path.shift();
+          if(!a.path.length){
+            if(a.activity?.goal){root.rotation.y=a.activity.goal.faceYaw;a.nextDeparture=now+a.activity.waitMs;showActivity(a,visibleStatus[a.activity.goal.kind]);}
+            else{a.nextDeparture=now+30000;showActivity(a,'待命');a.activity=null;}
+          }
+        }else{
           const step=Math.min(d,dt*1.4),nx=root.position.x+dx/d*step,nz=root.position.z+dz/d*step;
-          // A layout edit can invalidate an already planned movement.
-          if(!valid(nx,nz)){a.path=[];}
+          if(!valid(nx,nz)){a.path=[];a.activity=null;a.nextDeparture=now+6000;showActivity(a,'通道受阻');}
           else{root.position.x=nx;root.position.z=nz;root.rotation.y=Math.atan2(dx,dz);moving=true;}
         }
       }
-      if(!moving&&!a.path.length&&Date.now()-(a.lastCheck||0)>1500&&(a.lastCheck=Date.now())&&!valid(root.position.x,root.position.z)){const p=spawn(root.position.x,root.position.z);root.position.x=p[0];root.position.z=p[1];}
+      if(!moving&&!a.path.length&&Date.now()-(a.lastCheck||0)>1500&&(a.lastCheck=Date.now())&&!valid(root.position.x,root.position.z)){
+        const p=spawn(root.position.x,root.position.z);root.position.x=p[0];root.position.z=p[1];a.activity=null;a.nextDeparture=now+3000;
+      }
       root.position.y=ground(root.position.x,root.position.z);
-      a.phase+=dt*(moving?7:2);
-      const wave=Math.sin(a.phase),q=new T.Quaternion(),stride=a.row.model==='female'?.15:.26;
+      a.phase+=dt*(moving?7:2);a.poseClock+=dt;
+      // Offscreen NPCs still navigate, but their skin poses are not updated.
+      if(!a.visible||a.poseClock<1/(a.poseHz||15))continue;
+      a.poseClock=0;
+      const wave=Math.sin(a.phase),stride=a.row.model==='female'?.15:.26;
       for(const p of a.pose){
         let angle=0;
         if(moving){
@@ -114,7 +188,7 @@ export function staffLayer(T,scene,api,options){
           if(p.name.startsWith('shin_'))angle=stride*.7*Math.max(0,wave*sign);
           if(p.name.startsWith('upperArm_'))angle=-.15*wave*sign;
         }else if(p.name==='chest')angle=.012*wave;
-        p.b.quaternion.copy(p.rest).multiply(q.setFromAxisAngle(p.axis,angle));
+        p.b.quaternion.copy(p.rest).multiply(poseQuat.setFromAxisAngle(p.axis,angle));
       }
     }
   }
@@ -122,7 +196,7 @@ export function staffLayer(T,scene,api,options){
   // game's other features; no overlapping second floating toolbar.
   const section=document.createElement('section');section.dataset.page='員工';section.hidden=true;
   section.style.overflowWrap='anywhere';
-  section.innerHTML='<h2>員工管理</h2><form id="staffForm"><label>姓名 <input name="name" required maxlength="24"></label><label>部門 <input name="department" maxlength="32"></label><label>模型 <select name="model"><option value="female">F_Staff</option><option value="male">M_Staff</option></select></label><label>類型 <select name="mode"><option value="npc">NPC</option><option value="bot">AI Bot</option><option value="player">玩家</option></select></label><button type="submit">新增員工 · 選擺位</button> <button type="button" data-reset>清除編輯</button></form><p role="status" data-note>新增後點一下空地。類型係員工分類，AI 可透過 API 設目的地。</p><div data-list></div>';
+  section.innerHTML='<h2>員工管理</h2><form id="staffForm"><label>姓名 <input name="name" required maxlength="24"></label><label>部門 <input name="department" maxlength="32"></label><label>模型 <select name="model"><option value="female">F_Staff</option><option value="male">M_Staff</option></select></label><label>類型 <select name="mode"><option value="npc">NPC</option><option value="bot">AI Bot</option><option value="player">玩家</option></select></label><button type="submit">新增員工 · 選擺位</button> <button type="button" data-reset>清除編輯</button></form><p role="status" data-note>新增後點一下空地。NPC 會自動逛工作區、茶水間及休息區；AI Bot／玩家由指令控制。</p><div data-list></div>';
   const form=section.querySelector('form'),status=section.querySelector('[data-note]'),list=section.querySelector('[data-list]');
   form.style.cssText='display:grid;gap:8px';
   for(const l of form.querySelectorAll('label'))l.style.cssText='display:grid;gap:4px';
@@ -146,7 +220,7 @@ export function staffLayer(T,scene,api,options){
       const block=document.createElement('div');block.className='office-staff-row';block.style.cssText='padding:10px 0;border-top:1px solid #dccfb4';
       const name=document.createElement('strong');name.textContent=row.name;
       const info=document.createElement('p');info.textContent=[row.department,row.model==='female'?'F_Staff':'M_Staff',row.mode].filter(Boolean).join(' · ');
-      block.append(name,info);
+      const state=document.createElement('p');state.dataset.staffActivity=row.id;state.textContent=live.get(row.id)?.activityText||'待命';block.append(name,info,state);
       function button(text,fn){const b=document.createElement('button');b.type='button';b.textContent=text;b.style.cssText='margin:3px;padding:0 9px;border-radius:9px;background:#e6eadc;color:#31574b';b.onclick=fn;block.append(b);}
       button('編輯',()=>{selected=row.id;for(const k of ['name','department','model','mode'])fields.namedItem(k).value=row[k];submit.textContent='儲存修改';});
       button('移動',()=>{pending={row};document.getElementById('panel').classList.remove('open');note('點一下要去嘅空地，Esc 取消');});
@@ -174,5 +248,8 @@ export function staffLayer(T,scene,api,options){
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&pending){pending=null;note('已取消員工擺位');}});
   setInterval(refresh,5000);void refresh();
-  return {section,tick,place,stats:()=>({staff:live.size,staffTemplates:templates.size})};
+  return {section,tick,place,stats:()=>({staff:live.size,staffTemplates:templates.size,
+    visibleStaff:[...live.values()].filter(a=>a.visible).length,
+    liteStaff:[...live.values()].filter(a=>a.lod==='lite').length,
+    staffTriangles:[...live.values()].filter(a=>a.visible).reduce((n,a)=>n+a.triangles,0)})};
 }
