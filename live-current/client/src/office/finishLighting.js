@@ -70,11 +70,14 @@ if(officeFinish.z>0.) {
   vec3 viewRay=normalize(vViewPosition);
   vec3 reflected=inverseTransformDirection(reflect(-viewRay,normal),viewMatrix);
   float facing=1.-clamp(abs(dot(viewRay,normal)),0.,1.);
-  float fresnel=facing*facing*(.6+.4*facing);
+  float fresnel=.04+.96*pow(facing,5.);
   float skyWeight=smoothstep(-.3,.34,reflected.y);
   vec3 radiance=mix(officeGround,officeSky,skyWeight);
   radiance+=officeKey.rgb*pow(max(0.,dot(reflected,officeSun)),32.)*.42;
-  float sheen=(.19+.62*fresnel)*officeFinish.z*(1.-.55*roughnessFactor);
+  float sheen=(.08+.68*fresnel)*officeFinish.z*(1.-.65*roughnessFactor);
+  // Thin-pane absorption approximation; preserve existing fade/alpha.
+  vec3 absorption=exp(-vec3(.065,.025,.04)*min(3.,1./max(.2,1.-facing)));
+  outgoingLight*=mix(vec3(1.),absorption,officeFinish.z*.55);
   outgoingLight=mix(outgoingLight,radiance,sheen);
   diffuseColor.a=clamp(diffuseColor.a*(1.+.40*fresnel*officeFinish.z),0.,1.);
 }

@@ -23,7 +23,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <p>單指或滑鼠左鍵拖曳旋轉，雙指平移、捏合縮放。建造時拖地板或未選物件轉視角，點選家具後再拖可搬動，地板可用方向鍵或 Alt 拖動，俯視圖拖動平移。</p>
     <h2>模型及效能</h2>
     <label>畫面質素 <select id="visualQuality" aria-label="畫面質素">
-      <option value="auto">自動</option><option value="refined">精緻</option>
+      <option value="auto">自動</option><option value="cinema">電影</option><option value="refined">精緻</option>
       <option value="balanced">均衡</option><option value="efficient">流暢</option>
       <option value="classic">原有畫質</option>
     </select></label>
@@ -77,7 +77,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
       }
     }
     const quality=get('visualQuality'),qualityNote=get('visualNote')
-    const tierName={refined:'精緻',balanced:'均衡',efficient:'流暢',classic:'原有畫質'}
+    const tierName={cinema:'電影',refined:'精緻',balanced:'均衡',efficient:'流暢',classic:'原有畫質'}
     let lastQuality=''
     function describeQuality(){
       const s=performanceOptions.stats()
@@ -98,8 +98,8 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
       get('visualPreview').onclick=()=>{
         const found=performanceOptions.previewQuality?.()
         if(!found){qualityNote.textContent='現有場景搵唔到 CEO 房或工位。';return}
-        quality.value='refined';performanceOptions.setVisualMode('refined')
-        qualityNote.textContent='精緻畫質預覽中'
+        quality.value='cinema';performanceOptions.setVisualMode('cinema')
+        qualityNote.textContent='電影畫質預覽中'
         panel.classList.remove('open')
       }
     }
