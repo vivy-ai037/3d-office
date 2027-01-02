@@ -8,11 +8,11 @@
 export const BEHAVIOUR = {
   /* episode weights when a block ends; desk/think keep the actor
      seated at the main workstation (no travel at all) */
-  weights: { desk: 0.66, think: 0.12, pantry: 0.09, rest: 0.08, stand: 0.05 },
+  weights: { desk: 0.65, think: 0.12, pantry: 0.09, rest: 0.06, stand: 0.04, toilet: 0.04 },
   /* seconds per block: long desk blocks, short purposeful trips */
   durations: {
     desk: [90, 180], think: [18, 40], pantry: [35, 70],
-    rest: [45, 90], stand: [25, 50], extend: [25, 50],
+    rest: [45, 90], stand: [25, 50], extend: [25, 50], toilet: [20, 45],
   },
   /* only one autonomous departure per window, three staggered */
   departureGapMs: 30000,

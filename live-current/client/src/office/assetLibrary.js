@@ -46,7 +46,7 @@ export function assetFits(asset,item,variant){
     (!asset.color || asset.color===(blackChair?'black':'teal')) &&
     (!asset.variant || !variant || asset.variant===variant)
 }
-export function assetLibrary(T,api,decode,onChange){
+export function assetLibrary(T,api,decode,onChange,decorate){
   let generation=0, catalogue=[...bundledAssets], revision=0, catalogueRequest=null, catalogueReady=false
   let variant='standard'
   try{variant=localStorage.getItem('office.assetVariant')==='lite'?'lite':'standard'}catch{}
@@ -166,6 +166,7 @@ export function assetLibrary(T,api,decode,onChange){
           }
         }
       })
+      decorate?.(g.scene,asset.kind);
       cache.set(asset.id,g.scene)
       return g.scene
     })().finally(()=>pending.delete(asset.id))

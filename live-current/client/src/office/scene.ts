@@ -57,7 +57,7 @@ import {
 import {
   FI_PEOPLE, classifyInteraction, interactionEligibility,
   lampEffectiveLevel, lampOverrideExpired, nextLampOverride,
-  doorManualToggle
+  doorManualToggle, toiletGender
 } from "./furniture-interaction";
 /* Vivy's GLB arrives over the actions channel (server bundle
    gzip+base64, one 6MB slice at 1024 textures); the client bundle
@@ -79,6 +79,7 @@ import { touchCamera, isGroundKind, pointerRoute, resolveFloorPick } from './cam
 import { dashboard, quotaColor as selectedColor } from './dashboard.js';
 import { guestLayer } from './guests.js';
 import { wardrobe } from './wardrobe.js';
+import { createVivyTrial, isVivyTrial, trialLookAllowed } from './vivyTrial.js';
 import { assetLibrary } from './assetLibrary.js';
 import { getCharacterGender, chooseToiletDestination } from './characterGender.js';
 import { floorBatches } from './floorBatches.js';
@@ -89,6 +90,9 @@ import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './h
 import { drawFloorPattern } from './floorPatterns.js';
 import { createStructureGlbs } from './structureGlbs.js';
 import { createFinishLighting } from './finishLighting.js';
+import { createMaterialLibrary } from './materialLibrary.js';
+import { createCinematicQuality, applyOfficeWallFade } from './cinematicQuality.js';
+import { createSunShafts } from './sunShafts.js';
 import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
    to an existing wall, wall geometry digs the hole, leaf animates
@@ -605,6 +609,9 @@ var fill=new THREE.DirectionalLight(0xffe9c9,0.5); /* cream style: warm fill */f
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
 const frameMonitor=createFrameMonitor();
 const finishes=createFinishLighting(THREE);
+const materialLibrary=createMaterialLibrary(THREE);
+const cinematic=createCinematicQuality(THREE,renderer,scene,camera);
+const sunlightVolumes=createSunShafts(THREE,scene);
 const structures=createStructureGlbs(THREE);
 const visualQuality=createRenderQuality(THREE,renderer,sun,{
   device:()=>({width:innerWidth,height:innerHeight,
@@ -1354,6 +1361,7 @@ function fetchWeather(){
       if(rainMax>=10)wxState.rain=1;
       else if(rainMax>=2)wxState.rain=Math.max(wxState.rain,0.75);
       else if(rainMax>0)wxState.rain=Math.max(wxState.rain,0.45);
+      else if(!/暴雨/.test(warnText))wxState.rain=0; /* measured 0 mm everywhere: no rain particles */
       if(wxState.rain>0.3)wxState.cloud=Math.max(wxState.cloud,0.8);
 
       document.getElementById('wxCond').textContent=info[0]
@@ -1402,7 +1410,7 @@ document.addEventListener('visibilitychange',function(){
    SW corner stepped back. Gross floor area ~837 m2. */
 var office=new THREE.Group();scene.add(office);
 const instanceFloors=floorBatches(THREE,office,bmIsFloorKind);
-const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>{bmApplyToScene();bmRefreshToiletPreviews();});
+const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>{bmApplyToScene();bmRefreshToiletPreviews();},(g,k)=>materialLibrary.decorate(g,k));
 let batchingEnabled=true;
 try{batchingEnabled=localStorage.getItem('office.batchFloors')!=='off'}catch{}
 var FW=PLATE_W,FD=PLATE_D,WH=4.2; /* overall plate w/d (m), slab-to-slab height */
@@ -1554,14 +1562,8 @@ function updateNearWalls(dt){
     var fadeT=Math.max(0,Math.min(1,(1-u.cur)/(1-NEAR_WALL_MIN)));
     var glassCur=1-(1-NEAR_GLASS_MIN)*fadeT;
     u.mats.forEach(function(m){
-      if(faded){
-        m.mat.transparent=true;m.mat.depthWrite=false;
-        m.mat.opacity=m.baseOp*(m.baseOp<0.5?glassCur:u.cur);
-        m.mesh.castShadow=m.baseCast&&u.cur>0.6;
-      }else{
-        m.mat.transparent=m.baseTr;m.mat.depthWrite=m.baseDw;
-        m.mat.opacity=m.baseOp;m.mesh.castShadow=m.baseCast;
-      }
+      var opacity=m.baseOp*(faded?(m.baseOp<0.5?glassCur:u.cur):1);
+      if(applyOfficeWallFade(m,faded,opacity))renderer.shadowMap.needsUpdate=true;
     });
   });
 }
@@ -3193,7 +3195,7 @@ window.__officeEmojiState=function(){
    the same channel); getState carries the latest line and each page
    shows a new id exactly once. */
 var bubble=document.getElementById('bubble'),bubbleText=document.getElementById('bubbleText');
-var bubbleUntil=0,bubbleAnchor=ceoRoot,greetHoldUntil=0;
+var bubbleUntil=0,bubbleStart=0,bubbleAnchor=ceoRoot,greetHoldUntil=0;
 function say(text,anchor,ms,hold){
   bubbleText.textContent=text;
   var who=document.getElementById('bubbleWho');
@@ -3202,7 +3204,7 @@ function say(text,anchor,ms,hold){
     :(anchor===cooRoot?'#5da8d8':'#79c25f');
   bubbleAnchor=anchor||cat;
   bubble.classList.add('show');
-  bubbleUntil=performance.now()+(ms||3400);
+  bubbleStart=performance.now();bubbleUntil=bubbleStart+(ms||3400);
   if(hold)greetHoldUntil=bubbleUntil; /* routine lines wait until a clicked greeting is read */
 }
 var lastSpeechId=0;
@@ -5804,12 +5806,14 @@ function bmApplyToScene(){
   Object.keys(bmAddedGroups).forEach(function(id){
     if(!seen[id]){office.remove(bmAddedGroups[id].group);delete bmAddedGroups[id];}
   });
+  bmItems.forEach(item=>{const g=item.exist?bmRegistry[item.exist]?.group:bmAddedGroups[item.id]?.group;if(g)materialLibrary.decorate(g,item.kind,item.style);});
   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!bmOpen);
   bmSyncPropBatches();
   library.refresh(bmItems);
   doorSyncFromLayout();
   bmSyncContactShadows();
   finishes.sync(bmItems);
+  sunlightVolumes.sync(bmItems);
   bmSyncHitPlanes();bmSyncSelection();bmSyncGridMode();
   if(typeof refreshZoneRoomButtons==='function')refreshZoneRoomButtons();
   if(typeof charLayoutChangedSoon==='function')charLayoutChangedSoon();
@@ -9764,8 +9768,17 @@ async function rigVivySkeleton(model,look){
 
 function installCharacterGlb(who,gltf,look=who){
   if(!gltf||!gltf.scene)throw new Error('GLB 入面冇場景');
+  if(!trialLookAllowed(who,look))throw Error('新造型暫時只供 Vivy 試用');
   return ensureBaseMaps(THREE,gltf,look).then(()=>prepareCharacterTextures(gltf.scene,who)).then(async function(texInfo){
     var rig=null;
+    if(isVivyTrial(look)){
+      let checked=0;
+      gltf.scene.traverse(n=>{if(n.isSkinnedMesh){for(const m of [n.material].flat()){
+        if(!m.map||!m.normalMap||!m.metalnessMap||!m.roughnessMap)throw Error('新 Vivy 貼圖未齊，請重試');
+        checked++;
+      }}});
+      if(!checked)throw Error('新 Vivy 缺少蒙皮模型');
+    }
     if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene,look);
     installCharacterGlbReady(who,gltf,texInfo,rig,look);
   });
@@ -9787,7 +9800,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   model.position.x+=-centre.x;
   model.position.y+=-bbox.min.y;
   model.position.z+=-centre.z;
-  wrapper.scale.setScalar((rig?1.60:1.75)/size.y); /* Vivy petite stature, staff 1.68m, other hero heights unchanged. */
+  wrapper.scale.setScalar((isVivyTrial(look)?1.68:rig?1.60:1.75)/size.y); /* Vivy petite stature, staff 1.68m, other hero heights unchanged. */
   model.traverse(function(n){
     if(n.isMesh||n.isSkinnedMesh){
       n.receiveShadow=false;n.frustumCulled=false;n.castShadow=true;
@@ -9821,7 +9834,12 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   // Measure the avatar in a full seated pose before installing the model.
   // Restore authored transforms so the live idle clip starts untouched.
   var savedBones=Object.values(universal.bones).filter(Boolean).map(b=>[b,b.position.clone(),b.quaternion.clone(),b.scale.clone()]);
-  var seatContact=null;
+  var trial=null;
+  if(isVivyTrial(look)){
+    trial=createVivyTrial(THREE,wrapper,universal,{lite:look==='vivyNewLite'});
+    wrapper=trial.root;
+  }
+  var seatContact=trial?.seatContact||null;
   if(universal.valid&&(rig||actions.desk)){
     var rootY=0;
     if(rig){
@@ -9839,6 +9857,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
     wrapper.updateMatrixWorld(true);
   }
   if(state.mixer)state.mixer.stopAllAction();
+  state.trial?.dispose();
   if(state.model){
     const old=new Set();
     state.model.traverse(n=>{
@@ -9855,7 +9874,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   holder.add(wrapper);
   holder.visible=true;
   holder.position.y=0;holder.rotation.set(0,0,0);
-  state.model=wrapper;state.mixer=mixer;state.actions=actions;
+  state.model=wrapper;state.mixer=mixer;state.actions=actions;state.trial=trial;state.trialTyping=false;state.trialTarget=null;
   state.texInfo=texInfo||null;
   state.upperArmR=universal.bones.upperArm_R||model.getObjectByName('upperArm_R')||model.getObjectByName('office_armR');
   state.foreArmR=universal.bones.foreArm_R||model.getObjectByName('foreArm_R')||model.getObjectByName('office_elbowR');
@@ -10265,8 +10284,9 @@ const wardrobeBuffers=new Map();
 async function readLook(id){
   if(['ceo','coo','vivy'].includes(id))return decodeEmbeddedGlb(id);
   // Cache only the alternate Vivy look when it is actually requested.
-  if(id==='vivy1'){
+  if(id==='vivy1'||isVivyTrial(id)){
     if(!wardrobeBuffers.has(id)){
+      if(isVivyTrial(id))for(const key of wardrobeBuffers.keys())if(isVivyTrial(key))wardrobeBuffers.delete(key);
       const task=api.getOfficeLook({id}).then(payload=>decodeEmbeddedGlbBytes(id,payload,[payload.chunk],true))
         .catch(e=>{wardrobeBuffers.delete(id);throw e;});
       wardrobeBuffers.set(id,task);
@@ -10342,7 +10362,7 @@ window.__officeCharDebug=function(){
         if(!m||mats.indexOf(m)>=0)return;mats.push(m);
       });
     });
-    return{loaded:true,rig:state.rigStats||null,texInfo:state.texInfo||null,
+    return{loaded:true,rig:state.rigStats||null,trial:!!state.trial,typing:!!state.trialTyping,face:state.trial?{...state.trial.surface.face.state,vertices:state.trial.surface.faceVertices}:null,cloth:state.trial?.surface.cloth.counts||null,texInfo:state.texInfo||null,
       materials:mats.map(function(m){
       return{name:m.name||'',type:m.type,
         map:!!m.map,
@@ -10386,10 +10406,10 @@ window.__officeCharDebug=function(){
     pageBase:String(window.location.href).split('?')[0],
     documentBase:String(document.baseURI).split('?')[0],
     ceo:info(ceoGlb),coo:info(glbState),vivy:info(vivyGlb),
-    vivyRig:{hasClips:vivyGlb.hasClips,procedural:false,skinned:!!vivyGlb.bones,
+    vivyRig:{look:activeLook.vivy||null,hasClips:vivyGlb.hasClips,procedural:false,skinned:!!(vivyGlb.bones||vivyGlb.trial),
       stats:vivyGlb.rigStats||null,
-      embedded:true,bytes:VIVY_GLB_BYTES,
-      sha256:window.__officeVivySha256||null},
+      embedded:true,bytes:activeLook.vivy==='vivyNew'?5170872:activeLook.vivy==='vivyNewLite'?1854604:VIVY_GLB_BYTES,
+      sha256:isVivyTrial(activeLook.vivy)?null:window.__officeVivySha256||null},
     load:{ceo:charLoad.ceo,coo:charLoad.coo,vivy:charLoad.vivy},
     errors:{ceo:charLoadError.ceo,coo:charLoadError.coo,
       vivy:charLoadError.vivy}};
@@ -10431,7 +10451,7 @@ function updateGlb(dt,t){
 }
 function updateHumanoid(dt,t,state,holder,a,until){
   if(!state.model)return;
-  if(state.bones)return updateVivyGlb(dt,t,state,holder,a,until);
+  if(state.bones||state.trial)return updateVivyGlb(dt,t,state,holder,a,until);
   if(state.mixer){
     playMotion(state,motionName(a,state.actions,performance.now()<until));
     state.mixer.update(dt*deskClipScale(a));
@@ -10452,6 +10472,28 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
     updateVivyGlb._quat=new THREE.Quaternion();
   }
   var a=actor;
+  if(state.trial){
+    const spot=a.seatAnim?.spot||a.currentSeat;
+    const scale=a.g.scale.y||1,now=performance.now(),cache=state.trialTarget;
+    if(!cache||cache.spot!==spot||cache.scale!==scale||cache.work!==a.atDesk||now>=cache.until){
+      let target=null;
+      if(spot&&a.atDesk){
+        const item=visibleItem(spot.itemId),desk=item&&staffDeskKinds.has(item.kind)?item:item&&seatServeTarget(item,bmItems)?.item;
+        if(desk&&staffDeskKinds.has(desk.kind)){
+          const k=keyboardAt(desk,spot);
+          if(k)target={x:k.x/scale,y:k.y/scale,z:k.z/scale};
+        }
+      }
+      state.trialTarget={spot,scale,work:a.atDesk,target,until:now+500};
+    }
+    const pose=state.trial.tick({t,phase:a.phase,moving:a.moving,reduced,sitBlend:a.sitBlend,atDesk:a.atDesk,position:{x:a.g.position.x,z:a.g.position.z,yaw:a.g.rotation.y},
+      seatTop:(spot?.seatTop??.54)/scale,deskTarget:state.trialTarget.target,waving:now<until,doorReach:a.doorReach,deskActivity:a.deskActivity,
+      speaking:bubbleAnchor===vivyRoot&&now<bubbleUntil,speechText:bubbleText.textContent,
+      speechProgress:Math.max(0,Math.min(1,(now-bubbleStart)/Math.max(1,bubbleUntil-bubbleStart))),
+      detailLevel:qualityStep>=2?.35:qualityStep===1?.7:1,lightLevel:Math.max(.18,Math.min(1,sun.intensity/2.2))},dt);
+    holder.position.y+=(pose.rootY-holder.position.y)*Math.min(1,dt*12);
+    holder.rotation.set(0,0,0);state.trialTyping=pose.typing;return;
+  }
   var input={
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
@@ -10492,7 +10534,7 @@ var USABLE_KINDS={chair:1,cat_chair:1,sofa:1,desk:1,table:1,tv:1,whiteboard:1,
   fridge:1,counter:1,bookshelf:1,bed:1,armchair:1,piano:1,
   aquarium:1,fireplace:1,vending:1,pooltable:1,smallbed:1,printer:1,
   bench:1,workstation:1,task_board:1,reception_counter:1,fountain:1,
-  coffee_machine:1,water_dispenser:1,snack_rack:1,telescope:1};
+  coffee_machine:1,water_dispenser:1,snack_rack:1,telescope:1,toilet:1};
 function actorOf(who){return actors[who];}
 function othersOf(who){
   return ['ceo','coo','vivy'].filter(function(w){return w!==who;});}
@@ -11072,9 +11114,14 @@ function planNext(who){
           ||i.kind==='bookshelf'||i.kind==='aquarium'
           ||i.kind==='fireplace'||i.kind==='piano'
           ||i.kind==='pooltable'||i.kind==='printer'
-          ||i.kind==='table';});},null]
+          ||i.kind==='table';});},null],
+    toilet:[function(){return pickSpot(who,function(i){
+        if(i.kind!=='toilet')return false;
+        var g=toiletGender(i);
+        return !g||g===getCharacterGender({id:who});
+      });},null]
   };
-  var order=[pick,'pantry','rest','stand']
+  var order=[pick,'pantry','rest','stand','toilet']
     .filter(function(n,i,arr){return pools[n]&&arr.indexOf(n)===i;});
   for(var i=0;i<order.length;i++){
     var entry=pools[order[i]];
@@ -12060,6 +12107,15 @@ function staffDestinations(from){
         }
         continue;
       }
+      if(item.kind==='toilet'){
+        const spot=spotForItem(item,'staff',0,{buttY:.58,forward:.06});
+        if(staffFree(spot.x,spot.z,colliders)){
+          const lbl=item.label||'';
+          rows.push({x:spot.x,z:spot.z,kind:'toilet',faceYaw:spot.faceYaw,
+            gender:/女|female|women/i.test(lbl)?'female':/男|male|men/i.test(lbl)?'male':null});
+        }
+        continue;
+      }
       if(!pantry.has(item.kind))continue;
       const t=(item.rot||0)*Math.PI/180,cs=Math.cos(t),sn=Math.sin(t);
       for(const [lx,lz] of [[0,item.d/2+.66],[0,-item.d/2-.66],[item.w/2+.66,0],[-item.w/2-.66,0]]){
@@ -12125,11 +12181,11 @@ const placeGuest=dashboard(api,controls,()=>{
   stats:()=>({batchingEnabled,...staff.stats(),...instanceFloors.stats(),...library.stats(),
     propBatches:propBatchStats.batches,propInstances:propBatchStats.instances,
     calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep,
-    ...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),
+    ...visualQuality.stats(),...finishes.stats(),...materialLibrary.stats(),...cinematic.stats(),...sunlightVolumes.stats(),...frameMonitor.stats(),
     geometries:renderer.info?.memory?.geometries??null,textures:renderer.info?.memory?.textures??null,
     contactDrawCalls:contactShadowBatch.count?1:0})
 });
-window.__officeQualityDebug=()=>({...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),qualityStep,
+window.__officeQualityDebug=()=>({...visualQuality.stats(),...finishes.stats(),...materialLibrary.stats(),...cinematic.stats(),...sunlightVolumes.stats(),...frameMonitor.stats(),qualityStep,
   calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
   textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,
   contactDrawCalls:contactShadowBatch.count?1:0});
@@ -12368,6 +12424,8 @@ function animate(now){
     const profile=visualQuality.apply(qualityStep,camera.position.distanceTo(controls.target),controls.target,bmOpen||bmTopDown);
     visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun,skyElevNow);
     finishes.update(profile,scene.background,hemi,sun,skyDayF,!!bmDrag);
+    materialLibrary.update(profile);
+    sunlightVolumes.update((profile.refined&&!bmOpen&&!bmTopDown&&qualityStep<2),sun,controls.target,skyDayF,wxState.cloud);
     updateGlb(dt,t);
     staff.tick(dt,profile);
     updateCeoGlb(dt,t);
@@ -12434,7 +12492,7 @@ function animate(now){
     bmUpdateSpawnFlash();
     clampCharacterHud();
     ensureFrustumCompat(scene);
-    renderer.render(scene,camera);
+    cinematic.render(profile,qualityStep,bmOpen||bmTopDown,skyDayF,skyElevNow,controls.target,dt);
     if(!firstFrameDrawn){
       firstFrameDrawn=true;
       if(window.__officeLoader)window.__officeLoader.mark('scene');

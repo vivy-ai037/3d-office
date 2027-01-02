@@ -72,6 +72,13 @@ if(existsSync(url)){
    }
    console.log('Independent simultaneous dock reservations:',reserved,'/',work.filter(g=>g.dock).length);
    for(const [i,g] of work.entries())e.staffReleaseSeat('fixture'+i,g);
+   const toilets=e.staffDestinations(start).filter(g=>g.kind==='toilet');
+   if(toilets.length){
+    const reach=toilets.filter(g=>safePath(e,start,[g.x,g.z])).length;
+    console.log('Toilet seats reachable from [3,0]:',reach,'/',toilets.length,
+      '(',toilets.map(g=>g.gender).join(','),')');
+    assert(reach===toilets.length,'every toilet destination is reachable');
+   }
   }
  }
 }
