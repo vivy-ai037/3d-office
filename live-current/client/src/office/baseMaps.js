@@ -34,7 +34,7 @@ async function fromEmbedded(parser,index){
 }
 export async function ensureBaseMaps(T,gltf,look){
   const parser=gltf.parser
-  const required=['ceo','coo','vivy','vivy1'].includes(look)
+  const required=['ceo','coo','vivy','vivy1','vivyNew','vivyNewLite'].includes(look)
   const materials=new Set()
   gltf.scene.traverse(n=>{if(n.isMesh)for(const m of [n.material].flat())materials.add(m)})
   let count=0
