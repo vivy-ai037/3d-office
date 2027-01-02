@@ -17,7 +17,7 @@ import { VIVY_DATA_GZIP_B64_0 } from "./assets/vivy-data-0";
 // unbundled in backups/). Delivered over the actions channel in
 // 6MB slices (one slice at this size): ./assets fetches fail in
 // Leo's blob iframe, while actions already work there. CEO/COO
-// stay embedded client-side.
+// now use getOfficeLook through the same Actions transport.
 const VIVY_GLB_GZIP_B64 = VIVY_DATA_GZIP_B64_0.join("");
 const VIVY_GLB_CHUNK = 6_000_000;
 const VIVY_GLB_CHUNKS = Math.ceil(VIVY_GLB_GZIP_B64.length / VIVY_GLB_CHUNK);

@@ -5,7 +5,7 @@ export const quotaColor=pct=>pct<20?palette.low:pct<50?palette.mid:palette.high
 export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
   const get=id=>document.getElementById(id)
   const panel=get('panel'),toggle=get('boardToggle')
-  toggle.textContent='選單'
+  toggle.textContent='任務'
   toggle.setAttribute('aria-controls','panel')
   panel.setAttribute('aria-label','辦公室選單')
   const tabs=document.createElement('nav')
@@ -43,36 +43,62 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <p id="colorNote" role="status">揀色只會本機預覽。套用後所有人都會見到。</p>`
   panel.append(extras)
   panel.prepend(tabs)
+  // Group existing tools by the player's intent, not by implementation.
+  const groups={
+    tasks:['任務','指令'],
+    people:['狀態',...(performanceOptions?.staffSection?['員工']:[]),'模型'],
+    settings:['設定','資料']
+  }
+  const nav=get('topBtns')
+  nav.setAttribute('role','navigation')
+  nav.setAttribute('aria-label','辦公室主選單')
+  function navButton(id,label){
+    const b=document.createElement('button')
+    b.type='button';b.id=id;b.textContent=label
+    b.setAttribute('aria-controls','panel')
+    nav.append(b);return b
+  }
+  const people=navButton('peopleBtn','人物'),settings=navButton('settingsBtn','更多')
+  const routes={tasks:toggle,people,settings}
+  let page='任務',group='tasks'
   function select(name){
+    page=name
+    group=Object.keys(groups).find(g=>groups[g].includes(name))||'tasks'
     sections.forEach(s=>s.hidden=s.dataset.page!==name)
     extras.hidden=name!=='設定'
-    for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===name))
+    for(const b of tabs.children){
+      b.hidden=!groups[group].includes(b.textContent)
+      b.setAttribute('aria-pressed',String(b.textContent===name))
+    }
     panel.scrollTop=0
+    sync()
   }
-  const mainTabs=['任務','狀態']
-  const devTabs=['指令','模型',...(performanceOptions?.staffSection?['員工']:[]),'設定','資料']
-  for(const label of [...mainTabs,...devTabs]){
+  function sync(){
+    for(const [key,b] of Object.entries(routes))
+      b.setAttribute('aria-expanded',String(panel.classList.contains('open')&&group===key))
+  }
+  function openGroup(key){
+    const close=panel.classList.contains('open')&&group===key
+    if(!close)select(groups[key][0])
+    panel.classList.toggle('open',!close);sync()
+  }
+  // The old scene listener toggles the task board, so route it here instead.
+  toggle.addEventListener('click',e=>{e.stopImmediatePropagation();openGroup('tasks')},true)
+  people.onclick=()=>openGroup('people')
+  settings.onclick=()=>openGroup('settings')
+  nav.addEventListener('click',e=>{
+    if(e.target.closest('#buildBtn,#sceneBtn'))panel.classList.remove('open')
+  },true)
+  for(const label of Object.values(groups).flat()){
     const b=document.createElement('button')
-    b.textContent=label;b.onclick=()=>select(label)
-    if(devTabs.includes(label))b.className='adv'
+    b.type='button';b.textContent=label;b.onclick=()=>select(label)
     tabs.append(b)
   }
-  const more=document.createElement('button')
-  more.type='button';more.className='tabsMore';more.textContent='⚙'
-  more.setAttribute('aria-label','顯示進階選項');more.setAttribute('aria-expanded','false')
-  more.onclick=()=>{
-    const on=panel.classList.toggle('adv-on')
-    more.classList.toggle('on',on)
-    more.setAttribute('aria-expanded',String(on))
-    more.setAttribute('aria-label',on?'收起進階選項':'顯示進階選項')
-  }
-  tabs.append(more)
-  select('任務')
+  select(page)
   get('panelClose').textContent='×'
-  const sync=()=>toggle.setAttribute('aria-expanded',String(panel.classList.contains('open')))
   new MutationObserver(sync).observe(panel,{attributes:true,attributeFilter:['class']});sync()
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&panel.classList.contains('open')){panel.classList.remove('open');toggle.focus()}
+    if(e.key==='Escape'&&panel.classList.contains('open')){panel.classList.remove('open');routes[group].focus()}
   })
   if(performanceOptions){
     const batch=get('floorBatch'),note=get('assetNote')

@@ -46,15 +46,37 @@ export function assetFits(asset,item,variant){
     (!asset.color || asset.color===(blackChair?'black':'teal')) &&
     (!asset.variant || !variant || asset.variant===variant)
 }
+// Cap decode/parse work across all catalogue refreshes and variant switches.
+export function createAssetQueue(limit=2){
+  let active=0;const waiting=[]
+  function pump(){
+    while(active<limit&&waiting.length){
+      const {job,resolve,reject}=waiting.shift();active++
+      Promise.resolve().then(job).then(resolve,reject).finally(()=>{active--;pump()})
+    }
+  }
+  return job=>new Promise((resolve,reject)=>{waiting.push({job,resolve,reject});pump()})
+}
+const yieldFrame=()=>new Promise(resolve=>setTimeout(resolve,0))
 export function assetLibrary(T,api,decode,onChange,decorate){
   let generation=0, catalogue=[...bundledAssets], revision=0, catalogueRequest=null, catalogueReady=false
   let variant='standard'
   try{variant=localStorage.getItem('office.assetVariant')==='lite'?'lite':'standard'}catch{}
   const cache=new Map(),pending=new Map(),failed=new Set()
+  const enqueue=createAssetQueue(2)
+  let notifyTimer=null
+  function publish(){
+    clearTimeout(notifyTimer);notifyTimer=null
+    revision++;onChange()
+  }
+  function schedulePublish(){
+    if(notifyTimer===null)notifyTimer=setTimeout(publish,180)
+  }
   async function load(asset){
     if(cache.has(asset.id))return cache.get(asset.id)
     if(pending.has(asset.id))return pending.get(asset.id)
-    const task=(async()=>{
+    const task=enqueue(async()=>{
+      await yieldFrame()
       // Local builds lazy-load the exact authored bytes. Muse hosts that
       // cannot fetch a split chunk retain the existing Actions transport.
       const payload=bundledIds.has(asset.id)
@@ -96,8 +118,10 @@ export function assetLibrary(T,api,decode,onChange,decorate){
       // their hue, screens keep saturated blue, plants -> sage.
       const baseCreamContext=CREAM_KIND_CONTEXT[asset.kind]||'furniture'
       const seenGeo=new Set(),seenMat=new Set()
-      g.scene.traverse(n=>{
-        if(!n.isMesh)return
+      const meshes=[]
+      g.scene.traverse(n=>{if(n.isMesh)meshes.push(n)})
+      let sliceStart=performance.now()
+      for(const n of meshes){
         n.castShadow=true;n.receiveShadow=true
         // The new desk's display is the only screen-colour exception;
         // wood and painted surfaces still use the normal desk palette.
@@ -113,6 +137,9 @@ export function assetLibrary(T,api,decode,onChange,decorate){
                 col.getX(i),col.getY(i),col.getZ(i),
                 {context:creamContext})
               col.setXYZ(i,r,g2,b)
+              if((i&2047)===2047&&performance.now()-sliceStart>7){
+                await yieldFrame();sliceStart=performance.now()
+              }
             }
             col.needsUpdate=true
           }
@@ -165,11 +192,12 @@ export function assetLibrary(T,api,decode,onChange,decorate){
             m.color.setRGB(r,g2,b)
           }
         }
-      })
+        if(performance.now()-sliceStart>7){await yieldFrame();sliceStart=performance.now()}
+      }
       decorate?.(g.scene,asset.kind);
       cache.set(asset.id,g.scene)
       return g.scene
-    })().finally(()=>pending.delete(asset.id))
+    }).finally(()=>pending.delete(asset.id))
     pending.set(asset.id,task);return task
   }
   function match(item){return catalogue.find(a=>assetFits(a,item,variant))}
@@ -194,7 +222,7 @@ export function assetLibrary(T,api,decode,onChange,decorate){
       items.some(i=>!i.hidden&&assetFits(a,i,variant)))
     const results=await Promise.allSettled(needed.map(a=>load(a).catch(e=>{failed.add(a.id);console.error('[office assets]',a.id,e);throw e})))
     if(token!==generation)return {cancelled:true}
-    revision++;onChange()
+    publish()
     return {loaded:results.filter(r=>r.status==='fulfilled').length,failed:results.filter(r=>r.status==='rejected').length}
   }
   // Standard/lite switch for desk-nook props: loads the other
@@ -205,12 +233,13 @@ export function assetLibrary(T,api,decode,onChange,decorate){
     variant=value==='lite'?'lite':'standard'
     try{localStorage.setItem('office.assetVariant',variant)}catch{}
     const token=++generation
+    clearTimeout(notifyTimer);notifyTimer=null
     failed.clear()
     try{
       await ensureCatalogue()
       if(token!==generation)return {cancelled:true}
       return await loadNeeded(items||[],token)
-    }catch(e){if(token===generation){revision++;onChange()}throw e}
+    }catch(e){if(token===generation){publish()}throw e}
   }
   return {setVariant,
     get variant(){return variant},
@@ -239,11 +268,12 @@ export function assetLibrary(T,api,decode,onChange,decorate){
     },
     // Called after layout changes so new matching kinds load on demand.
     refresh(items){
+      const token=generation
       const start=async()=>{
         // Start the bundled toilet immediately, even if the backend is stale/offline.
         schedule(bundledAssets)
         await ensureCatalogue()
-        schedule(catalogue)
+        if(token===generation)schedule(catalogue)
       }
       function schedule(entries){
         for(const a of entries){
@@ -251,7 +281,7 @@ export function assetLibrary(T,api,decode,onChange,decorate){
           if(cache.has(a.id)||pending.has(a.id)||!items.some(i=>!i.hidden&&assetFits(a,i,variant)))continue
           // Retry only on another explicit variant switch after a failure.
           if(failed.has(a.id))continue
-          load(a).then(()=>{revision++;onChange()}).catch(e=>{failed.add(a.id);console.error('[office assets]',a.id,e)})
+          load(a).then(()=>{if(token===generation)schedulePublish()}).catch(e=>{failed.add(a.id);console.error('[office assets]',a.id,e)})
         }
       }
       start()
