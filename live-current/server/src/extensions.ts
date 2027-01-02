@@ -1,3 +1,4 @@
+import {staffActions} from "./staff";
 import { defineAction, z } from "@hatch/space-sdk";
 import { and, eq, gt, lt, desc } from "drizzle-orm";
 import * as schema from "./schema";
@@ -16,6 +17,7 @@ import {vroid} from "./assets/vroid-look";
 const looks={vivy1,legacy,vroid};
 import {furnitureCatalog,furniturePayloads} from "./assets/furniture";
 export const extensions = {
+  ...staffActions,
   listOfficeAssets: defineAction({
     description:"List the static GLB furniture models that replace the old procedural items and footprint contracts.",
     request:z.object({}),

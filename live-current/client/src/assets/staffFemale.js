@@ -1,0 +1,13 @@
+import p0 from "./staffFemalePart0.js";
+import p1 from "./staffFemalePart1.js";
+import p2 from "./staffFemalePart2.js";
+import p3 from "./staffFemalePart3.js";
+import p4 from "./staffFemalePart4.js";
+import p5 from "./staffFemalePart5.js";
+import p6 from "./staffFemalePart6.js";
+import p7 from "./staffFemalePart7.js";
+import p8 from "./staffFemalePart8.js";
+import p9 from "./staffFemalePart9.js";
+export const bytes=2272272;
+export const sha256="29ea50251eee1367fcb88307da14db19785da3690d2572b02c764cab42a96925";
+export const chunks=[p0,p1,p2,p3,p4,p5,p6,p7,p8,p9];

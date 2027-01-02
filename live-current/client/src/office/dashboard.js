@@ -10,6 +10,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
   panel.setAttribute('aria-label','辦公室選單')
   const tabs=document.createElement('nav')
   tabs.id='officeTabs'
+  if(performanceOptions?.staffSection)panel.append(performanceOptions.staffSection)
   const sections=[...panel.querySelectorAll(':scope > section')]
   const extras=document.createElement('section')
   extras.innerHTML=`
@@ -48,7 +49,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===name))
     panel.scrollTop=0
   }
-  for(const label of ['任務','狀態','指令','模型','設定','資料']){
+  for(const label of ['任務','狀態','指令','模型',...(performanceOptions?.staffSection?['員工']:[]),'設定','資料']){
     const b=document.createElement('button')
     b.textContent=label;b.onclick=()=>select(label);tabs.append(b)
   }

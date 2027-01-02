@@ -15,6 +15,7 @@
    presence heartbeat via window.__officePresence. */
 import * as THREE_NS from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { staffLayer } from "./staffLayer.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
@@ -11919,6 +11920,31 @@ function updateRoutine(dt,t){
    speech (dialogue only via the say API) */
 var ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
 guestLayer(THREE,scene,bmGroundY);
+let staffColliderCache={at:-Infinity,rows:[]};
+function staffFree(x,z,colliders){
+  if(!colliders){if(performance.now()-staffColliderCache.at>350)staffColliderCache={at:performance.now(),rows:bmColliders()};colliders=staffColliderCache.rows;}
+  return Math.abs(x)<=40&&Math.abs(z)<=40&&z>=islandZmin(x)+0.9
+    &&!colliders.some(c=>bmPointInRect(x,z,c,CHAR_R));
+}
+function staffRoute(from,to){
+  const colliders=bmColliders();
+  if(!staffFree(to[0],to[1],colliders))return null;
+  const bounds=charGridBounds(colliders,from,to);
+  return charLegPath(from,to,charBlockedGrid(colliders,bounds),bounds,0);
+}
+const staff=staffLayer(THREE,scene,api,{
+  ground:bmGroundY,point:bmFloorPoint,valid:staffFree,route:staffRoute,
+  spawn:(x,z)=>{
+    const cols=bmColliders();
+    if(staffFree(x,z,cols))return [x,z];
+    for(let r=.5;r<=16;r+=.5)for(let i=0;i<24;i++){
+      const xx=x+r*Math.cos(i*Math.PI/12),zz=z+r*Math.sin(i*Math.PI/12);
+      if(staffFree(xx,zz,cols))return [xx,zz];
+    }
+    return [x,z];
+  },
+  notify:bmToast,decode:decodeEmbeddedGlbBytes,canShow:()=>!bmOpen
+});
 const placeGuest=dashboard(api,controls,()=>{
   for(const [key,bar] of [['ceo',ceoQuota],['coo',leoQuota],['vivy',vivyQuota]]){
     bar.userData.refreshColor();
@@ -11926,6 +11952,7 @@ const placeGuest=dashboard(api,controls,()=>{
     if(val!=null)el(key+'QuotaVal').style.color=selectedColor(val);
   }
 },bmFloorPoint,{
+  staffSection:staff.section,
   setVariant:v=>library.setVariant(v,bmItems),
   visualMode:()=>visualQuality.mode(),
   setVisualMode:v=>visualQuality.setMode(v),
@@ -11947,7 +11974,7 @@ const placeGuest=dashboard(api,controls,()=>{
     try{localStorage.setItem('office.batchFloors',on?'on':'off')}catch{}
     instanceFloors.rebuild(bmItems,bmAddedGroups,on&&!bmOpen);
   },
-  stats:()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
+  stats:()=>({batchingEnabled,...staff.stats(),...instanceFloors.stats(),...library.stats(),
     propBatches:propBatchStats.batches,propInstances:propBatchStats.instances,
     calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep,
     ...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),
@@ -11973,6 +12000,7 @@ renderer.domElement.addEventListener('pointerup',function(e){
   if(dx*dx+dy*dy>121||performance.now()-downTime>600){
     fiCloseCard();return; /* was a camera drag: never a furniture tap */
   }
+  if(staff.place(e)){fiCloseCard();return;}
   var quotaWho=null,quotaDist=Infinity;
   ['ceo','coo','vivy'].forEach(function(who){
     var q=hudDebugState[who];
@@ -12193,6 +12221,7 @@ function animate(now){
     visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun,skyElevNow);
     finishes.update(profile,scene.background,hemi,sun,skyDayF,!!bmDrag);
     updateGlb(dt,t);
+    staff.tick(dt);
     updateCeoGlb(dt,t);
     updateVivyGlb(dt,t);
     updateEmojiBubbles();

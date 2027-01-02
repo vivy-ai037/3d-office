@@ -1,0 +1,11 @@
+import p0 from "./staffMalePart0.js";
+import p1 from "./staffMalePart1.js";
+import p2 from "./staffMalePart2.js";
+import p3 from "./staffMalePart3.js";
+import p4 from "./staffMalePart4.js";
+import p5 from "./staffMalePart5.js";
+import p6 from "./staffMalePart6.js";
+import p7 from "./staffMalePart7.js";
+export const bytes=1558608;
+export const sha256="db574f44d8641cf2d0b4ffbfafb28a0a5ebb0c1d9ac7d649187a061e0676a24f";
+export const chunks=[p0,p1,p2,p3,p4,p5,p6,p7];
