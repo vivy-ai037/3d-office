@@ -7128,7 +7128,9 @@ function bmFloorOK(item){
     return floors.some(function(f){return bmPointInRect(p[0],p[1],f,0.02);});
   });
 }
+var bmToastEl=null,bmToastT=0;
 function bmToast(msg){
+  if(!bmToastEl)bmToastEl=document.getElementById('bmToast');
   if(!bmToastEl){bmToastEl=document.createElement('div');bmToastEl.id='bmToast';
     bmToastEl.setAttribute('role','status');
     bmToastEl.setAttribute('aria-live','polite');

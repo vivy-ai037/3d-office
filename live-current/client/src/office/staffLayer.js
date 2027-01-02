@@ -1,5 +1,6 @@
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { bindHumanoidRig } from './humanoidRig.js';
+import { normalizeStaffModel, STAFF_HEIGHT } from './staffPlacement.js';
 import * as female from '../assets/staffFemale.js';
 import * as male from '../assets/staffMale.js';
 
@@ -14,12 +15,7 @@ export function staffLayer(T,scene,api,options){
     const bytes=await decode('staff-'+kind,{bytes:pack.bytes},pack.chunks,true);
     if(globalThis.crypto?.subtle){const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');if(hash!==pack.sha256)throw Error('Staff GLB checksum mismatch');}
     const gltf=await new T.GLTFLoader().parseAsync(bytes,'');
-    const model=gltf.scene;
-    const box=new T.Box3().setFromObject(model);
-    if(box.isEmpty())throw Error('Empty staff model');
-    const height=box.max.y-box.min.y;
-    const wrapper=new T.Group();wrapper.add(model);model.position.y-=box.min.y;
-    wrapper.scale.setScalar(1.68/height);
+    const wrapper=normalizeStaffModel(T,gltf.scene);
     wrapper.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;
       // Shared materials; preserve embedded base color and normal maps.
       if(o.material){o.material.metalness=Math.min(o.material.metalness??0,.15);o.material.roughness=Math.max(o.material.roughness??.6,.55);}
@@ -41,7 +37,7 @@ export function staffLayer(T,scene,api,options){
     ctx.fillText(text,192,44,344);
     const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;
     const sprite=new T.Sprite(new T.SpriteMaterial({map:tex,depthTest:false,transparent:true}));
-    sprite.position.y=1.97;sprite.scale.set(1.85,.424,1);sprite.renderOrder=30;return sprite;
+    sprite.position.y=STAFF_HEIGHT+.29;sprite.scale.set(1.85,.424,1);sprite.renderOrder=30;return sprite;
   }
   function disposeLabel(a){if(!a.tag)return;a.root.remove(a.tag);a.tag.material.map.dispose();a.tag.material.dispose();}
   function remove(id){
@@ -132,7 +128,7 @@ export function staffLayer(T,scene,api,options){
   for(const l of form.querySelectorAll('label'))l.style.cssText='display:grid;gap:4px';
   for(const x of form.querySelectorAll('input,select'))x.style.cssText='width:100%;min-width:0;min-height:40px;padding:6px 10px;border:1px solid #d6c7a9;border-radius:10px;background:#fff;color:#31574b;font:inherit';
   const submit=form.querySelector('[type=submit]');const fields=form.elements;
-  function note(s){status.textContent=s;notify(s);}
+  function note(s){status.textContent=s;try{notify(s);}catch(e){console.warn('[staff toast]',e);}}
   function reset(){selected='';form.reset();submit.textContent='新增員工 · 選擺位';}
   form.querySelector('[data-reset]').onclick=reset;
   async function refresh(){
