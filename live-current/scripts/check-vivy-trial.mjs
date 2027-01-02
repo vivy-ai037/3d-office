@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {bindHumanoidRig} from '../client/src/office/humanoidRig.js';
+import {createVivyTrial,trialLookAllowed} from '../client/src/office/vivyTrial.js';
+import {wardrobe} from '../client/src/office/wardrobe.js';
+import {vivyNew} from '../server/src/assets/vivy-trial-standard.ts';
+import {vivyNewLite} from '../server/src/assets/vivy-trial-lite.ts';
+globalThis.self=globalThis;globalThis.createImageBitmap=async()=>({width:1,height:1,close(){}});
+const assets=process.argv[2]||new URL('../assets/stage5f/',import.meta.url);
+for(const [variant,payload] of [['standard',vivyNew],['lite',vivyNewLite]]){
+ const bytes=gunzipSync(Buffer.from(payload.parts.join(''),'base64'));
+ assert.equal(bytes.length,payload.bytes);
+ assert.deepEqual(bytes,readFileSync(typeof assets==='string'?assets+'/vivy-new-'+variant+'.glb':new URL('vivy-new-'+variant+'.glb',assets)));
+ const gltf=await new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer,'');
+ const model=gltf.scene,rig=bindHumanoidRig(T,model),wrapper=new T.Group();wrapper.add(model);
+ wrapper.updateMatrixWorld(true);
+ const box=new T.Box3().setFromObject(wrapper,true),size=box.getSize(new T.Vector3()),centre=box.getCenter(new T.Vector3());
+ model.position.set(-centre.x,-box.min.y,-centre.z);wrapper.scale.setScalar(1.68/size.y);
+ const trial=createVivyTrial(T,wrapper,rig),holder=new T.Group();holder.add(trial.root);holder.rotation.y=.7;
+ const pos=n=>trial.root.worldToLocal(rig.bones[n].getWorldPosition(new T.Vector3()));
+ function pose(input){
+  const result=trial.tick(input,.1,true);holder.position.y=result.rootY;holder.updateMatrixWorld(true);
+  for(const b of Object.values(rig.bones))assert(b.quaternion.toArray().every(Number.isFinite));
+  return result;
+ }
+ pose({});assert(pos('hand_L').y<pos('upperArm_L').y-.35);assert(pos('hand_R').y<pos('upperArm_R').y-.35);
+ pose({moving:true,phase:Math.PI/2});assert(Math.abs(pos('foot_L').z-pos('foot_R').z)>.1);
+ pose({waving:true,t:1});assert(pos('hand_R').y>pos('upperArm_R').y);
+ pose({doorReach:1});assert(pos('hand_R').z>pos('upperArm_R').z+.1);
+ const sit=pose({sitBlend:1,atDesk:true,seatTop:.54,deskTarget:{x:-.055,y:.692,z:.385}});
+ assert(sit.typing);assert(Math.abs(sit.rootY+trial.seatContact.buttY-.54)<1e-5);
+ assert(new T.Box3().setFromObject(holder,true).min.y>-.05);
+ assert(!pose({sitBlend:1,atDesk:true,seatTop:.54,deskTarget:{x:0,y:.692,z:1.165}}).typing);
+ assert.equal(pose({sitBlend:0}).rootY,0);
+ console.log(variant,'payload exact, idle/walk/wave/door reach/seat/stand PASS');
+}
+// Select trial only for Vivy, remember a successful selection, reset safely.
+const store=new Map(),elements={};
+const elem=()=>({value:'',style:{},children:[],append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},before(){},setAttribute(){}});
+globalThis.localStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+globalThis.document={createElement:elem,getElementById:id=>elements[id]??=(Object.assign(elem(),{value:id==='rigTarget'?'ceo':''}))};
+const model=wardrobe({});let success=true;
+model.bind((role,id,done)=>{assert(trialLookAllowed(role,id));if(success)done()},()=>{});
+assert(!elements.lookId.children.some(x=>x.value==='vivyNew'));
+elements.rigTarget.value='vivy';elements.rigTarget.onchange();assert(elements.lookId.children.some(x=>x.value==='vivyNew'));
+for(const id of ['vivyNew','vivyNewLite']){elements.lookId.value=id;elements.lookId.onchange();elements.applyLook.onclick();assert.equal(wardrobe({}).chosen.vivy,id);}
+success=false;elements.rigReset.onclick();assert.equal(wardrobe({}).chosen.vivy,'vivyNewLite');success=true;elements.rigReset.onclick();assert.equal(wardrobe({}).chosen.vivy,'vivy');assert.equal(wardrobe({}).chosen.ceo,'ceo');
+console.log('wardrobe scope, both trial variants, persistence and reset PASS');

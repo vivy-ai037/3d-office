@@ -79,6 +79,7 @@ import { touchCamera, isGroundKind, pointerRoute, resolveFloorPick } from './cam
 import { dashboard, quotaColor as selectedColor } from './dashboard.js';
 import { guestLayer } from './guests.js';
 import { wardrobe } from './wardrobe.js';
+import { createVivyTrial, isVivyTrial, trialLookAllowed } from './vivyTrial.js';
 import { assetLibrary } from './assetLibrary.js';
 import { getCharacterGender, chooseToiletDestination } from './characterGender.js';
 import { floorBatches } from './floorBatches.js';
@@ -9753,8 +9754,17 @@ async function rigVivySkeleton(model,look){
 
 function installCharacterGlb(who,gltf,look=who){
   if(!gltf||!gltf.scene)throw new Error('GLB 入面冇場景');
+  if(!trialLookAllowed(who,look))throw Error('新造型暫時只供 Vivy 試用');
   return ensureBaseMaps(THREE,gltf,look).then(()=>prepareCharacterTextures(gltf.scene,who)).then(async function(texInfo){
     var rig=null;
+    if(isVivyTrial(look)){
+      let checked=0;
+      gltf.scene.traverse(n=>{if(n.isSkinnedMesh){for(const m of [n.material].flat()){
+        if(!m.map||!m.normalMap||!m.metalnessMap||!m.roughnessMap)throw Error('新 Vivy 貼圖未齊，請重試');
+        checked++;
+      }}});
+      if(!checked)throw Error('新 Vivy 缺少蒙皮模型');
+    }
     if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene,look);
     installCharacterGlbReady(who,gltf,texInfo,rig,look);
   });
@@ -9776,7 +9786,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   model.position.x+=-centre.x;
   model.position.y+=-bbox.min.y;
   model.position.z+=-centre.z;
-  wrapper.scale.setScalar((rig?1.60:1.75)/size.y); /* Vivy petite stature, staff 1.68m, other hero heights unchanged. */
+  wrapper.scale.setScalar((isVivyTrial(look)?1.68:rig?1.60:1.75)/size.y); /* Vivy petite stature, staff 1.68m, other hero heights unchanged. */
   model.traverse(function(n){
     if(n.isMesh||n.isSkinnedMesh){
       n.receiveShadow=false;n.frustumCulled=false;n.castShadow=true;
@@ -9810,7 +9820,12 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   // Measure the avatar in a full seated pose before installing the model.
   // Restore authored transforms so the live idle clip starts untouched.
   var savedBones=Object.values(universal.bones).filter(Boolean).map(b=>[b,b.position.clone(),b.quaternion.clone(),b.scale.clone()]);
-  var seatContact=null;
+  var trial=null;
+  if(isVivyTrial(look)){
+    trial=createVivyTrial(THREE,wrapper,universal);
+    wrapper=trial.root;
+  }
+  var seatContact=trial?.seatContact||null;
   if(universal.valid&&(rig||actions.desk)){
     var rootY=0;
     if(rig){
@@ -9844,7 +9859,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   holder.add(wrapper);
   holder.visible=true;
   holder.position.y=0;holder.rotation.set(0,0,0);
-  state.model=wrapper;state.mixer=mixer;state.actions=actions;
+  state.model=wrapper;state.mixer=mixer;state.actions=actions;state.trial=trial;state.trialTyping=false;state.trialTarget=null;
   state.texInfo=texInfo||null;
   state.upperArmR=universal.bones.upperArm_R||model.getObjectByName('upperArm_R')||model.getObjectByName('office_armR');
   state.foreArmR=universal.bones.foreArm_R||model.getObjectByName('foreArm_R')||model.getObjectByName('office_elbowR');
@@ -10254,8 +10269,9 @@ const wardrobeBuffers=new Map();
 async function readLook(id){
   if(['ceo','coo','vivy'].includes(id))return decodeEmbeddedGlb(id);
   // Cache only the alternate Vivy look when it is actually requested.
-  if(id==='vivy1'){
+  if(id==='vivy1'||isVivyTrial(id)){
     if(!wardrobeBuffers.has(id)){
+      if(isVivyTrial(id))for(const key of wardrobeBuffers.keys())if(isVivyTrial(key))wardrobeBuffers.delete(key);
       const task=api.getOfficeLook({id}).then(payload=>decodeEmbeddedGlbBytes(id,payload,[payload.chunk],true))
         .catch(e=>{wardrobeBuffers.delete(id);throw e;});
       wardrobeBuffers.set(id,task);
@@ -10331,7 +10347,7 @@ window.__officeCharDebug=function(){
         if(!m||mats.indexOf(m)>=0)return;mats.push(m);
       });
     });
-    return{loaded:true,rig:state.rigStats||null,texInfo:state.texInfo||null,
+    return{loaded:true,rig:state.rigStats||null,trial:!!state.trial,typing:!!state.trialTyping,texInfo:state.texInfo||null,
       materials:mats.map(function(m){
       return{name:m.name||'',type:m.type,
         map:!!m.map,
@@ -10375,10 +10391,10 @@ window.__officeCharDebug=function(){
     pageBase:String(window.location.href).split('?')[0],
     documentBase:String(document.baseURI).split('?')[0],
     ceo:info(ceoGlb),coo:info(glbState),vivy:info(vivyGlb),
-    vivyRig:{hasClips:vivyGlb.hasClips,procedural:false,skinned:!!vivyGlb.bones,
+    vivyRig:{look:activeLook.vivy||null,hasClips:vivyGlb.hasClips,procedural:false,skinned:!!(vivyGlb.bones||vivyGlb.trial),
       stats:vivyGlb.rigStats||null,
-      embedded:true,bytes:VIVY_GLB_BYTES,
-      sha256:window.__officeVivySha256||null},
+      embedded:true,bytes:activeLook.vivy==='vivyNew'?3859108:activeLook.vivy==='vivyNewLite'?1393884:VIVY_GLB_BYTES,
+      sha256:isVivyTrial(activeLook.vivy)?null:window.__officeVivySha256||null},
     load:{ceo:charLoad.ceo,coo:charLoad.coo,vivy:charLoad.vivy},
     errors:{ceo:charLoadError.ceo,coo:charLoadError.coo,
       vivy:charLoadError.vivy}};
@@ -10420,7 +10436,7 @@ function updateGlb(dt,t){
 }
 function updateHumanoid(dt,t,state,holder,a,until){
   if(!state.model)return;
-  if(state.bones)return updateVivyGlb(dt,t,state,holder,a,until);
+  if(state.bones||state.trial)return updateVivyGlb(dt,t,state,holder,a,until);
   if(state.mixer){
     playMotion(state,motionName(a,state.actions,performance.now()<until));
     state.mixer.update(dt*deskClipScale(a));
@@ -10441,6 +10457,25 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
     updateVivyGlb._quat=new THREE.Quaternion();
   }
   var a=actor;
+  if(state.trial){
+    const spot=a.seatAnim?.spot||a.currentSeat;
+    const scale=a.g.scale.y||1,now=performance.now(),cache=state.trialTarget;
+    if(!cache||cache.spot!==spot||cache.scale!==scale||cache.work!==a.atDesk||now>=cache.until){
+      let target=null;
+      if(spot&&a.atDesk){
+        const item=visibleItem(spot.itemId),desk=item&&staffDeskKinds.has(item.kind)?item:item&&seatServeTarget(item,bmItems)?.item;
+        if(desk&&staffDeskKinds.has(desk.kind)){
+          const k=keyboardAt(desk,spot);
+          if(k)target={x:k.x/scale,y:k.y/scale,z:k.z/scale};
+        }
+      }
+      state.trialTarget={spot,scale,work:a.atDesk,target,until:now+500};
+    }
+    const pose=state.trial.tick({t,phase:a.phase,moving:a.moving,reduced,sitBlend:a.sitBlend,atDesk:a.atDesk,
+      seatTop:(spot?.seatTop??.54)/scale,deskTarget:state.trialTarget.target,waving:now<until,doorReach:a.doorReach},dt);
+    holder.position.y+=(pose.rootY-holder.position.y)*Math.min(1,dt*12);
+    holder.rotation.set(0,0,0);state.trialTyping=pose.typing;return;
+  }
   var input={
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,

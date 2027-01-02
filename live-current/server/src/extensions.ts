@@ -15,6 +15,8 @@ import {vivy1} from "./assets/vivy1-look";
 import {legacy} from "./assets/legacy-look";
 import {vroid} from "./assets/vroid-look";
 const looks={vivy1,legacy,vroid};
+import {vivyNew} from "./assets/vivy-trial-standard";
+import {vivyNewLite} from "./assets/vivy-trial-lite";
 import {furnitureCatalog,furniturePayloads} from "./assets/furniture";
 export const extensions = {
   ...staffActions,
@@ -35,9 +37,15 @@ export const extensions = {
   }),
   getOfficeLook: defineAction({
     description:"Load one optional wardrobe GLB only when selected.",
-    request:z.object({id:z.enum(["vivy1","legacy","vroid"])}),
+    request:z.object({id:z.enum(["vivy1","legacy","vroid","vivyNew","vivyNewLite"])}),
     response:z.object({bytes:z.number(),chunk:z.string()}),
-    async handler(_ctx,args){return looks[args.id];},
+    async handler(_ctx,args){
+      if(args.id==="vivyNew"||args.id==="vivyNewLite"){
+        const look=args.id==="vivyNew"?vivyNew:vivyNewLite;
+        return {bytes:look.bytes,chunk:look.parts.join("")};
+      }
+      return looks[args.id];
+    },
   }),
   readTheme: defineAction({
     description:"Read shared office palette.",
