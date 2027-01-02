@@ -18,6 +18,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { vivySeatPose, vivyPelvisContact, fitVivyJoints, refineVivyWeights, harmonizeVivyProportions } from "./vivySeatPose.js";
 import { staffLayer } from "./staffLayer.js";
 import { staffSeatKinds, staffDeskKinds, staffSeatSignature } from "./staffSeatState.js";
+import { workstationDock, keyboardAt, dockSweepClear } from "./workstationAnchors.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
@@ -7211,6 +7212,10 @@ function bmColliders(){
     add('receptionCounter',3,7.55,3.5,0.9,0);
     add('taskBoardWall',-12.84,-5.2,0.3,5.55,0);
   }
+  // Runtime-only reserved chair movement corridor. Keep the saved chair
+  // collider as a conservative parking/exit reservation; no build edits.
+  if(typeof staffDockReservations!=='undefined'&&!bmOpen)
+    for(const r of Object.values(staffDockReservations))list.push(r.dock.sweep);
   return list;
 }
 function bmPointInRect(px,pz,c,pad){
@@ -10496,6 +10501,7 @@ function visibleItem(id){
    future-team seats are public like every other seat. Owner
    identity in seats.ts is only a destination preference. */
 var seatLocks={}; /* seat key -> who (this page's simulation) */
+var staffDockReservations=Object.create(null); /* temporary, never serialized */
 /* Owner/neighbour resolution scans the layout; cache it briefly so
    planning three characters never rescans 787 pieces per pool. */
 var seatMetaCache={at:0,owners:{},neighbours:{}};
@@ -11940,8 +11946,12 @@ function updateRoutine(dt,t){
 var ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
 guestLayer(THREE,scene,bmGroundY);
 let staffColliderCache={at:-Infinity,rows:[]};
+function staffCurrentColliders(){
+  if(performance.now()-staffColliderCache.at>350)staffColliderCache={at:performance.now(),rows:bmColliders()};
+  return staffColliderCache.rows;
+}
 function staffFree(x,z,colliders){
-  if(!colliders){if(performance.now()-staffColliderCache.at>350)staffColliderCache={at:performance.now(),rows:bmColliders()};colliders=staffColliderCache.rows;}
+  colliders??=staffCurrentColliders();
   return Math.abs(x)<=40&&Math.abs(z)<=40&&z>=islandZmin(x)+0.9
     &&!colliders.some(c=>bmPointInRect(x,z,c,CHAR_R));
 }
@@ -11987,7 +11997,36 @@ function staffSeatAvailable(id,goal){
   const key='staff:'+id,item=visibleItem(goal.seat.itemId),desk=goal.deskId?visibleItem(goal.deskId):null;
   return !!item&&staffSeatSignature(item,desk)===goal.signature&&canSitOn(key,item,bmItems)
     &&(!desk||canSitOn(key,desk,bmItems))&&(!seatLocks[goal.seat.key]||seatLocks[goal.seat.key]===key)
-    &&(!desk||!staffDeskKinds.has(desk.kind)||!seatLocks[seatKeyOf(desk,0)]||seatLocks[seatKeyOf(desk,0)]===key);
+    &&(!desk||!staffDeskKinds.has(desk.kind)||!seatLocks[seatKeyOf(desk,0)]||seatLocks[seatKeyOf(desk,0)]===key)
+    &&(!goal.dock||dockSweepClear(goal.dock,staffCurrentColliders()));
+}
+function staffReserveSeat(id,goal){
+  staffColliderCache.at=-Infinity;
+  if(!staffSeatAvailable(id,goal)||!reserveSeat('staff:'+id,goal.seat))return false;
+  if(goal.dock){
+    const key='staff:'+id,deskKey=goal.deskId+':0';
+    if(!reserveSeat(key,{sitting:true,key:deskKey})){releaseSeatKey(key,goal.seat.key);return false;}
+    staffDockReservations[id]={dock:goal.dock,goal};
+    staffColliderCache.at=-Infinity;
+  }
+  return true;
+}
+function staffDockVisual(id,goal,amount){
+  const r=staffDockReservations[id],item=visibleItem(goal?.seat?.itemId);
+  if(!r||!item||!goal.dock||r.goal!==goal)return;
+  const grp=bmItemGroup(item);if(!grp)return;
+  // Apply relative to current saved item, never assign item.x/item.z.
+  grp.position.x=item.x+goal.dock.dx*amount;
+  grp.position.z=item.z+goal.dock.dz*amount;
+}
+function staffReleaseSeat(id,goal){
+  const r=staffDockReservations[id];
+  if(r&&r.goal===goal){
+    staffDockVisual(id,goal,0);
+    releaseSeatKey('staff:'+id,goal.deskId+':0');
+    delete staffDockReservations[id];staffColliderCache.at=-Infinity;
+  }
+  releaseSeatKey('staff:'+id,goal?.seat?.key);
 }
 function staffDestinations(from){
   const now=performance.now();
@@ -12003,17 +12042,10 @@ function staffDestinations(from){
           const spot=spotForItem(item,'staff',slot,{buttY:.58,forward:.06});
           // Need an open approach/exit. Never pathfind into a solid chair.
           if(!spot.approach||!staffFree(...spot.approach,colliders))continue;
-          let keyboard=null;
-          if(work){
-            const t=(desk.rot||0)*Math.PI/180,cs=Math.cos(t),sn=Math.sin(t);
-            const lx=desk.kind==='workstation'?-.06:desk.kind==='pc_desk'?.10:0;
-            const lz=desk.kind==='workstation'?.20:desk.kind==='pc_desk'?.18:desk.d*.24;
-            const x=desk.x+lx*cs+lz*sn,z=desk.z-lx*sn+lz*cs;
-            const dx=x-spot.x,dz=z-spot.z,c=Math.cos(spot.faceYaw),s=Math.sin(spot.faceYaw);
-            keyboard={x:dx*c-dz*s,y:(BM_SURFACE_Y[desk.kind]||.78)+.055,z:dx*s+dz*c};
-          }
+          const keyboard=work?keyboardAt(desk,spot):null;
+          const dock=work?workstationDock(item,desk,spot,colliders):null;
           rows.push({x:spot.approach[0],z:spot.approach[1],kind:work?'work':'rest',faceYaw:spot.faceYaw,
-            seat:spot,deskId:desk?.id||null,keyboard,signature:staffSeatSignature(item,desk)});
+            seat:spot,deskId:desk?.id||null,keyboard,dock,signature:staffSeatSignature(item,desk)});
         }
         continue;
       }
@@ -12037,8 +12069,7 @@ const staff=staffLayer(THREE,scene,api,{
   ground:bmGroundY,point:bmFloorPoint,valid:staffFree,route:staffRoute,
   candidates:staffDestinations,camera,
   seatAvailable:staffSeatAvailable,
-  seatReserve:(id,goal)=>staffSeatAvailable(id,goal)&&reserveSeat('staff:'+id,goal.seat),
-  seatRelease:(id,goal)=>releaseSeatKey('staff:'+id,goal?.seat?.key),
+  seatReserve:staffReserveSeat,seatRelease:staffReleaseSeat,seatDockVisual:staffDockVisual,
   reduced:()=>reduced,
   spawn:(x,z)=>{
     const cols=bmColliders();

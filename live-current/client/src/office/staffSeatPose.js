@@ -68,6 +68,15 @@ export function createStaffSeatPose(T,model,rig){
     contact??=calibrate();
     const lift=seatTop-contact.buttY;
     let typing=!!(work&&deskTarget);
+    const leanNames=['spine','chest'],leanRest=Object.fromEntries(leanNames.filter(n=>b[n]).map(n=>[n,b[n].quaternion.clone()]));
+    if(typing&&deskTarget.z<.58){
+      for(const n of leanNames){
+        if(!b[n])continue;
+        const axis=v().set(1,0,0).transformDirection(root.matrixWorld).applyQuaternion(b[n].getWorldQuaternion(q()).invert());
+        b[n].quaternion.multiply(q().setFromAxisAngle(axis,n==='spine'?.10:.055));
+        root.updateMatrixWorld(true);
+      }
+    }
     for(const s of ['L','R']){
       const upper='upperArm_'+s,lower='foreArm_'+s,hand='hand_'+s,side=s==='L'?1:-1;
       if(typing){
@@ -75,6 +84,10 @@ export function createStaffSeatPose(T,model,rig){
         const target=v().set(deskTarget.x+side*.11,deskTarget.y-lift,deskTarget.z-.075);
         if(target.distanceTo(shoulder)>length+.035||target.z<shoulder.z)typing=false;
       }
+    }
+    if(!typing){
+      for(const [n,quat] of Object.entries(leanRest))b[n].quaternion.copy(quat);
+      root.updateMatrixWorld(true);
     }
     for(const s of ['L','R']){
       const side=s==='L'?1:-1,upper='upperArm_'+s,lower='foreArm_'+s,hand='hand_'+s;

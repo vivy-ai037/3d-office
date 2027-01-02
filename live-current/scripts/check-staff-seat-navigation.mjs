@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
+import {workstationDock,keyboardAt,dockSweepClear} from '../client/src/office/workstationAnchors.js';
 import * as seats from '../client/src/office/seats.ts';
 import {BM_NONSOLID} from '../client/src/office/catalog.ts';
 import {isWallKind,attachmentsOf,worldColliders} from '../client/src/office/doorAttach.js';
@@ -12,15 +13,16 @@ const code=[
  cut('function charLegPath','function setQueue'),
  cut('var seatLocks={};','function usableSpots'),
  cut('let staffColliderCache=','const staff=staffLayer'),
- 'return {staffDestinations,staffRoute,staffFree,staffSeatAvailable,seatLocks,reserveSeat,releaseSeatKey};'
+ 'return {staffDestinations,staffRoute,staffFree,staffSeatAvailable,staffReserveSeat,staffReleaseSeat,staffDockVisual,seatLocks,reserveSeat,releaseSeatKey,staffDockReservations};'
 ].join('\n');
 function engine(bmItems){
- const ctx={...seats,staffSeatKinds,staffDeskKinds,staffSeatSignature,BM_NONSOLID,isWallKind,attachmentsOf,worldColliders,bmItems,
+ const groups=new Map(bmItems.map(i=>[i.id,{position:{x:i.x,z:i.z}}]));
+ const ctx={...seats,workstationDock,keyboardAt,dockSweepClear,bmOpen:false,bmItemGroup:i=>groups.get(i.id),staffSeatKinds,staffDeskKinds,staffSeatSignature,BM_NONSOLID,isWallKind,attachmentsOf,worldColliders,bmItems,
  PLATE_HW:18,PLATE_HD:12,BM_CELL:.5,BM_SURFACE_Y:{desk:.87,workstation:.64,pc_desk:.76},
  islandZmin:x=>Math.abs(x)>=96?1e9:26-62*Math.pow(1-Math.pow(Math.abs(x)/96,2.5),1/2.5),
  bmFloorVisible:()=>bmItems.some(i=>!i.hidden&&i.exist==='prop1'),
  visibleItem:id=>bmItems.find(i=>!i.hidden&&i.id===id),rigStateOf:()=>({seatContact:null}),actorOf:()=>null};
- return new Function(...Object.keys(ctx),code)(...Object.values(ctx));
+ return {...new Function(...Object.keys(ctx),code)(...Object.values(ctx)),groups};
 }
 function safePath(o,from,to){
  const path=o.staffRoute(from,to);if(!path)return false;
@@ -43,7 +45,13 @@ for(const g of goals)assert(safePath(o,[2,2],[g.x,g.z]));
 const g=goals[0];
 assert(o.reserveSeat('vivy',g.seat));assert(!o.staffSeatAvailable('new1',g));
 o.releaseSeatKey('vivy',g.seat.key);assert(o.staffSeatAvailable('new1',g));
-assert(o.reserveSeat('staff:new1',g.seat));assert(!o.staffSeatAvailable('new2',g));
+assert(g.dock);assert(o.staffReserveSeat('new1',g));assert(!o.staffSeatAvailable('new2',g));
+assert.equal(o.seatLocks[g.deskId+':0'],'staff:new1');
+const original={x:items[1].x,z:items[1].z};o.staffDockVisual('new1',g,1);
+assert(Math.abs(o.groups.get('chair1').position.z-original.z-g.dock.dz)<1e-9);
+assert.equal(items[1].z,original.z);o.staffReleaseSeat('new1',g);
+assert.equal(o.groups.get('chair1').position.z,original.z);assert(!o.seatLocks[g.deskId+':0']);
+assert(o.staffReserveSeat('new1',g));
 items[0].x+=.5;assert(!o.staffSeatAvailable('new1',g));
 console.log('Shared physical-chair geometry, PC desk, strict A* endpoints, existing hero lock and layout invalidation PASS');
 const url=process.argv[2]||new URL('../seed/scene-export.json',import.meta.url);
@@ -54,7 +62,16 @@ if(existsSync(url)){
   if(e.staffFree(...start)){
    const work=e.staffDestinations(start).filter(g=>g.kind==='work');
    const count=work.filter(g=>safePath(e,start,[g.x,g.z])).length;
-   console.log('Scene seed (read-only):',actual.length,'items;',count,'/',work.length,'work seats reachable from [3,0]');
+   console.log('Scene seed (read-only):',actual.length,'items;',count,'/',work.length,'work seats reachable from [3,0];',work.filter(g=>g.dock).length,'dockable');
+   let reserved=0;
+   for(const [i,g] of work.entries()){
+    if(!g.dock||!e.staffReserveSeat('fixture'+i,g))continue;
+    reserved++;
+    assert(e.staffSeatAvailable('fixture'+i,g));
+    assert(e.staffFree(g.x,g.z),'reserved sweep must leave approach open');
+   }
+   console.log('Independent simultaneous dock reservations:',reserved,'/',work.filter(g=>g.dock).length);
+   for(const [i,g] of work.entries())e.staffReleaseSeat('fixture'+i,g);
   }
  }
 }
