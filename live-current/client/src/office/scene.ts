@@ -92,6 +92,7 @@ import { createStructureGlbs } from './structureGlbs.js';
 import { createFinishLighting } from './finishLighting.js';
 import { createMaterialLibrary } from './materialLibrary.js';
 import { createCinematicQuality, applyOfficeWallFade } from './cinematicQuality.js';
+import { applyLampEmission } from './lampVisuals.js';
 import { createSunShafts } from './sunShafts.js';
 import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
@@ -626,12 +627,13 @@ const visualQuality=createRenderQuality(THREE,renderer,sun,{
    All lamp fixtures register here: the built-in office pendants, the
    floor lamp and desk lamp, and every build-catalogue 燈 (lamp) /
    吊燈 (pendant_light) piece. A fixture carries a bulb material, a
-   shade material and a glow sprite, all driven by lampLevel (0 in
+   shade material, both driven by lampLevel (0 in
    daytime .. 1 at night, from the Hong Kong sun elevation in
    updateSky), so every lamp visibly glows after dark and is plainly
    off in the day. Real illumination comes from a capped pool of
    PointLights (no per-lamp shadows) reassigned a few times a second
-   to the visible fixtures nearest the camera target, so a scene with
+   to the visible fixtures nearest the camera target. Bulb geometry
+   emits HDR color for supported Bloom without any glow quad, so a scene with
    dozens of lamps still shades with a fixed light count. Fixtures in
    hidden/deleted groups drop out of the pool automatically. */
 var LAMP_POOL_N=6; /* nearest fixtures get real light; the rest glow.
@@ -652,43 +654,18 @@ function refreshLampFixtures(){
   lampPoolTimer=1; /* pool reassignment on the next sky update */
 }
 var lampVisibleCount=0,lampPoolActive=0;
-var _lampGlowTex=null,_lampWorld=new THREE.Vector3();
-function lampGlowTexture(){
-  if(_lampGlowTex)return _lampGlowTex;
-  var cv=document.createElement('canvas');cv.width=cv.height=128;
-  var ctx=cv.getContext('2d');
-  var g=ctx.createRadialGradient(64,64,4,64,64,64);
-  g.addColorStop(0,'rgba(255,240,200,.95)');
-  g.addColorStop(0.35,'rgba(255,214,140,.42)');
-  g.addColorStop(1,'rgba(255,214,140,0)');
-  ctx.fillStyle=g;ctx.fillRect(0,0,128,128);
-  _lampGlowTex=new THREE.CanvasTexture(cv);
-  _lampGlowTex.colorSpace=THREE.SRGBColorSpace;
-  return _lampGlowTex;
-}
 function lampFixtureState(f,level){
   /* per-fixture effective level: manual override beats auto */
   level=lampEffectiveLevel(level,f.itemId?lampOverrides[f.itemId]:null);
-  if(f.bulbMat)f.bulbMat.color.copy(f.bulbOff).lerp(f.bulbOn,level);
-  if(f.shadeMat&&f.shadeMat.emissive)
-    f.shadeMat.emissiveIntensity=f.shadeEmissive*level;
-  if(f.glow){
-    f.glow.material.opacity=0.6*level;
-    f.glow.visible=level>0.02;
-  }
+  applyLampEmission(f,level);
 }
 function registerLampFixture(parent,x,y,z,opts){
   opts=opts||{};
   var anchor=new THREE.Object3D();
   anchor.position.set(x,y,z);parent.add(anchor);
-  var glow=new THREE.Sprite(new THREE.SpriteMaterial({
-    map:lampGlowTexture(),transparent:true,opacity:0,
-    depthWrite:false,blending:THREE.AdditiveBlending,color:0xffd9a0}));
-  glow.scale.setScalar(opts.glowScale||1.7);
-  glow.renderOrder=7;glow.visible=false;anchor.add(glow);
   if(opts.shadeMat&&opts.shadeMat.emissive)
     opts.shadeMat.emissive.setHex(0xffbe55);
-  var f={anchor:anchor,glow:glow,kind:opts.kind||'lamp',
+  var f={anchor:anchor,kind:opts.kind||'lamp',
     itemId:opts.itemId||null,
     bulbMat:opts.bulbMat||null,shadeMat:opts.shadeMat||null,
     shadeEmissive:opts.shadeEmissive===undefined?0.85:opts.shadeEmissive,
@@ -1722,8 +1699,7 @@ function pendant(parent,x,z,y){
   var bulb=sph(g,0.085,0xffe2ae,0,y-0.17,0,{cast:false,
     material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
   registerLampFixture(g,0,y-0.2,0,{kind:'pendant',bulbMat:bulb.material,
-    shadeMat:shade.material,shadeEmissive:0.3,intensity:26,distance:11,
-    glowScale:1.8});
+    shadeMat:shade.material,shadeEmissive:0.3,intensity:26,distance:11});
   return g;
 }
 function nameSprite(main,sub,accent){
@@ -2020,7 +1996,7 @@ box(leoDesk,0.64,0.05,0.52,0xb58e57,0.95,1.49,-0.28,{ry:-0.15,rough:0.9});
     material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
   registerLampFixture(g,0.32,0.52,0,{kind:'desk_lamp',
     bulbMat:bulb.material,shadeMat:shade.material,shadeEmissive:0.35,
-    intensity:7,distance:5.5,glowScale:0.85});
+    intensity:7,distance:5.5});
 })();
 var leoPlate=deskNameplate(leoDesk,0,1.01,0.56,'Leo 嘅 Muse','COO','#5da8d8');
 chair(office,-7.5,-5.25,0,0x93a8b8);
@@ -2293,8 +2269,7 @@ tagClickable(coffeeG,'coffee');
   shade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0xf6d488),roughness:0.85,
     emissive:0xffbe55,emissiveIntensity:0.55,side:THREE.DoubleSide});
   registerLampFixture(g,0,1.9,0,{kind:'floor_lamp',
-    shadeMat:shade.material,shadeEmissive:0.95,intensity:20,distance:10,
-    glowScale:1.7});
+    shadeMat:shade.material,shadeEmissive:0.95,intensity:20,distance:10});
 })();
 
 /* ---------- pantry (茶水間) : its own room on the south side ---------- */
@@ -4532,7 +4507,7 @@ function bmBuildAdded(item,opts){
     var floorArt=buildCoastalLamp(g,item,{T:THREE,cyl,sph,box});
     if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',itemId:item.id,
       bulbMat:floorArt.bulb.material,shadeMat:floorArt.shade.material,
-      shadeEmissive:0.95,intensity:20,distance:10,glowScale:1.7});
+      shadeEmissive:0.95,intensity:20,distance:10});
   }else if(item.kind==='tv'){
     box(g,w*0.7,0.42,d,0x8a6f55,0,0.21,0,{round:0.03,rough:0.7});
     box(g,w,Math.max(0.7,w*0.52),0.07,0x2b2f36,0,0.5+Math.max(0.7,w*0.52)/2,-d/2+0.12,{round:0.02,rough:0.4});
@@ -4837,7 +4812,7 @@ function bmBuildAdded(item,opts){
     var pendantArt=buildCoastalLamp(g,item,{T:THREE,cyl,sph,box});
     if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',itemId:item.id,
       bulbMat:pendantArt.bulb.material,shadeMat:pendantArt.shade.material,shadeEmissive:0.3,
-      intensity:26,distance:11,glowScale:1.8});
+      intensity:26,distance:11});
   }else if(item.kind==='sign'){
     [-1,1].forEach(function(sx){
       cyl(g,0.04,0.05,1.5,0x9a6b4a,sx*(w/2-0.18),0.75,0,{rough:0.7});});
