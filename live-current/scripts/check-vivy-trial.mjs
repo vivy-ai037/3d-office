@@ -19,6 +19,7 @@ for(const [variant,payload] of [['standard',vivyNew],['lite',vivyNewLite]]){
  wrapper.updateMatrixWorld(true);
  const box=new T.Box3().setFromObject(wrapper,true),size=box.getSize(new T.Vector3()),centre=box.getCenter(new T.Vector3());
  model.position.set(-centre.x,-box.min.y,-centre.z);wrapper.scale.setScalar(1.68/size.y);
+ assert(rig.valid&&rig.skinJointCount===32);
  const trial=createVivyTrial(T,wrapper,rig),holder=new T.Group();holder.add(trial.root);holder.rotation.y=.7;
  const pos=n=>trial.root.worldToLocal(rig.bones[n].getWorldPosition(new T.Vector3()));
  function pose(input){
@@ -26,16 +27,29 @@ for(const [variant,payload] of [['standard',vivyNew],['lite',vivyNewLite]]){
   for(const b of Object.values(rig.bones))assert(b.quaternion.toArray().every(Number.isFinite));
   return result;
  }
+ assert(trial.secondary.count===9&&trial.footMarkers>=4);
+ // Drive an actual moving/turning trajectory, then stop and verify decay.
+ trial.secondary.reset();
+ for(let i=0;i<120;i++){
+  const t=i/60;const yaw=t*.5;
+  trial.tick({t,phase:t*8,moving:true,position:{x:Math.sin(yaw)*2,z:t*1.1,yaw}},1/60);
+ }
+ const energy=()=>trial.secondary.stats().reduce((v,s)=>v+Math.abs(s.x)+Math.abs(s.z),0);
+ const movingEnergy=energy();assert(movingEnergy>.05);
+ assert(trial.secondary.stats().every(s=>Number.isFinite(s.x+s.z)&&Math.abs(s.x)<=s.limit&&Math.abs(s.z)<=s.limit));
+ for(let i=0;i<180;i++)trial.tick({t:2+i/60,moving:false,reduced:true,position:{x:Math.sin(1)*2,z:2.2,yaw:1}},1/60);
+ assert(energy()<movingEnergy*.35);
+ trial.secondary.tick({},1);assert(energy()===0);
  pose({});assert(pos('hand_L').y<pos('upperArm_L').y-.35);assert(pos('hand_R').y<pos('upperArm_R').y-.35);
  pose({moving:true,phase:Math.PI/2});assert(Math.abs(pos('foot_L').z-pos('foot_R').z)>.1);
  pose({waving:true,t:1});assert(pos('hand_R').y>pos('upperArm_R').y);
  pose({doorReach:1});assert(pos('hand_R').z>pos('upperArm_R').z+.1);
  const sit=pose({sitBlend:1,atDesk:true,seatTop:.54,deskTarget:{x:-.055,y:.692,z:.385}});
- assert(sit.typing);assert(Math.abs(sit.rootY+trial.seatContact.buttY-.54)<1e-5);
+ assert(sit.typing);for(const n of ['skirtFront','skirtBack','skirtThigh_L','skirtThigh_R'])assert(model.getObjectByName(n).quaternion.angleTo(new T.Quaternion())<1e-6);assert(Math.abs(sit.rootY+trial.seatContact.buttY-.54)<1e-5);
  assert(new T.Box3().setFromObject(holder,true).min.y>-.05);
  assert(!pose({sitBlend:1,atDesk:true,seatTop:.54,deskTarget:{x:0,y:.692,z:1.165}}).typing);
  assert.equal(pose({sitBlend:0}).rootY,0);
- console.log(variant,'payload exact, idle/walk/wave/door reach/seat/stand PASS');
+ console.log(variant,'payload exact, idle/walk/wave/door reach/seat/stand, secondary limits/settling/seat neutral PASS');
 }
 // Select trial only for Vivy, remember a successful selection, reset safely.
 const store=new Map(),elements={};

@@ -9,18 +9,18 @@ globalThis.self=globalThis;
 // This fixture verifies decoded material slots; the visual preview uses actual images.
 globalThis.createImageBitmap=async()=>({width:1,height:1,close(){}});
 const directory=process.argv[2]||new URL('../assets/stage5f/',import.meta.url);
-for(const [variant,maxFaces,maxBytes] of [['standard',56000,4000000],['lite',18000,1500000]]){
+for(const [variant,maxFaces,maxBytes] of [['standard',56000,5500000],['lite',18000,2000000]]){
  const file=typeof directory==='string'?directory+'/vivy-new-'+variant+'.glb':new URL('vivy-new-'+variant+'.glb',directory);
  const bytes=readFileSync(file);assert(bytes.length<maxBytes);
  const gltf=await new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer,'');
  const model=normalizeStaffModel(T,gltf.scene),root=new T.Group();root.add(model);root.updateMatrixWorld(true);
- const rig=bindHumanoidRig(T,model);assert(rig.valid&&rig.skinJointCount===23&&rig.added.length===0);
+ const rig=bindHumanoidRig(T,model);assert(rig.valid&&rig.skinJointCount===32&&rig.added.length===0);
  const solver=createStaffSeatPose(T,model,rig);let faces=0;
  model.traverse(m=>{
    if(!m.isSkinnedMesh)return;
    faces+=m.geometry.index.count/3;
    const si=m.geometry.attributes.skinIndex,sw=m.geometry.attributes.skinWeight;
-   for(let i=0;i<si.count;i++){let total=0;for(let k=0;k<4;k++){const off=i*4+k;assert(si.array[off]<23);assert(sw.array[off]>=0);total+=sw.array[off];}assert(Math.abs(total-1)<1e-5);}
+   for(let i=0;i<si.count;i++){let total=0;for(let k=0;k<4;k++){const off=i*4+k;assert(si.array[off]<32);assert(sw.array[off]>=0);total+=sw.array[off];}assert(Math.abs(total-1)<1e-5);}
    assert(m.material.map&&m.material.normalMap&&m.material.roughnessMap&&m.material.metalnessMap);
  });
  assert(faces>0&&faces<=maxFaces);
@@ -33,5 +33,5 @@ for(const [variant,maxFaces,maxBytes] of [['standard',56000,4000000],['lite',180
    model.position.y=result.lift;root.updateMatrixWorld(true);
    assert(new T.Box3().setFromObject(model,true).min.y>-.05);
  }
- console.log(variant,faces,'triangles',bytes.length,'bytes; all 23 bones, weights, PBR texture slots, seated IK PASS');
+ console.log(variant,faces,'triangles',bytes.length,'bytes; all 23 core + 9 secondary bones, weights, PBR texture slots, seated IK PASS');
 }

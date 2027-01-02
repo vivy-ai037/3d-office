@@ -10393,7 +10393,7 @@ window.__officeCharDebug=function(){
     ceo:info(ceoGlb),coo:info(glbState),vivy:info(vivyGlb),
     vivyRig:{look:activeLook.vivy||null,hasClips:vivyGlb.hasClips,procedural:false,skinned:!!(vivyGlb.bones||vivyGlb.trial),
       stats:vivyGlb.rigStats||null,
-      embedded:true,bytes:activeLook.vivy==='vivyNew'?3859108:activeLook.vivy==='vivyNewLite'?1393884:VIVY_GLB_BYTES,
+      embedded:true,bytes:activeLook.vivy==='vivyNew'?5170872:activeLook.vivy==='vivyNewLite'?1854604:VIVY_GLB_BYTES,
       sha256:isVivyTrial(activeLook.vivy)?null:window.__officeVivySha256||null},
     load:{ceo:charLoad.ceo,coo:charLoad.coo,vivy:charLoad.vivy},
     errors:{ceo:charLoadError.ceo,coo:charLoadError.coo,
@@ -10471,7 +10471,7 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
       }
       state.trialTarget={spot,scale,work:a.atDesk,target,until:now+500};
     }
-    const pose=state.trial.tick({t,phase:a.phase,moving:a.moving,reduced,sitBlend:a.sitBlend,atDesk:a.atDesk,
+    const pose=state.trial.tick({t,phase:a.phase,moving:a.moving,reduced,sitBlend:a.sitBlend,atDesk:a.atDesk,position:{x:a.g.position.x,z:a.g.position.z,yaw:a.g.rotation.y},
       seatTop:(spot?.seatTop??.54)/scale,deskTarget:state.trialTarget.target,waving:now<until,doorReach:a.doorReach},dt);
     holder.position.y+=(pose.rootY-holder.position.y)*Math.min(1,dt*12);
     holder.rotation.set(0,0,0);state.trialTyping=pose.typing;return;
