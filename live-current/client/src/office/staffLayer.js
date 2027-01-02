@@ -52,7 +52,7 @@ export function staffLayer(T,scene,api,options){
     ctx.fillText(text,192,44,344);
     const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;
     const sprite=new T.Sprite(new T.SpriteMaterial({map:tex,depthTest:false,transparent:true}));
-    sprite.position.y=STAFF_HEIGHT+.29;sprite.scale.set(1.85,.424,1);sprite.renderOrder=30;return sprite;
+    sprite.position.y=STAFF_HEIGHT+.29;sprite.scale.set(1.25,.286,1);sprite.renderOrder=30;return sprite;
   }
   function disposeLabel(a){if(!a.tag)return;a.root.remove(a.tag);a.tag.material.map.dispose();a.tag.material.dispose();}
   function remove(id){
@@ -134,7 +134,7 @@ export function staffLayer(T,scene,api,options){
       sphere.center.copy(a.root.position);sphere.center.y+=.85;
       a.visible=!camera||frustum.intersectsSphere(sphere);
       const policy=staffRenderPolicy(d,lastTier,a.lod,a.row.model);a.poseHz=policy.poseHz;
-      a.labelVisible=policy.label;if(a.tag)a.tag.visible=a.visible&&policy.label;
+      a.labelVisible=policy.label;if(a.tag){a.tag.visible=a.visible&&policy.label;const f=Math.max(.55,Math.min(1,d/12));a.tag.scale.set(1.25*f,.286*f,1);}
       if(a.model){
         a.model.visible=a.visible;
         const shadow=a.visible&&d<34&&shadows<shadowBudget;if(shadow)shadows++;

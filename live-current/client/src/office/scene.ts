@@ -15,6 +15,7 @@
    presence heartbeat via window.__officePresence. */
 import * as THREE_NS from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { vivySeatPose, vivyPelvisContact, fitVivyJoints, refineVivyWeights, harmonizeVivyProportions } from "./vivySeatPose.js";
 import { staffLayer } from "./staffLayer.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
@@ -2698,9 +2699,7 @@ var vivyQuota=quotaBar(null); /* Vivy: no real quota reported yet */
 vivyQuota.position.set(0,2.28,0);vivyRoot.add(vivyQuota);
 if(innerWidth<=820){
   ceoSign.scale.multiplyScalar(1.45);leoSign.scale.multiplyScalar(1.45);
-  /* characters a touch bigger on phones so they read at the wide framing;
-     quota sprites compensate for the group scale */
-  ceoRoot.scale.setScalar(1.22);cooRoot.scale.setScalar(1.22);vivyRoot.scale.setScalar(1.22);
+  /* Keep avatar world size identical across device viewports. */
   ceoQuota.scale.multiplyScalar(1.07);leoQuota.scale.multiplyScalar(1.07);
   vivyQuota.scale.multiplyScalar(1.07);
 }
@@ -9667,7 +9666,7 @@ function vivyPoseAngles(input){
 /* Convert Vivy's loaded mesh to a SkinnedMesh in place. Weight
    computation is chunked with main-thread yields so the 36,972
    vertices never block loading/frames in one slice. */
-async function rigVivySkeleton(model){
+async function rigVivySkeleton(model,look){
   var mesh=null;
   model.traverse(function(n){if(!mesh&&(n.isMesh||n.isSkinnedMesh))mesh=n;});
   if(!mesh)throw new Error('Vivy GLB 入面搵唔到 mesh');
@@ -9678,7 +9677,8 @@ async function rigVivySkeleton(model){
   var bb=geometry.boundingBox;
   var bounds={minX:bb.min.x,maxX:bb.max.x,minY:bb.min.y,maxY:bb.max.y,
     minZ:bb.min.z,maxZ:bb.max.z};
-  var joints=vivyJointPositions(bounds);
+  var joints=fitVivyJoints(vivyJointPositions(bounds),bounds,look);
+  var names=Object.fromEntries(VIVY_BONE_DEFS.map((d,i)=>[d.name,i]));
   var pos=geometry.attributes.position;
   var count=pos.count;
   var skinIndex=new Uint16Array(count*4);
@@ -9691,6 +9691,7 @@ async function rigVivySkeleton(model){
     for(var i=start;i<end;i++){
       var pairs=vivySkinWeightsFast(skinCtx,
         pos.getX(i),pos.getY(i),pos.getZ(i));
+      pairs=refineVivyWeights(pairs,bounds,pos.getX(i),pos.getY(i),pos.getZ(i),names);
       var sum=0;
       for(var k=0;k<pairs.length;k++){
         skinIndex[i*4+k]=pairs[k][0];
@@ -9707,6 +9708,7 @@ async function rigVivySkeleton(model){
         +Math.round(end/count*100)+'%');
     if(end<count)await yieldMainThread();
   }
+  harmonizeVivyProportions(geometry,joints,bounds);
   geometry.setAttribute('skinIndex',
     new THREE.Uint16BufferAttribute(skinIndex,4));
   geometry.setAttribute('skinWeight',
@@ -9746,7 +9748,7 @@ function installCharacterGlb(who,gltf,look=who){
   if(!gltf||!gltf.scene)throw new Error('GLB 入面冇場景');
   return ensureBaseMaps(THREE,gltf,look).then(()=>prepareCharacterTextures(gltf.scene,who)).then(async function(texInfo){
     var rig=null;
-    if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene);
+    if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene,look);
     installCharacterGlbReady(who,gltf,texInfo,rig,look);
   });
 }
@@ -9759,7 +9761,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   if(!universal.valid)console.warn('[office rig]',look,universal.reason,universal.missing||[]);
   var wrapper=new THREE.Group();wrapper.add(model);
   wrapper.updateMatrixWorld(true);
-  var bbox=new THREE.Box3().setFromObject(wrapper);
+  var bbox=new THREE.Box3().setFromObject(wrapper,true);
   var size=new THREE.Vector3();bbox.getSize(size);
   if(!isFinite(size.y)||size.y<0.01||size.y>200)
     throw new Error('量唔到模型高度（'+size.y+'）');
@@ -9767,7 +9769,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   model.position.x+=-centre.x;
   model.position.y+=-bbox.min.y;
   model.position.z+=-centre.z;
-  wrapper.scale.setScalar(1.75/size.y); /* normal human height: 1.75m */
+  wrapper.scale.setScalar((rig?1.60:1.75)/size.y); /* Vivy petite stature, staff 1.68m, other hero heights unchanged. */
   model.traverse(function(n){
     if(n.isMesh||n.isSkinnedMesh){
       n.receiveShadow=false;n.frustumCulled=false;n.castShadow=true;
@@ -9805,14 +9807,14 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   if(universal.valid&&(rig||actions.desk)){
     var rootY=0;
     if(rig){
-      var sit=vivyPoseAngles({sitting:true,sitBlend:1,seatPose:'desk',atDesk:true,seatLift:0,t:0});
+      var sit=vivySeatPose(THREE,rig.stats.joints,{sitting:true,sitBlend:1,seatPose:'desk',atDesk:true,seatLift:0,t:0},vivyPoseAngles({t:0}).angles);
       rootY=sit.rootY;
       Object.entries(sit.angles).forEach(([n,v])=>universal.bones[n]?.rotation.set(...v));
     }else{
       actions.desk.reset().play();
       mixer.setTime(Math.min(.8,actions.desk.getClip().duration*.5));
     }
-    try{seatContact=measureSeatContact(THREE,wrapper,universal,rootY);}
+    try{seatContact=rig?vivyPelvisContact(THREE,wrapper,rig):measureSeatContact(THREE,wrapper,universal,rootY);}
     catch(e){console.warn('[office rig] seat sample failed',e);}
     if(mixer)mixer.stopAllAction();
     savedBones.forEach(([b,p,q,sc])=>{b.position.copy(p);b.quaternion.copy(q);b.scale.copy(sc);});
@@ -9844,7 +9846,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   state.bones=rig?universal.bones:null;
   state.humanoid=universal;
   state.seatContact=seatContact||CHAR_SEAT_CALIBRATION[look==='vivy1'?'vivy':look]||null;
-  state.seatContactSource=seatContact?'mesh':'fallback';
+  state.seatContactSource=seatContact?(seatContact.source||'mesh'):'fallback';
   state.rigStats={...(rig?.stats||{}),boneCount:universal.count,skinJointCount:universal.skinJointCount||0,
     valid:universal.valid,added:universal.added||[],reason:universal.reason||null,seatContact:state.seatContact,seatContactSource:state.seatContactSource};
   if(rig){state.upperArmR=rig.bones.upperArm_R;
@@ -10432,13 +10434,16 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
     updateVivyGlb._quat=new THREE.Quaternion();
   }
   var a=actor;
-  var pose=vivyPoseAngles({
+  var input={
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
     seatLift:liveSeatLift(state,a),phase:a.phase||0,t:t,reduced:reduced,
     deskActivity:a.deskActivity||'burst',
     waving:performance.now()<until,
-    doorReach:a.doorReach||0});
+    doorReach:a.doorReach||0};
+  var pose=input.sitting&&state.rigStats?.joints
+    ?vivySeatPose(THREE,state.rigStats.joints,input,vivyPoseAngles({t:t,reduced:reduced}).angles)
+    :vivyPoseAngles(input);
   var k=Math.min(1,dt*(a.moving?14:8));
   /* Slerp quaternions, never lerp Euler components: sit poses use
      large foreArm y rotations, and component-wise lerp between
