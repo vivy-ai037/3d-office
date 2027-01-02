@@ -92,7 +92,7 @@ import { createStructureGlbs } from './structureGlbs.js';
 import { createFinishLighting } from './finishLighting.js';
 import { createMaterialLibrary } from './materialLibrary.js';
 import { createCinematicQuality, applyOfficeWallFade } from './cinematicQuality.js';
-import { applyLampEmission } from './lampVisuals.js';
+import { applyLampEmission, createLampHalo, disposeLampHalo } from './lampVisuals.js';
 import { createSunShafts } from './sunShafts.js';
 import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
@@ -627,13 +627,14 @@ const visualQuality=createRenderQuality(THREE,renderer,sun,{
    All lamp fixtures register here: the built-in office pendants, the
    floor lamp and desk lamp, and every build-catalogue 燈 (lamp) /
    吊燈 (pendant_light) piece. A fixture carries a bulb material, a
-   shade material, both driven by lampLevel (0 in
+   shade material and bounded spherical halo, all driven by lampLevel (0 in
    daytime .. 1 at night, from the Hong Kong sun elevation in
    updateSky), so every lamp visibly glows after dark and is plainly
    off in the day. Real illumination comes from a capped pool of
    PointLights (no per-lamp shadows) reassigned a few times a second
    to the visible fixtures nearest the camera target. Bulb geometry
-   emits HDR color for supported Bloom without any glow quad, so a scene with
+   emits HDR color for supported Bloom; a tiny additive sphere fades to zero
+   at its silhouette and never enters the AO depth pass, so a scene with
    dozens of lamps still shades with a fixed light count. Fixtures in
    hidden/deleted groups drop out of the pool automatically. */
 var LAMP_POOL_N=6; /* nearest fixtures get real light; the rest glow.
@@ -663,9 +664,10 @@ function registerLampFixture(parent,x,y,z,opts){
   opts=opts||{};
   var anchor=new THREE.Object3D();
   anchor.position.set(x,y,z);parent.add(anchor);
+  var halo=createLampHalo(THREE,opts.kind||'lamp',!!opts.bulbMat);anchor.add(halo);
   if(opts.shadeMat&&opts.shadeMat.emissive)
     opts.shadeMat.emissive.setHex(0xffbe55);
-  var f={anchor:anchor,kind:opts.kind||'lamp',
+  var f={anchor:anchor,halo:halo,kind:opts.kind||'lamp',
     itemId:opts.itemId||null,
     bulbMat:opts.bulbMat||null,shadeMat:opts.shadeMat||null,
     shadeEmissive:opts.shadeEmissive===undefined?0.85:opts.shadeEmissive,
@@ -715,7 +717,7 @@ function updateLampPool(){
        rebuilt build pieces); hidden built-ins stay registered */
     else if(f.seenInScene){
       var root=f.anchor;while(root.parent)root=root.parent;
-      if(root!==scene){lampFixtures.splice(j,1);continue;}
+      if(root!==scene){disposeLampHalo(f.halo);lampFixtures.splice(j,1);continue;}
     }
     if(!f.visible)continue;
     f.anchor.getWorldPosition(f.world);
