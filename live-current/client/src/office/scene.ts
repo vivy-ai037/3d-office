@@ -1370,10 +1370,10 @@ setInterval(fetchWeather,10*60*1000);
 document.addEventListener('visibilitychange',function(){
   if(!document.hidden&&Date.now()-lastWxFetch>10*60*1000)fetchWeather();
 });
-/* weather card collapses on small screens */
+/* weather details start collapsed on every size; the chip opens them */
 (function(){
   var head=document.getElementById('wxHead'),body=document.getElementById('wxBody');
-  if(innerWidth<=820||innerHeight<=520){body.style.display='none';head.setAttribute('aria-expanded','false');}
+  body.style.display='none';head.setAttribute('aria-expanded','false');
   head.addEventListener('click',function(){
     var open=body.style.display!=='none';
     body.style.display=open?'none':'';
