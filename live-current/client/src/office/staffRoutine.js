@@ -10,13 +10,14 @@ export function staffEpisode(id,index){
   const h=staffHash(id+':'+index);
   // Mostly visit work areas; occasional pantry and lounge visits.
   const kind=index===0?'work':(['work','work','pantry','work','rest'][h%5]);
-  return {kind,waitMs:kind==='work'?45000+h%45000:18000+h%18000};
+  return {kind,waitMs:kind==='work'?120000+h%120000:25000+h%25000};
 }
-export function planStaffTrip({from,episode,candidates,occupied,route,valid}){
+export function planStaffTrip({from,episode,candidates,occupied,route,valid,available=()=>true,reserve=()=>true,offset=0}){
   const byDistance=(a,b)=>Math.hypot(a.x-from[0],a.z-from[1])-Math.hypot(b.x-from[0],b.z-from[1]);
-  const eligible=candidates.filter(c=>Math.hypot(c.x-from[0],c.z-from[1])>1.1&&valid(c.x,c.z)&&
+  const eligible=candidates.filter(c=>(c.seat||Math.hypot(c.x-from[0],c.z-from[1])>1.1)&&available(c)&&valid(c.x,c.z)&&
     !occupied.some(p=>Math.hypot(c.x-p[0],c.z-p[1])<.85));
-  const preferred=eligible.filter(c=>c.kind===episode.kind).sort(byDistance);
+  const sorted=eligible.filter(c=>c.kind===episode.kind).sort(byDistance);
+  const i=sorted.length?offset%sorted.length:0,preferred=sorted.slice(i).concat(sorted.slice(0,i));
   const alternate=eligible.filter(c=>c.kind!==episode.kind).sort(byDistance);
   // Reserve a route attempt for a nearby fallback; otherwise four
   // unreachable desks behind a wall can starve a perfectly open aisle.
@@ -24,7 +25,7 @@ export function planStaffTrip({from,episode,candidates,occupied,route,valid}){
   // Bound A* attempts; don't let one stuck character monopolize the frame.
   for(const goal of list.slice(0,4)){
     const path=route(from,[goal.x,goal.z]);
-    if(path?.length)return {goal,path,waitMs:episode.waitMs};
+    if((path?.length||Math.hypot(goal.x-from[0],goal.z-from[1])<.055)&&reserve(goal))return {goal,path:path?.length?path:[],waitMs:goal.kind===episode.kind?episode.waitMs:goal.kind==='work'?120000:goal.kind==='rest'?25000:8000};
   }
   return null;
 }

@@ -17,6 +17,7 @@ import * as THREE_NS from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { vivySeatPose, vivyPelvisContact, fitVivyJoints, refineVivyWeights, harmonizeVivyProportions } from "./vivySeatPose.js";
 import { staffLayer } from "./staffLayer.js";
+import { staffSeatKinds, staffDeskKinds, staffSeatSignature } from "./staffSeatState.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
@@ -7361,7 +7362,7 @@ function charSpawnRescue(a){
   }
   return false; /* nowhere open within 16m: leave, never teleport blind */
 }
-function charLegPath(from,to,blockedBase,bounds,routeSeed){
+function charLegPath(from,to,blockedBase,bounds,routeSeed,strict=false){
   var cols=bounds.cols,rows=bounds.rows;
   function cellOf(pt){
     return{x:Math.max(0,Math.min(cols-1,Math.floor((pt[0]-bounds.minX)/BM_CELL))),
@@ -7371,7 +7372,7 @@ function charLegPath(from,to,blockedBase,bounds,routeSeed){
     return[bounds.minX+(cx+0.5)*BM_CELL,bounds.minZ+(cz+0.5)*BM_CELL];
   }
   var blocked=new Uint8Array(blockedBase);
-  [from,to].forEach(function(pt){
+  if(!strict)[from,to].forEach(function(pt){
     var c0=cellOf(pt);
     for(var cz=Math.max(0,c0.z-2);cz<=Math.min(rows-1,c0.z+2);cz++)
       for(var cx=Math.max(0,c0.x-2);cx<=Math.min(cols-1,c0.x+2);cx++){
@@ -7380,6 +7381,7 @@ function charLegPath(from,to,blockedBase,bounds,routeSeed){
       }
   });
   var start=cellOf(from),goal=cellOf(to);
+  if(strict&&(blocked[start.z*cols+start.x]||blocked[goal.z*cols+goal.x]))return null;
   blocked[start.z*cols+start.x]=0;blocked[goal.z*cols+goal.x]=0;
   var came={},gs={},fs={},inOpen={};
   var heap=[];
@@ -10547,7 +10549,7 @@ function seatNeighbour(item,kinds){
   seatMetaCache.neighbours[cacheKey]=best;
   return best;
 }
-function spotForItem(item,who,slot){
+function spotForItem(item,who,slot,calibration=rigStateOf(who).seatContact){
   slot=slot||0;
   var th=(item.rot||0)*Math.PI/180;
   var ux=Math.cos(th),uz=-Math.sin(th);   /* local +x in world */
@@ -10576,7 +10578,7 @@ function spotForItem(item,who,slot){
     if(flipped)faceYaw=th;
     var lx=seatSlotX(item,slot)*(flipped?-1:1);
     var anchorZ=(item.kind==='bed'||item.kind==='smallbed'
-      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind,rigStateOf(who).seatContact))*(flipped?-1:1);
+      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind,calibration))*(flipped?-1:1);
     pt=local(lx,anchorZ);sitting=true;seatTop=spec.seatTop;seatAnchor=spec.seatAnchor;
     /* approach/exit behind the chair as rendered, opposite the
        served desk/table: local -z when flipped (desk on +z),
@@ -10587,7 +10589,7 @@ function spotForItem(item,who,slot){
     var approachSign=serveT&&Math.abs(serveT.dot)>0.45
       ?(serveT.dot>0?-1:1):-1;
     approach=local(lx,approachSign*(item.d/2+spec.approachGap));
-    var nearDesk=seatNeighbour(item,['desk','workstation']);
+    var nearDesk=seatNeighbour(item,['desk','workstation','pc_desk']);
     var nearTable=seatNeighbour(item,['table']);
     pose=seatPoseFor(item,{isMain:isMain,nearDesk:!!nearDesk,
       nearTable:!!nearTable});
@@ -10610,7 +10612,7 @@ function spotForItem(item,who,slot){
      the root so the holder-local lift lands the butt on the
      world seatTop. seatAnchor stays as spec data. */
   var seatLift=seatTop===null?null
-    :seatLiftFor(who,seatTop,actorOf(who)?.g.scale.y||1,rigStateOf(who).seatContact);
+    :seatLiftFor(who,seatTop,actorOf(who)?.g.scale.y||1,calibration);
   return{x:pt[0],z:pt[1],sitting:sitting,atDesk:atDesk,faceYaw:faceYaw,
     approach:approach,seatTop:seatTop,seatLift:seatLift,seatAnchor:seatAnchor,seatPose:pose,flipped:flipped,
     owner:owner,isMain:isMain,slot:slot,
@@ -11945,31 +11947,85 @@ function staffFree(x,z,colliders){
 }
 function staffRoute(from,to){
   const colliders=bmColliders();
-  if(!staffFree(to[0],to[1],colliders))return null;
-  const bounds=charGridBounds(colliders,from,to);
-  return charLegPath(from,to,charBlockedGrid(colliders,bounds),bounds,0);
+  if(!staffFree(...from,colliders)||!staffFree(...to,colliders))return null;
+  const clear=(a,b)=>{
+    const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.10));
+    for(let i=1;i<=n;i++)if(!staffFree(a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n,colliders))return false;
+    return true;
+  };
+  if(clear(from,to))return [to];
+  const bounds=charGridBounds(colliders,from,to),blocked=charBlockedGrid(colliders,bounds);
+  // Exact chair approaches often lie in a grid cell whose centre is
+  // inside the chair. Connect to a clear adjacent cell, do not
+  // unconditionally unblock the endpoint neighbourhood.
+  function connect(p){
+    const cx=Math.floor((p[0]-bounds.minX)/BM_CELL),cz=Math.floor((p[1]-bounds.minZ)/BM_CELL),out=[];
+    for(let z=Math.max(0,cz-2);z<=Math.min(bounds.rows-1,cz+2);z++)
+      for(let x=Math.max(0,cx-2);x<=Math.min(bounds.cols-1,cx+2);x++){
+        if(blocked[z*bounds.cols+x])continue;
+        const q=[bounds.minX+(x+.5)*BM_CELL,bounds.minZ+(z+.5)*BM_CELL];
+        if(clear(p,q))out.push(q);
+      }
+    return out.sort((a,b)=>Math.hypot(a[0]-p[0],a[1]-p[1])-Math.hypot(b[0]-p[0],b[1]-p[1]))[0];
+  }
+  const start=connect(from),end=connect(to);if(!start||!end)return null;
+  const path=charLegPath(start,end,blocked,bounds,0,true);
+  if(!path)return null;
+  const result=[];let p=from;
+  for(const q of [...path,to]){
+    if(Math.hypot(q[0]-p[0],q[1]-p[1])<.001)continue;
+    if(!clear(p,q))return null;
+    result.push(q);p=q;
+  }
+  return result.length?result:[to];
 }
-// Furniture-relative standing destinations. Use the same catalogue sizes,
-  // saved rotations and collider clearance as the build/navigation system.
+// Shared seat geometry and reservation table; NPCs never invent a
+// virtual chair at a desk. Cache only geometry, check occupancy at planning.
 let staffDestinationCache={at:-Infinity,rows:[]};
+function staffSeatAvailable(id,goal){
+  if(!goal.seat)return true;
+  const key='staff:'+id,item=visibleItem(goal.seat.itemId),desk=goal.deskId?visibleItem(goal.deskId):null;
+  return !!item&&staffSeatSignature(item,desk)===goal.signature&&canSitOn(key,item,bmItems)
+    &&(!desk||canSitOn(key,desk,bmItems))&&(!seatLocks[goal.seat.key]||seatLocks[goal.seat.key]===key)
+    &&(!desk||!staffDeskKinds.has(desk.kind)||!seatLocks[seatKeyOf(desk,0)]||seatLocks[seatKeyOf(desk,0)]===key);
+}
 function staffDestinations(from){
   const now=performance.now();
   if(now-staffDestinationCache.at>1800){
     const rows=[],colliders=bmColliders();
-    const categories={workstation:'work',pc_desk:'work',desk:'work',whiteboard:'work',
-      coffee_machine:'pantry',water_dispenser:'pantry',snack_rack:'pantry',fridge:'pantry',
-      counter:'pantry',sofa:'rest',armchair:'rest',bench:'rest'};
+    const pantry=new Set(['coffee_machine','water_dispenser','snack_rack','fridge','counter']);
     for(const item of bmItems){
-      const kind=categories[item.kind];if(item.hidden||!kind)continue;
+      if(item.hidden)continue;
+      if(staffSeatKinds.has(item.kind)){
+        const serve=seatServeTarget(item,bmItems),desk=serve?.item||null;
+        const work=!!desk&&staffDeskKinds.has(desk.kind)&&Math.abs(serve.dot)>.45&&['chair','cat_chair','armchair'].includes(item.kind);
+        for(let slot=0;slot<seatSlotCount(item);slot++){
+          const spot=spotForItem(item,'staff',slot,{buttY:.58,forward:.06});
+          // Need an open approach/exit. Never pathfind into a solid chair.
+          if(!spot.approach||!staffFree(...spot.approach,colliders))continue;
+          let keyboard=null;
+          if(work){
+            const t=(desk.rot||0)*Math.PI/180,cs=Math.cos(t),sn=Math.sin(t);
+            const lx=desk.kind==='workstation'?-.06:desk.kind==='pc_desk'?.10:0;
+            const lz=desk.kind==='workstation'?.20:desk.kind==='pc_desk'?.18:desk.d*.24;
+            const x=desk.x+lx*cs+lz*sn,z=desk.z-lx*sn+lz*cs;
+            const dx=x-spot.x,dz=z-spot.z,c=Math.cos(spot.faceYaw),s=Math.sin(spot.faceYaw);
+            keyboard={x:dx*c-dz*s,y:(BM_SURFACE_Y[desk.kind]||.78)+.055,z:dx*s+dz*c};
+          }
+          rows.push({x:spot.approach[0],z:spot.approach[1],kind:work?'work':'rest',faceYaw:spot.faceYaw,
+            seat:spot,deskId:desk?.id||null,keyboard,signature:staffSeatSignature(item,desk)});
+        }
+        continue;
+      }
+      if(!pantry.has(item.kind))continue;
       const t=(item.rot||0)*Math.PI/180,cs=Math.cos(t),sn=Math.sin(t);
       for(const [lx,lz] of [[0,item.d/2+.66],[0,-item.d/2-.66],[item.w/2+.66,0],[-item.w/2-.66,0]]){
         const x=item.x+lx*cs+lz*sn,z=item.z-lx*sn+lz*cs;
-        if(staffFree(x,z,colliders))rows.push({x,z,kind,faceYaw:Math.atan2(item.x-x,item.z-z)});
+        if(staffFree(x,z,colliders))rows.push({x,z,kind:'pantry',faceYaw:Math.atan2(item.x-x,item.z-z)});
       }
     }
     staffDestinationCache={at:now,rows};
   }
-  // Empty scene or a blocked furniture group still offers safe short walks.
   const fallback=[];
   for(let i=0;i<8;i++){
     const a=i*Math.PI/4,x=from[0]+3*Math.cos(a),z=from[1]+3*Math.sin(a);
@@ -11980,6 +12036,10 @@ function staffDestinations(from){
 const staff=staffLayer(THREE,scene,api,{
   ground:bmGroundY,point:bmFloorPoint,valid:staffFree,route:staffRoute,
   candidates:staffDestinations,camera,
+  seatAvailable:staffSeatAvailable,
+  seatReserve:(id,goal)=>staffSeatAvailable(id,goal)&&reserveSeat('staff:'+id,goal.seat),
+  seatRelease:(id,goal)=>releaseSeatKey('staff:'+id,goal?.seat?.key),
+  reduced:()=>reduced,
   spawn:(x,z)=>{
     const cols=bmColliders();
     if(staffFree(x,z,cols))return [x,z];
