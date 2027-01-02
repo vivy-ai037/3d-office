@@ -2593,49 +2593,39 @@ vivyBody.userData.armR=vivyArmR;vivyBody.userData.armL=vivyArmL;
    cannot live-update that file by itself, so stale/absent = fallback. */
 function quotaBar(pct){ /* pct null = unknown, shown as ? (never invent a number) */
   var working=true,stale=false;
-  var ct=canvasTex(680,170,function(ctx,w,h){
+  /* Leo 2027-01-03: only the bar + percentage are drawn — transparent
+     sprite, no card background and no status pill (it blocked the scene). */
+  var ct=canvasTex(560,150,function(ctx,w,h){
     ctx.clearRect(0,0,w,h);
-    rr(ctx,8,8,w-16,h-16,40);
-    ctx.fillStyle='rgba(255,251,235,.96)';ctx.fill();
-    ctx.strokeStyle='#e6d7b8';ctx.lineWidth=5;ctx.stroke();
-    /* status pill */
-    rr(ctx,34,18,196,50,25);
-    ctx.fillStyle=working?'#fde8e5':'#e2f4e5';ctx.fill();
-    ctx.beginPath();ctx.arc(66,43,15,0,7);
-    ctx.fillStyle=working?'#e04b3a':'#2e9e63';ctx.fill();
-    ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=4;ctx.stroke();
-    ctx.textAlign='left';
-    ctx.fillStyle=working?'#b02a26':'#1f7a4a';ctx.font='900 38px '+FONT;
-    ctx.fillText(working?'工作中':'休息中',92,57);
     ctx.textAlign='right';
     if(pct===null){
       /* No data written yet (Vivy quota=null in the DB): say so in
          words, bar stays an empty grey track — no fake %, no
          hatched full-width fill that reads as a full bar. A real
          value written later flips straight to the branch below. */
-      ctx.fillStyle='#7d94a6';ctx.font='900 44px '+FONT;
-      ctx.fillText('未有數據',w-36,64);
-      rr(ctx,34,92,w-68,44,22);ctx.fillStyle='#e3e8ec';ctx.fill();
-      ctx.strokeStyle='#a9bfcc';ctx.lineWidth=4;rr(ctx,34,92,w-68,44,22);ctx.stroke();
+      ctx.fillStyle='#5d7486';ctx.font='900 46px '+FONT;
+      ctx.fillText('未有數據',w-14,50);
+      rr(ctx,10,80,w-20,54,27);ctx.fillStyle='#e3e8ec';ctx.fill();
+      ctx.strokeStyle='#a9bfcc';ctx.lineWidth=5;rr(ctx,10,80,w-20,54,27);ctx.stroke();
     }else{
       /* health-bar colours only: green >=50, yellow 20-49, red <20.
          No grey, no hatching, no extra wording — however old the
          number is, the bar is one of those three colours (the panel
          still shows how long ago it was updated). */
       var col=selectedColor(pct);
-      ctx.fillStyle=col;ctx.font='900 52px '+FONT;
-      ctx.fillText(pct+'%',w-36,64);
-      rr(ctx,34,92,w-68,44,22);ctx.fillStyle='#e9dfc9';ctx.fill();
+      ctx.fillStyle=col;ctx.font='900 56px '+FONT;
+      ctx.fillText(pct+'%',w-14,52);
+      rr(ctx,10,80,w-20,54,27);ctx.fillStyle='#e9dfc9';ctx.fill();
       if(pct>0){
-        ctx.save();rr(ctx,34,92,Math.max(44,(w-68)*pct/100),44,22);ctx.clip();
-        ctx.fillStyle=col;ctx.fillRect(34,92,w-68,44);
+        ctx.save();rr(ctx,10,80,Math.max(54,(w-20)*pct/100),54,27);ctx.clip();
+        ctx.fillStyle=col;ctx.fillRect(10,80,w-20,54);
         ctx.restore();
       }
-      ctx.strokeStyle='rgba(91,70,54,.35)';ctx.lineWidth=4;rr(ctx,34,92,w-68,44,22);ctx.stroke();
+      ctx.strokeStyle='rgba(91,70,54,.35)';ctx.lineWidth=5;rr(ctx,10,80,w-20,54,27);ctx.stroke();
     }
   });
   var sp=new THREE.Sprite(new THREE.SpriteMaterial({map:ct.tex,transparent:true,depthWrite:false}));
-  sp.scale.set(2.3,0.575,1);sp.renderOrder=9;
+  sp.scale.set(1.6,0.43,1);sp.renderOrder=9;
   sp.userData.setWorking=function(v){
     v=!!v;
     if(v!==working){working=v;ct.redraw();}
