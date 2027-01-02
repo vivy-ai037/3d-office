@@ -49,10 +49,24 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===name))
     panel.scrollTop=0
   }
-  for(const label of ['任務','狀態','指令','模型',...(performanceOptions?.staffSection?['員工']:[]),'設定','資料']){
+  const mainTabs=['任務','狀態']
+  const devTabs=['指令','模型',...(performanceOptions?.staffSection?['員工']:[]),'設定','資料']
+  for(const label of [...mainTabs,...devTabs]){
     const b=document.createElement('button')
-    b.textContent=label;b.onclick=()=>select(label);tabs.append(b)
+    b.textContent=label;b.onclick=()=>select(label)
+    if(devTabs.includes(label))b.className='adv'
+    tabs.append(b)
   }
+  const more=document.createElement('button')
+  more.type='button';more.className='tabsMore';more.textContent='⚙'
+  more.setAttribute('aria-label','顯示進階選項');more.setAttribute('aria-expanded','false')
+  more.onclick=()=>{
+    const on=panel.classList.toggle('adv-on')
+    more.classList.toggle('on',on)
+    more.setAttribute('aria-expanded',String(on))
+    more.setAttribute('aria-label',on?'收起進階選項':'顯示進階選項')
+  }
+  tabs.append(more)
   select('任務')
   get('panelClose').textContent='×'
   const sync=()=>toggle.setAttribute('aria-expanded',String(panel.classList.contains('open')))

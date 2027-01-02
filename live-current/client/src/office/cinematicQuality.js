@@ -117,7 +117,7 @@ export function createCinematicQuality(T,renderer,scene,camera){
     layeredAO.dispose=()=>{copy.material.dispose();copy.dispose();ao.dispose();};
     const overlay=new Pass();overlay.needsSwap=false;
     overlay.render=(r,write,read)=>drawOfficeOverlays(r,scene,camera,read);
-    bloom=new UnrealBloomPass(new T.Vector2(256,256),.08,.28,1.65);
+    bloom=new UnrealBloomPass(new T.Vector2(256,256),.08,.35,1.45);
     grade=new ShaderPass({uniforms:{tDiffuse:{value:null},day:{value:1},amount:{value:.5}},
       vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader:`varying vec2 vUv;uniform sampler2D tDiffuse;uniform float day,amount;
@@ -158,7 +158,7 @@ export function createCinematicQuality(T,renderer,scene,camera){
       if(w!==width||h!==height){width=w;height=h;composer.setSize(w,h);fxaa.uniforms.resolution.value.set(1/w,1/h);}
       if(aw!==aoWidth||ah!==aoHeight){aoWidth=aw;aoHeight=ah;ao.setSize(aw,ah);}
       ao.blendIntensity=b.aoBlend;ao.updateGtaoMaterial({samples:b.aoSamples});
-      bloom.strength=day>.4?.055:.095;grade.uniforms.day.value=day;grade.uniforms.amount.value=profile.tier==='cinema'?.55:.35;
+      bloom.strength=day>.4?.085:.15;grade.uniforms.day.value=day;grade.uniforms.amount.value=profile.tier==='cinema'?.55:.35;
       composer.render(delta);
     }catch(e){
       // If optional effects fail, restore renderer and clear scene override.

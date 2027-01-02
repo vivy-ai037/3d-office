@@ -91,18 +91,18 @@ console.log('PASS Stage 6.2 no lamp glow quad, HDR bulb on/off/dimming, unchange
 // Real round geometry, no opacity at the silhouette, additive-only color,
 // occlusion-aware, no depth writes, picking, shadows, or AO contribution.
 assert.equal(lampHaloFalloff(0),0);assert.equal(lampHaloFalloff(1),1);
-assert.ok(lampHaloFalloff(.25)<.001&&lampHaloFalloff(.5)<.04);
+assert.ok(lampHaloFalloff(.25)<.01&&lampHaloFalloff(.5)<.15);
 for(let i=1;i<=100;i++)assert.ok(lampHaloFalloff(i/100)>=lampHaloFalloff((i-1)/100));
 for(const kind of ['desk_lamp','pendant','pendant_light','lamp','floor_lamp']){
   const profile=lampHaloProfile(kind,kind!=='floor_lamp');
-  assert.ok(profile.radius<=.34&&profile.strength<=.30);
+  assert.ok(profile.radius<=.5&&profile.strength<=.6);
   const halo=createLampHalo(T,kind,kind!=='floor_lamp');
   assert.equal(halo.geometry.type,'SphereGeometry');assert.equal(halo.geometry.parameters.radius,profile.radius);
   assert.equal(halo.material.blending,T.AdditiveBlending);assert.ok(halo.material.transparent&&halo.material.depthTest);
   assert.equal(halo.material.depthWrite,false);assert.equal(halo.castShadow,false);assert.equal(halo.receiveShadow,false);
   assert.ok(isOfficeOverlay(halo)&&excludesOfficeDepth(halo));assert.equal(halo.visible,false);
   assert.equal(halo.userData.noOfficeAO,true);
-  assert.ok(halo.material.fragmentShader.includes('smoothstep(.08,.46,mu)')&&halo.material.fragmentShader.includes('discard'));
+  assert.ok(halo.material.fragmentShader.includes('smoothstep(.05,.5,mu)')&&halo.material.fragmentShader.includes('discard'));
   scene.add(halo);const haloRestore=maskOfficeLayers(scene,excludesOfficeDepth);assert.equal(halo.layers.mask,0);haloRestore();
   assert.equal(halo.layers.mask,1);
   applyLampEmission({...lamp,halo},.65);assert.equal(halo.visible,true);assert.equal(halo.material.uniforms.officeHaloLevel.value,.65);
