@@ -1625,3 +1625,29 @@ body.bm-sheet-expanded .bmThumb{height:var(--bmThumbH)}
     right:auto;
   }
 }
+
+/* ===== Panels as buttons (GAME 2027-01-02) =====
+   Build panels no longer occupy the screen edges. Small buttons sit
+   at the corners; tapping expands the matching panel. Apply/exit
+   stay as their own small buttons top-right. Selection actions
+   already only appear while a piece is active. */
+.bmFab{pointer-events:auto;position:absolute;z-index:6;min-width:52px;min-height:44px;
+  padding:0 14px;border-radius:999px;background:rgba(255,243,214,.96);
+  border:2px solid #b08968;color:#5b4636;font-weight:900;font-size:14px;
+  box-shadow:0 4px 0 rgba(91,70,54,.25)}
+#bmBtnTools{top:10px;left:10px}
+#bmBtnCatalog{right:10px;bottom:calc(10px + max(env(safe-area-inset-bottom),var(--bottom-padding,0px)))}
+body:not(.bm-tools-open) .bmTitleCard{display:none!important}
+body.bm-tools-open .bmTop{right:auto;max-width:min(94vw,560px)}
+.bmActions{position:absolute;top:10px;right:10px;display:flex;gap:6px;pointer-events:auto}
+body.bm-sheet-collapsed #bmCatalogBar{display:none!important}
+@media (pointer:fine) and (min-width:1024px){
+  body.bm-sheet-collapsed .bmBottom{display:none!important}
+  #bmBtnCatalog{bottom:12px}
+}
+@media (max-width:820px){
+  .bmFab{min-width:48px;min-height:44px;padding:0 12px;font-size:13.5px}
+  #bmBtnTools{top:6px;left:6px}
+  .bmActions{top:6px;right:6px}
+  body.bm-tools-open .bmTop{top:56px;left:6px;right:6px;max-width:none}
+}

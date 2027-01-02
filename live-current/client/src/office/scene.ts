@@ -6085,7 +6085,9 @@ bmHud.id='buildHud';
 bmHud.setAttribute('role','region');
 bmHud.setAttribute('aria-label','建造模式');
 bmHud.innerHTML=
-  '<div class="bmTop">'
+  '<button type="button" id="bmBtnTools" class="bmFab" aria-expanded="false" aria-label="建造工具">工具</button>'
+  +'<button type="button" id="bmBtnCatalog" class="bmFab" aria-expanded="false" aria-label="建造目錄">目錄</button>'
+  +'<div class="bmTop">'
   +'<div class="bmCard bmTitleCard"><h2>建造模式</h2>'
   +'<p id="bmSaveLine"></p>'
   /* save-state announcements live in a visually-hidden region so
@@ -6128,6 +6130,22 @@ bmHud.innerHTML=
   +'</div>'
   +'</div>';
 document.body.appendChild(bmHud);
+/* Panels as buttons (GAME 2027-01-02): top/bottom/left/right panels
+   no longer sit on screen; small edge buttons expand them on tap. */
+(function(){
+  var tools=bmHud.querySelector('#bmBtnTools'),
+      cat=bmHud.querySelector('#bmBtnCatalog');
+  tools.addEventListener('click',function(){
+    var open=document.body.classList.toggle('bm-tools-open');
+    tools.setAttribute('aria-expanded',open?'true':'false');
+  });
+  cat.addEventListener('click',function(){
+    var open=!(document.body.classList.contains('bm-sheet-half')
+      ||document.body.classList.contains('bm-sheet-expanded'));
+    bmSheetSet(open?'half':'collapsed');
+    cat.setAttribute('aria-expanded',open?'true':'false');
+  });
+})();
 /* The build HUD sits on <body>, outside .hatch-space-root, so the
    shell's --bottom-padding (tab-bar/dock clearance) set on that
    root never inherits here — copy it across, and again on
@@ -8637,16 +8655,9 @@ function bmSetOpen(open){
   bmGhostDrag=null;controls.enabled=true; /* never carry a stuck
      piece/ghost drag (or disabled camera) across a mode switch */
   document.body.classList.remove('bm-dragging');
-  /* Phone catalogue defaults OPEN on entering build mode (owner
-     complaint via CEO, 2026-12-31: 目錄預設打開) — expanded grid
-     where the 30dvh portrait budget fits a full card row
-     (innerHeight>=740), otherwise the half-open full row so no
-     card is cut by the drawer edge on short phones. Drag/tap the
-     handle to collapse. Desktop/tablet keep the side catalogue
-     exactly as before; exiting always collapses. */
-  if(open&&bmIsPhone())
-    bmSheetSet(innerWidth>innerHeight||innerHeight>=740
-      ?'expanded':'half');
+  /* Panels as buttons (GAME 2027-01-02): catalogue starts collapsed
+     behind the 目錄 button on every device; tap to expand. */
+  if(open)bmSheetSet('collapsed');
   else bmCatSetOpen(false);
   bmSelCollapsed=false;
   document.body.classList.toggle('building',open);
