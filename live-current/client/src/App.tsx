@@ -347,20 +347,38 @@ export function App() {
     // of spinning forever (2026-12-30 "space broken" report).
     if (!window.__officeLoader) {
       const state = { scene: false, layout: false, hidden: false };
+      const render = () => {
+        const done = Number(state.layout) + Number(state.scene);
+        const bar = document.getElementById("loaderBar");
+        if (bar) bar.style.width = done === 2 ? "100%" : done === 1 ? "62%" : "18%";
+        document.querySelectorAll<HTMLElement>("#loader .ldSteps li").forEach((li) => {
+          const step = li.dataset.step;
+          const isDone = step === "connect" ? done > 0 : step === "layout" ? state.layout : state.scene;
+          const isCurrent = !isDone && ((step === "connect" && done === 0) || (step === "layout" && !state.layout) || (step === "scene" && state.layout && !state.scene));
+          li.classList.toggle("done", isDone);
+          li.classList.toggle("on", isCurrent);
+        });
+      };
       const loader = {
         hide() {
           if (state.hidden) return;
           state.hidden = true;
+          render();
           const el = document.getElementById("loader");
           if (el) {
-            el.classList.add("out");
-            setTimeout(() => el.parentNode?.removeChild(el), 650);
+            setTimeout(() => el.classList.add("out"), 180);
+            setTimeout(() => el.parentNode?.removeChild(el), 700);
           }
         },
         mark(key: string) {
           if (key === "scene") state.scene = true;
           if (key === "layout") state.layout = true;
-          if (state.scene && state.layout) loader.hide();
+          render();
+          if (state.scene && state.layout) {
+            loader.msg("準備好，入緊辦公室…");
+            loader.hide();
+          } else if (state.layout) loader.msg("場景資料到咗，畫緊第一幀…");
+          else if (state.scene) loader.msg("場景畫好，等緊場景資料…");
         },
         msg(text: string) {
           const m = document.getElementById("loaderMsg");
@@ -368,20 +386,21 @@ export function App() {
         },
       };
       window.__officeLoader = loader;
+      render();
       const reloadBtn = document.getElementById("loaderReload");
       reloadBtn?.addEventListener("click", () => window.location.reload());
       setTimeout(() => {
         if (state.hidden) return;
         if (state.scene) {
-          // Only the empty/last known scene may appear during an outage.
           reportLayoutStatus(false);
           loader.hide();
           return;
         }
+        document.getElementById("loader")?.classList.add("error");
         loader.msg(
           state.layout
-            ? "場景建立唔到（佈局已載入，但第一幀未畫出）。㩒下面重新載入再試。"
-            : "載入逾時：佈局同場景都未準備好。㩒下面重新載入再試。",
+            ? "場景建立唔到，㩒下面重新載入再試。"
+            : "載入逾時，㩒下面重新載入再試。",
         );
         if (reloadBtn) reloadBtn.hidden = false;
       }, 20_000);
