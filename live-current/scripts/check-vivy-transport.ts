@@ -26,3 +26,16 @@ for (const [id, file] of [["vivyNew", "standard"], ["vivyNewLite", "lite"]] as c
   console.log("PASS", id, bytes.length);
 }
 console.log("PASS classic getVivyGlbChunk", classic.length, "bytes, exact SHA-256");
+
+// Stage 7: default heroes stream instead of inflating the entry JS.
+for(const [id,expectedHash] of [
+  ["ceo","aa35b7481dbf589d15f9891ad7f958d9311518ddda0a061eca33f4e6fad79cd7"],
+  ["coo","da926ed447bc36184b5553a7b99aed675831b56237c9a1d80cab3c37989362da"]
+] as const){
+  const payload=await Actions.getOfficeLook.handler(ctx,{id});
+  const bytes=raw(payload.chunk);
+  assert.equal(bytes.length,payload.bytes);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),expectedHash);
+  assert.deepEqual(bytes,readFileSync(new URL(`../client/src/assets/${id}-rigged.glb`,import.meta.url)));
+  console.log("PASS streamed hero",id,bytes.length,"bytes, exact SHA-256");
+}

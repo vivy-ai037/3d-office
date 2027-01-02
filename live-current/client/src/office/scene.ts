@@ -24,15 +24,15 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
 import { buildCoastalOfficeFurniture, isCoastalOfficeFurniture } from "./coastalOfficeArt.js";
 import { buildCoastalPantryFurniture, isCoastalPantryFurniture, buildCoastalLamp } from "./coastalPantryArt.js";
-/* CEO/COO/Vivy GLBs embedded in the bundle as gzip+base64
-   (Leo 2026-12-30 urgent: blob iframe cannot fetch ./assets).
-   Vivy's textures are 1024x1024 JPEG like CEO/COO (owner decision
-   2026-12-30): GLB 1,822,340 bytes, sha256 2160856b…b689, geometry
-   byte-identical to the 4096 original kept unbundled in
-   backups/vivy-original-4096.glb (28,783,868 bytes, bfee6b62…3071).
-   No asset fetch anywhere in character loading. */
-import { CEO_RIGGED_DATA_BYTES, CEO_RIGGED_DATA_GZIP_B64 } from "../assets/ceo-rigged-data";
-import { COO_RIGGED_DATA_BYTES, COO_RIGGED_DATA_GZIP_B64 } from "../assets/coo-rigged-data";
+/* Default character models stream via the existing Muse Actions
+   transport. Keep metadata in the entry bundle, not megabytes of base64.
+   Raw model bytes, rig, materials and wardrobe IDs are unchanged. */
+const CEO_RIGGED_DATA_BYTES=3305692;
+const COO_RIGGED_DATA_BYTES=3311340;
+const HERO_SHA256={
+  ceo:'aa35b7481dbf589d15f9891ad7f958d9311518ddda0a061eca33f4e6fad79cd7',
+  coo:'da926ed447bc36184b5553a7b99aed675831b56237c9a1d80cab3c37989362da'
+};
 /* Dock avatars (Leo-supplied files) embedded as data URIs —
    same blob-iframe reason as the GLBs: no ./assets fetch. */
 import { CEO_AVATAR, COO_AVATAR, CCO_VIVY_AVATAR } from "../assets/avatars-data";
@@ -64,8 +64,8 @@ import {
    cannot hold it and ./assets fetches fail in the blob iframe. */
 const VIVY_DATA_BYTES = 1822340;
 const CHARACTER_GLB_EMBEDDED = {
-  ceo: { bytes: CEO_RIGGED_DATA_BYTES, b64: CEO_RIGGED_DATA_GZIP_B64 },
-  coo: { bytes: COO_RIGGED_DATA_BYTES, b64: COO_RIGGED_DATA_GZIP_B64 },
+  ceo: { bytes: CEO_RIGGED_DATA_BYTES, b64: null },
+  coo: { bytes: COO_RIGGED_DATA_BYTES, b64: null },
   vivy: { bytes: VIVY_DATA_BYTES, b64: null },
 };
 const VIVY_GLB_BYTES = VIVY_DATA_BYTES;
@@ -10008,13 +10008,26 @@ function embeddedB64(who){
     return chunks;
   });
 }
+const heroBuffers={};
 function decodeEmbeddedGlb(who){
   var entry=CHARACTER_GLB_EMBEDDED[who];
   if(!entry)return Promise.reject(new Error('冇內嵌模型：'+who));
   if(who==='vivy')return loadVivyGlbBuffer();
-  return embeddedB64(who).then(function(b64Chunks){
-    return decodeEmbeddedGlbBytes(who,entry,b64Chunks,false);
-  });
+  // Reuse decoded bytes across wardrobe switches, and allow retries on
+  // a network, integrity or decode failure. Do not depend on asset URLs.
+  if(!heroBuffers[who]){
+    heroBuffers[who]=api.getOfficeLook({id:who}).then(async function(payload){
+      if(payload.bytes!==entry.bytes)throw Error(who+' GLB 長度 metadata 唔啱');
+      const buffer=await decodeEmbeddedGlbBytes(who,entry,[payload.chunk],false);
+      if(globalThis.crypto?.subtle){
+        const hash=await crypto.subtle.digest('SHA-256',buffer);
+        const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+        if(hex!==HERO_SHA256[who])throw Error(who+' GLB SHA-256 唔啱');
+      }
+      return buffer;
+    }).catch(function(err){delete heroBuffers[who];throw err;});
+  }
+  return heroBuffers[who];
 }
 /* Vivy buffer pipeline (2026-12-30): textures downscaled to
    1024x1024 JPEG like CEO/COO (owner decision), so her GLB is

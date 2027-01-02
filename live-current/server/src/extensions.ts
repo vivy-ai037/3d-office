@@ -14,7 +14,15 @@ const v = schema.visitors;
 import {vivy1} from "./assets/vivy1-look";
 import {legacy} from "./assets/legacy-look";
 import {vroid} from "./assets/vroid-look";
+// Default hero models use the existing Actions transport (works in Muse
+// blob iframes). Keep original bytes in one authored source per model.
+import {CEO_RIGGED_DATA_BYTES,CEO_RIGGED_DATA_GZIP_B64} from "../../client/src/assets/ceo-rigged-data";
+import {COO_RIGGED_DATA_BYTES,COO_RIGGED_DATA_GZIP_B64} from "../../client/src/assets/coo-rigged-data";
 const looks={vivy1,legacy,vroid};
+const heroLooks={
+  ceo:{bytes:CEO_RIGGED_DATA_BYTES,parts:CEO_RIGGED_DATA_GZIP_B64},
+  coo:{bytes:COO_RIGGED_DATA_BYTES,parts:COO_RIGGED_DATA_GZIP_B64}
+};
 import {vivyNew} from "./assets/vivy-trial-standard";
 import {vivyNewLite} from "./assets/vivy-trial-lite";
 import {furnitureCatalog,furniturePayloads} from "./assets/furniture";
@@ -36,10 +44,14 @@ export const extensions = {
     },
   }),
   getOfficeLook: defineAction({
-    description:"Load one optional wardrobe GLB only when selected.",
-    request:z.object({id:z.enum(["vivy1","legacy","vroid","vivyNew","vivyNewLite"])}),
+    description:"Load one character GLB, including the default CEO or COO, via the Actions transport.",
+    request:z.object({id:z.enum(["ceo","coo","vivy1","legacy","vroid","vivyNew","vivyNewLite"])}),
     response:z.object({bytes:z.number(),chunk:z.string()}),
     async handler(_ctx,args){
+      if(args.id==="ceo"||args.id==="coo"){
+        const look=heroLooks[args.id];
+        return {bytes:look.bytes,chunk:look.parts.join("")};
+      }
       if(args.id==="vivyNew"||args.id==="vivyNewLite"){
         const look=args.id==="vivyNew"?vivyNew:vivyNewLite;
         return {bytes:look.bytes,chunk:look.parts.join("")};

@@ -57,25 +57,29 @@ export function createMaterialLibrary(T){
       vOffice6World=(modelMatrix*office6Pos).xyz;`);
       shader.fragmentShader='varying vec3 vOffice6World;\nuniform sampler2D office6Atlas;\nuniform float office6Strength;\nuniform vec3 office6Params,office6Grain;\n'+shader.fragmentShader
       .replace('#include <map_fragment>',`#include <map_fragment>
-        float detail6=0.;
+        float detail6=0.,detailFade6=0.;
         if(office6Strength>.001){
         vec3 p6=vOffice6World*office6Params.z;
         vec3 n6=abs(normalize(cross(dFdx(vOffice6World),dFdy(vOffice6World))+vec3(.00001)));
         n6/=max(n6.x+n6.y+n6.z,.00001);
         vec3 grain6=texture2D(office6Atlas,p6.yz).rgb*n6.x+texture2D(office6Atlas,p6.xz).rgb*n6.y+texture2D(office6Atlas,p6.xy).rgb*n6.z;
+        // Fade fine bump/color grain before it becomes subpixel shimmer.
+        vec3 footprint6=fwidth(p6);
+        float density6=max(max(footprint6.x,footprint6.y),footprint6.z);
+        detailFade6=1.-smoothstep(.0078,.03125,density6);
         detail6=dot(grain6-.5,office6Grain);
-        diffuseColor.rgb*=1.+detail6*.12*office6Strength;}`)
+        diffuseColor.rgb*=1.+detail6*.12*office6Strength*detailFade6;}`)
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        if(office6Strength>.001) roughnessFactor=clamp(roughnessFactor+office6Strength*(office6Params.x+detail6*.11),.06,1.);`)
+        if(office6Strength>.001) roughnessFactor=clamp(roughnessFactor+office6Strength*(office6Params.x+detail6*.11*detailFade6),.06,1.);`)
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
         if(office6Strength>.001){
         vec3 dx6=dFdx(-vViewPosition),dy6=dFdy(-vViewPosition);
         vec3 r16=cross(dy6,normal),r26=cross(normal,dx6);
         float det6=dot(dx6,r16);
         vec3 bump6=(r16*dFdx(detail6)+r26*dFdy(detail6))*sign(det6)/max(abs(det6),.00001);
-        normal=normalize(normal-clamp(bump6,vec3(-2.),vec3(2.))*office6Params.y*office6Strength);}`);
+        normal=normalize(normal-clamp(bump6,vec3(-2.),vec3(2.))*office6Params.y*office6Strength*detailFade6);}`);
     };
-    m.customProgramCacheKey=()=>originalKey+'|office6-'+tag;m.needsUpdate=true;
+    m.customProgramCacheKey=()=>originalKey+'|office7-'+tag;m.needsUpdate=true;
   }
   function decorate(group,kind,style){group.traverse(n=>{if(n.isMesh&&!n.isSkinnedMesh&&!n.userData.contactShadow)for(const m of [n.material].flat())apply(m,kind,style);});}
   return {apply,decorate,update(p){strength.value=p.materialDetail||0},stats:()=>({surfaceMaterials:count,materialDetail:strength.value}),dispose:()=>atlas.dispose()};
