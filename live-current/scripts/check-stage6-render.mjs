@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {applyLampEmission} from '../client/src/office/lampVisuals.js';
+import {applyLampEmission,createLampHalo,disposeLampHalo,lampHaloProfile,lampHaloFalloff} from '../client/src/office/lampVisuals.js';
 import * as T from 'three';
 import {qualityProfile} from '../client/src/office/renderQuality.js';
 import {cinematicBudget,environmentPixels,budgetSize,isOfficeOverlay,excludesOfficeDepth,maskOfficeLayers,withOfficeLayerMask,applyOfficeWallFade,compositeOfficeAO,drawOfficeOverlays} from '../client/src/office/cinematicQuality.js';
@@ -86,3 +86,30 @@ assert.ok(!/Sprite|PlaneGeometry|glowScale|lampGlowTexture/.test(lampSection),'l
 assert.ok(sceneSource.includes('new THREE.PointLight(0xffd9a0,0,11,1.8)'), 'keep actual lamp illumination pool');
 assert.ok(!sceneSource.includes('lampGlowTexture')&&!sceneSource.includes('glowScale'));
 console.log('PASS Stage 6.2 no lamp glow quad, HDR bulb on/off/dimming, unchanged PointLight pool');
+
+// Stage 6.3: restore a compact glow without bringing back the square sprite.
+// Real round geometry, no opacity at the silhouette, additive-only color,
+// occlusion-aware, no depth writes, picking, shadows, or AO contribution.
+assert.equal(lampHaloFalloff(0),0);assert.equal(lampHaloFalloff(1),1);
+assert.ok(lampHaloFalloff(.25)<.001&&lampHaloFalloff(.5)<.04);
+for(let i=1;i<=100;i++)assert.ok(lampHaloFalloff(i/100)>=lampHaloFalloff((i-1)/100));
+for(const kind of ['desk_lamp','pendant','pendant_light','lamp','floor_lamp']){
+  const profile=lampHaloProfile(kind,kind!=='floor_lamp');
+  assert.ok(profile.radius<=.34&&profile.strength<=.30);
+  const halo=createLampHalo(T,kind,kind!=='floor_lamp');
+  assert.equal(halo.geometry.type,'SphereGeometry');assert.equal(halo.geometry.parameters.radius,profile.radius);
+  assert.equal(halo.material.blending,T.AdditiveBlending);assert.ok(halo.material.transparent&&halo.material.depthTest);
+  assert.equal(halo.material.depthWrite,false);assert.equal(halo.castShadow,false);assert.equal(halo.receiveShadow,false);
+  assert.ok(isOfficeOverlay(halo)&&excludesOfficeDepth(halo));assert.equal(halo.visible,false);
+  assert.equal(halo.userData.noOfficeAO,true);
+  assert.ok(halo.material.fragmentShader.includes('smoothstep(.08,.46,mu)')&&halo.material.fragmentShader.includes('discard'));
+  scene.add(halo);const haloRestore=maskOfficeLayers(scene,excludesOfficeDepth);assert.equal(halo.layers.mask,0);haloRestore();
+  assert.equal(halo.layers.mask,1);
+  applyLampEmission({...lamp,halo},.65);assert.equal(halo.visible,true);assert.equal(halo.material.uniforms.officeHaloLevel.value,.65);
+  applyLampEmission({...lamp,halo},0);assert.equal(halo.visible,false);assert.equal(halo.material.uniforms.officeHaloLevel.value,0);
+  const hits=[];halo.raycast(new T.Raycaster(),hits);assert.equal(hits.length,0);
+  let gd=0,md=0;halo.geometry.addEventListener('dispose',()=>gd++);halo.material.addEventListener('dispose',()=>md++);
+  disposeLampHalo(halo);assert.equal(halo.parent,null);assert.equal(gd,1);assert.equal(md,1);
+}
+assert.ok(lampSection.includes('createLampHalo')&&sceneSource.includes('disposeLampHalo(f.halo)'));
+console.log('PASS Stage 6.3 compact spherical glow, soft silhouette, additive/depth/AO isolation, dimming and disposal');
