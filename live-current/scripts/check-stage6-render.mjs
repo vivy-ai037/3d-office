@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {applyLampEmission} from '../client/src/office/lampVisuals.js';
 import * as T from 'three';
 import {qualityProfile} from '../client/src/office/renderQuality.js';
 import {cinematicBudget,environmentPixels,budgetSize,isOfficeOverlay,excludesOfficeDepth,maskOfficeLayers,withOfficeLayerMask,applyOfficeWallFade,compositeOfficeAO,drawOfficeOverlays} from '../client/src/office/cinematicQuality.js';
@@ -66,3 +68,21 @@ assert.deepEqual(budgetSize(2560,1440,budget.maxPixels),[2560,1440]);
 const [aw,ah]=budgetSize(2560,1440,budget.aoPixels);assert.ok(aw*ah<=budget.aoPixels);assert.ok(aw<2560);
 assert.ok(budgetSize(7680,4320,budget.maxPixels,2048).every(x=>x<=2048));
 console.log('PASS Stage 6.1 sprite / transparent overlay isolation, original depth, exception restoration, wall fade, native color resolution');
+
+// Stage 6.2: no lamp billboard can become a rectangular depth/alpha artifact.
+const bulbMat=new T.MeshBasicMaterial(),shadeMat=new T.MeshStandardMaterial({emissive:0xffbe55});
+const lamp={bulbMat,shadeMat,shadeEmissive:.3,bulbOff:new T.Color(0xd8d2c4),bulbOn:new T.Color(0xffe9bb)};
+applyLampEmission(lamp,0);
+assert.ok(bulbMat.color.equals(lamp.bulbOff));assert.equal(shadeMat.emissiveIntensity,0);
+applyLampEmission(lamp,1);
+assert.ok(bulbMat.color.r>2.5);assert.equal(shadeMat.emissiveIntensity,.3);
+const full=bulbMat.color.clone();applyLampEmission(lamp,1);assert.ok(bulbMat.color.equals(full));
+applyLampEmission(lamp,.5);assert.ok(bulbMat.color.r>1&&bulbMat.color.r<full.r);assert.equal(shadeMat.emissiveIntensity,.15);
+applyLampEmission(lamp,0);assert.ok(bulbMat.color.equals(lamp.bulbOff));
+applyLampEmission({shadeMat,shadeEmissive:.95},1);assert.equal(shadeMat.emissiveIntensity,.95);
+const sceneSource=readFileSync(new URL('../client/src/office/scene.ts',import.meta.url),'utf8');
+const lampSection=sceneSource.slice(sceneSource.indexOf('function lampFixtureState'),sceneSource.indexOf('function setLampLevel'));
+assert.ok(!/Sprite|PlaneGeometry|glowScale|lampGlowTexture/.test(lampSection),'lamp registration must create no glow plane');
+assert.ok(sceneSource.includes('new THREE.PointLight(0xffd9a0,0,11,1.8)'), 'keep actual lamp illumination pool');
+assert.ok(!sceneSource.includes('lampGlowTexture')&&!sceneSource.includes('glowScale'));
+console.log('PASS Stage 6.2 no lamp glow quad, HDR bulb on/off/dimming, unchanged PointLight pool');
