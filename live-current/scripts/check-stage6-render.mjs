@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import * as T from 'three';
+import {qualityProfile} from '../client/src/office/renderQuality.js';
+import {cinematicBudget,environmentPixels} from '../client/src/office/cinematicQuality.js';
+import {microAtlas,surfaceKind,createMaterialLibrary} from '../client/src/office/materialLibrary.js';
+import {windowSources,selectShafts} from '../client/src/office/sunShafts.js';
+assert.equal(qualityProfile('cinema',0,8192).size,4096);
+assert.equal(qualityProfile('cinema',1).tier,'balanced');
+assert.equal(qualityProfile('cinema',2).tier,'efficient');
+assert.equal(cinematicBudget('cinema',0,false,true,true).dof,true);
+for(const tier of ['classic','efficient','balanced'])assert.equal(cinematicBudget(tier,0,false).post,false);
+assert.equal(cinematicBudget('cinema',0,true).post,false);
+assert.equal(cinematicBudget('cinema',0,false,false).post,false);
+for(const band of ['day','dusk','night']){const a=environmentPixels(T,band);assert.equal(a.length,128*64*4);assert.ok(a.every(x=>Number.isFinite(x)&&x>=0));}
+assert.ok(environmentPixels(T,'day').some(x=>x>1));
+assert.deepEqual(microAtlas(16),microAtlas(16));
+const lib=createMaterialLibrary(T),m=new T.MeshStandardMaterial({roughness:.5});
+let old=false;m.onBeforeCompile=()=>{old=true};lib.apply(m,'desk','oak');
+const shader={uniforms:{},vertexShader:'#include <worldpos_vertex>',fragmentShader:'#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>'};
+m.onBeforeCompile(shader);assert.ok(old);assert.ok(shader.fragmentShader.includes('office6Strength>.001'));
+assert.equal(surfaceKind(new T.MeshPhysicalMaterial({transparent:true}),'wall'),'glass');
+lib.apply(m,'desk','oak');assert.equal(lib.stats().surfaceMaterials,1);lib.dispose();
+const items=[{kind:'floor',x:0,z:0},{kind:'wall',x:0,z:2,rot:0,attachments:[{type:'window',w:1,h:1,sill:1,along:0}]}];
+const sources=windowSources(items);assert.equal(sources.length,1);assert.equal(selectShafts(sources,{x:0,y:.5,z:1},{x:0,z:0}).length,1);
+assert.equal(selectShafts(sources,{x:0,y:.05,z:1},{x:0,z:0}).length,0);
+console.log('PASS Stage 6 render budgets, material hooks, HDR and window selection');

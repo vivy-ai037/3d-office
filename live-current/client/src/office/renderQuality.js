@@ -1,5 +1,5 @@
 // Appearance preferences are local. Leave the saved scene and asset LOD alone.
-export const QUALITY_MODES = ['auto','classic','refined','balanced','efficient']
+export const QUALITY_MODES = ['auto','classic','cinema','refined','balanced','efficient']
 export function normalizeQualityMode(mode){
   return QUALITY_MODES.includes(mode)?mode:'auto'
 }
@@ -17,12 +17,12 @@ export function qualityProfile(mode,step,maxTextureSize=2048,deviceTier='balance
   let tier=mode==='auto'?deviceTier:mode
   if(tier!=='classic'){
     if(step>=2)tier='efficient'
-    else if(step===1&&tier==='refined')tier='balanced'
+    else if(step===1&&['refined','cinema'].includes(tier))tier='balanced'
   }
-  const refined=tier==='refined',balanced=tier==='balanced',eco=tier==='efficient'
+  const cinema=tier==='cinema',refined=tier==='refined'||cinema,balanced=tier==='balanced',eco=tier==='efficient'
   return {
-    tier,refined,
-    size:Math.min(maxTextureSize,eco?512:refined?2048:1024),
+    tier,refined,cinema,materialDetail:tier==='classic'?0:eco?.16:balanced?.6:1,
+    size:Math.min(maxTextureSize,eco?512:cinema?4096:refined?2048:1024),
     radius:refined?2.35:balanced?1.5:1,
     normalBias:refined ? .018 : balanced ? .022 : eco ? .03 : 0,
     opacity:eco ? .16 : refined ? .255 : balanced ? .225 : .20,

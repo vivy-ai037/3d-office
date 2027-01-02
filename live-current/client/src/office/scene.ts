@@ -90,6 +90,9 @@ import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './h
 import { drawFloorPattern } from './floorPatterns.js';
 import { createStructureGlbs } from './structureGlbs.js';
 import { createFinishLighting } from './finishLighting.js';
+import { createMaterialLibrary } from './materialLibrary.js';
+import { createCinematicQuality } from './cinematicQuality.js';
+import { createSunShafts } from './sunShafts.js';
 import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
    to an existing wall, wall geometry digs the hole, leaf animates
@@ -606,6 +609,9 @@ var fill=new THREE.DirectionalLight(0xffe9c9,0.5); /* cream style: warm fill */f
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
 const frameMonitor=createFrameMonitor();
 const finishes=createFinishLighting(THREE);
+const materialLibrary=createMaterialLibrary(THREE);
+const cinematic=createCinematicQuality(THREE,renderer,scene,camera);
+const sunlightVolumes=createSunShafts(THREE,scene);
 const structures=createStructureGlbs(THREE);
 const visualQuality=createRenderQuality(THREE,renderer,sun,{
   device:()=>({width:innerWidth,height:innerHeight,
@@ -1404,7 +1410,7 @@ document.addEventListener('visibilitychange',function(){
    SW corner stepped back. Gross floor area ~837 m2. */
 var office=new THREE.Group();scene.add(office);
 const instanceFloors=floorBatches(THREE,office,bmIsFloorKind);
-const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>{bmApplyToScene();bmRefreshToiletPreviews();});
+const library=assetLibrary(THREE,api,decodeEmbeddedGlbBytes,()=>{bmApplyToScene();bmRefreshToiletPreviews();},(g,k)=>materialLibrary.decorate(g,k));
 let batchingEnabled=true;
 try{batchingEnabled=localStorage.getItem('office.batchFloors')!=='off'}catch{}
 var FW=PLATE_W,FD=PLATE_D,WH=4.2; /* overall plate w/d (m), slab-to-slab height */
@@ -5806,12 +5812,14 @@ function bmApplyToScene(){
   Object.keys(bmAddedGroups).forEach(function(id){
     if(!seen[id]){office.remove(bmAddedGroups[id].group);delete bmAddedGroups[id];}
   });
+  bmItems.forEach(item=>{const g=item.exist?bmRegistry[item.exist]?.group:bmAddedGroups[item.id]?.group;if(g)materialLibrary.decorate(g,item.kind,item.style);});
   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!bmOpen);
   bmSyncPropBatches();
   library.refresh(bmItems);
   doorSyncFromLayout();
   bmSyncContactShadows();
   finishes.sync(bmItems);
+  sunlightVolumes.sync(bmItems);
   bmSyncHitPlanes();bmSyncSelection();bmSyncGridMode();
   if(typeof refreshZoneRoomButtons==='function')refreshZoneRoomButtons();
   if(typeof charLayoutChangedSoon==='function')charLayoutChangedSoon();
@@ -12179,11 +12187,11 @@ const placeGuest=dashboard(api,controls,()=>{
   stats:()=>({batchingEnabled,...staff.stats(),...instanceFloors.stats(),...library.stats(),
     propBatches:propBatchStats.batches,propInstances:propBatchStats.instances,
     calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep,
-    ...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),
+    ...visualQuality.stats(),...finishes.stats(),...materialLibrary.stats(),...cinematic.stats(),...sunlightVolumes.stats(),...frameMonitor.stats(),
     geometries:renderer.info?.memory?.geometries??null,textures:renderer.info?.memory?.textures??null,
     contactDrawCalls:contactShadowBatch.count?1:0})
 });
-window.__officeQualityDebug=()=>({...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),qualityStep,
+window.__officeQualityDebug=()=>({...visualQuality.stats(),...finishes.stats(),...materialLibrary.stats(),...cinematic.stats(),...sunlightVolumes.stats(),...frameMonitor.stats(),qualityStep,
   calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
   textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,
   contactDrawCalls:contactShadowBatch.count?1:0});
@@ -12422,6 +12430,8 @@ function animate(now){
     const profile=visualQuality.apply(qualityStep,camera.position.distanceTo(controls.target),controls.target,bmOpen||bmTopDown);
     visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun,skyElevNow);
     finishes.update(profile,scene.background,hemi,sun,skyDayF,!!bmDrag);
+    materialLibrary.update(profile);
+    sunlightVolumes.update((profile.refined&&!bmOpen&&!bmTopDown&&qualityStep<2),sun,controls.target,skyDayF,wxState.cloud);
     updateGlb(dt,t);
     staff.tick(dt,profile);
     updateCeoGlb(dt,t);
@@ -12488,7 +12498,7 @@ function animate(now){
     bmUpdateSpawnFlash();
     clampCharacterHud();
     ensureFrustumCompat(scene);
-    renderer.render(scene,camera);
+    cinematic.render(profile,qualityStep,bmOpen||bmTopDown,skyDayF,skyElevNow,controls.target,dt);
     if(!firstFrameDrawn){
       firstFrameDrawn=true;
       if(window.__officeLoader)window.__officeLoader.mark('scene');
