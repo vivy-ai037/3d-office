@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {readFileSync,readdirSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
+import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {normalizeStaffModel,measureStaffBounds,STAFF_HEIGHT} from '../client/src/office/staffPlacement.js';
+import {HUMANOID_BONES} from '../client/src/office/humanoidRig.js';
+import {firstDeparture,staffEpisode,planStaffTrip,staffRenderPolicy} from '../client/src/office/staffRoutine.js';
+const start=[0,0], valid=(x,z)=>x!==4, route=(from,to)=>to[0]===2?null:[to];
+const candidates=[{x:2,z:0,kind:'work'},{x:4,z:0,kind:'work'},{x:6,z:0,kind:'work'},{x:8,z:0,kind:'work'},{x:2,z:3,kind:'roam'}];
+const t=planStaffTrip({from:start,episode:staffEpisode('id',0),candidates,occupied:[[6,0]],valid,route});
+assert.equal(t.goal.x,8);assert.equal(t.goal.kind,'work');assert.equal(t.path.length,1);
+assert.equal(planStaffTrip({from:start,episode:staffEpisode('id',0),candidates,occupied:[],valid:()=>false,route}),null);
+let tries=0;planStaffTrip({from:start,episode:staffEpisode('id',0),candidates:Array.from({length:20},(_,i)=>({x:i+2,z:1,kind:'work'})),occupied:[],valid:()=>true,route:()=>{tries++;return null}});assert.equal(tries,4);
+assert(firstDeparture('first')>=1500&&firstDeparture('first')<7000);assert.notEqual(firstDeparture('first'),firstDeparture('second'));
+assert.equal(staffRenderPolicy(5,'efficient').lod,'standard');assert.equal(staffRenderPolicy(40,'refined').lod,'lite');
+assert.equal(staffRenderPolicy(23,'balanced','standard').lod,'lite');
+assert.equal(staffRenderPolicy(18,'balanced','lite').lod,'lite');
+assert.equal(staffRenderPolicy(14,'balanced','lite').lod,'standard');
+assert.equal(staffRenderPolicy(40,'balanced').poseHz,6);
+assert.equal(staffRenderPolicy(24,'balanced','standard','female').lod,'standard');
+console.log('staff routine, stagger, path attempt cap, LOD hysteresis PASS');
+globalThis.self=globalThis;globalThis.createImageBitmap=async()=>({width:1,height:1,close(){}});
+const assets=new URL('../server/src/assets/',import.meta.url),manifest=readFileSync(new URL('staff-lite.ts',assets),'utf8');
+for(const [kind,max] of [['female',24000],['male',10000]]){
+  const names=readdirSync(assets).filter(n=>n.startsWith('staff-lite-'+kind+'-')).sort((a,b)=>Number(a.match(/-(\d+)\.ts$/)[1])-Number(b.match(/-(\d+)\.ts$/)[1]));
+  const data=names.map(n=>JSON.parse(readFileSync(new URL(n,assets),'utf8').slice('export default '.length).trim().replace(/;$/,''))).join('');
+  const b=gunzipSync(Buffer.from(data,'base64')),sha=createHash('sha256').update(b).digest('hex');
+  assert(manifest.includes('bytes:'+b.length));assert(manifest.includes(sha));
+  const j=JSON.parse(b.toString('utf8',20,20+b.readUInt32LE(12))),p=j.meshes[0].primitives[0];
+  const tris=j.accessors[p.indices].count/3;assert(tris<=max);
+  assert.deepEqual(new Set(j.skins[0].joints.map(i=>j.nodes[i].name)),new Set(HUMANOID_BONES));assert.equal(j.images.length,3);
+  const {scene:model}=await new GLTFLoader().parseAsync(new Uint8Array(b).buffer,'');
+  const wrapper=normalizeStaffModel(T,model),bb=measureStaffBounds(T,wrapper);
+  assert(Math.abs(bb.min.y)<.005&&Math.abs(bb.max.y-STAFF_HEIGHT)<.005);
+  console.log(kind,tris,'triangles',b.length,'bytes; GLB parsed, rig and foot scale validated');
+}

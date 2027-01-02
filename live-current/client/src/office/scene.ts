@@ -15,8 +15,15 @@
    presence heartbeat via window.__officePresence. */
 import * as THREE_NS from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { vivySeatPose, vivyPelvisContact, fitVivyJoints, refineVivyWeights, harmonizeVivyProportions } from "./vivySeatPose.js";
+import { staffLayer } from "./staffLayer.js";
+import { staffSeatKinds, staffDeskKinds, staffSeatSignature } from "./staffSeatState.js";
+import { workstationDock, keyboardAt, dockSweepClear } from "./workstationAnchors.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { paintCoastalGrass, paintCoastalSea, buildCoastalFurniture, buildCoastalTree } from "./coastalArt.js";
+import { buildCoastalOfficeFurniture, isCoastalOfficeFurniture } from "./coastalOfficeArt.js";
+import { buildCoastalPantryFurniture, isCoastalPantryFurniture, buildCoastalLamp } from "./coastalPantryArt.js";
 /* CEO/COO/Vivy GLBs embedded in the bundle as gzip+base64
    (Leo 2026-12-30 urgent: blob iframe cannot fetch ./assets).
    Vivy's textures are 1024x1024 JPEG like CEO/COO (owner decision
@@ -79,6 +86,10 @@ import { OFFICE_STYLE as STYLE, floorMeshFor, doubleDoorLeafSpecs }
   from './floorStyle.js';
 import { fitAvatar } from './autoRig.js';
 import { bindHumanoidRig, measureSeatContact, motionName, playMotion } from './humanoidRig.js';
+import { drawFloorPattern } from './floorPatterns.js';
+import { createStructureGlbs } from './structureGlbs.js';
+import { createFinishLighting } from './finishLighting.js';
+import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
    to an existing wall, wall geometry digs the hole, leaf animates
    independently. Pure logic in doorAttach.js + wallSystem.js. */
@@ -148,7 +159,7 @@ renderer.setPixelRatio(pixelRatioForStep(0));
 renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=THREE.PCFShadowMap;
-renderer.shadowMap.autoUpdate=false; /* refreshed every 2nd frame in animate() */
+renderer.shadowMap.autoUpdate=false; /* refreshed on the current quality cadence or a layout change */
 renderer.shadowMap.needsUpdate=true;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -592,6 +603,18 @@ sun.shadow.camera.far=85;sun.shadow.bias=-0.0004;
 scene.add(sun);
 var fill=new THREE.DirectionalLight(0xffe9c9,0.5); /* cream style: warm fill */fill.position.set(10,9,13);scene.add(fill);
 var moonLight=new THREE.DirectionalLight(0xa9c4ff,0);scene.add(moonLight);
+const frameMonitor=createFrameMonitor();
+const finishes=createFinishLighting(THREE);
+const structures=createStructureGlbs(THREE);
+const visualQuality=createRenderQuality(THREE,renderer,sun,{
+  device:()=>({width:innerWidth,height:innerHeight,
+    touch:window.matchMedia?.('(pointer:coarse)').matches||navigator.maxTouchPoints>1,
+    cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,
+    maxTextureSize:renderer.capabilities.maxTextureSize,software:!!qualityPinned}),
+  contactOpacity:v=>{
+    if(contactShadowBatch)contactShadowBatch.material.opacity=v;
+  }
+});
 /* ---------- lamp fixtures: every 燈具 gets real light at night ----------
    All lamp fixtures register here: the built-in office pendants, the
    floor lamp and desk lamp, and every build-catalogue 燈 (lamp) /
@@ -820,21 +843,11 @@ function islandShape(k){
   }
   shp.closePath();return shp;
 }
-var grassTex=canvasTex(256,256,function(ctx,w,h){
-  /* Leo 2027-01-01: 屋外草地係淺奶油綠、動森風 — pale soft green,
-     green-dominant, not cream-white/yellow (CREAM_GRASS) */
-  ctx.fillStyle=CREAM_GRASS.base;ctx.fillRect(0,0,w,h);
-  var cell=64;
-  for(var gy=0;gy<4;gy++)for(var gx=0;gx<4;gx++){
-    var ox=gx*cell,oy=gy*cell;
-    ctx.beginPath();ctx.moveTo(ox+32,oy+6);ctx.lineTo(ox+58,oy+58);ctx.lineTo(ox+6,oy+58);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?CREAM_GRASS.light:CREAM_GRASS.shade;ctx.fill();
-    ctx.beginPath();ctx.moveTo(ox+32,oy+58);ctx.lineTo(ox+58,oy+6);ctx.lineTo(ox+6,oy+6);
-    ctx.closePath();ctx.fillStyle=((gx+gy)%2)?CREAM_GRASS.shade:CREAM_GRASS.light;ctx.fill();
-  }
+var grassTex=canvasTex(512,512,function(ctx,w,h){
+  paintCoastalGrass(ctx,w,h,CREAM_GRASS.base);
 });
 grassTex.tex.wrapS=grassTex.tex.wrapT=THREE.RepeatWrapping;
-grassTex.tex.repeat.set(1/6,1/6);
+grassTex.tex.repeat.set(1/9,1/9);
 var ground=new THREE.Mesh(new THREE.ShapeGeometry(islandShape(0)),
   new THREE.MeshStandardMaterial({map:grassTex.tex,roughness:1,metalness:0}));
 ground.rotation.x=-Math.PI/2;ground.position.y=-0.62;
@@ -875,8 +888,8 @@ function updateSeaWaves(t,amp){
   for(var bi=0;bi<waveBands.length;bi++){
     var w=waveBands[bi];
     var ph=((t*0.16+bi/waveBands.length)%1+1)%1;
-    var kIn=0.05+ph*2.4,kOut=kIn+0.5;
-    var op=Math.sin(Math.PI*ph)*0.55*amp;
+    var kIn=0.05+ph*2.8,kOut=kIn+0.22+0.20*Math.sin(Math.PI*ph);
+    var op=Math.sin(Math.PI*ph)*0.36*amp;
     w.m.material.opacity=op;w.m.visible=op>0.02;
     if(!w.m.visible)continue;
     var pos=w.pos;
@@ -893,31 +906,7 @@ function updateSeaWaves(t,amp){
 /* (old straight wavy shoreline shoreZ removed: the island outline
    (islandPt / islandZmin) is the coast now) */
 (function sea(){
-  seaTex=canvasTex(512,512,function(ctx,w,h){
-    ctx.fillStyle='#57c6e6';ctx.fillRect(0,0,w,h);
-    ctx.lineCap='round';
-    var cells=8,cw=w/cells,ch=h/cells;
-    for(var ry=0;ry<cells;ry++)for(var rx=0;rx<cells;rx++){
-      var cx=rx*cw+cw*0.5,cy=ry*ch+ch*0.45;
-      var wob=0.9+0.18*Math.sin(rx*1.7+ry*0.9);
-      ctx.strokeStyle='rgba(255,255,255,0.34)';ctx.lineWidth=5.5;
-      ctx.beginPath();
-      ctx.moveTo(cx-17*wob,cy);
-      ctx.quadraticCurveTo(cx-8*wob,cy-9,cx,cy);
-      ctx.quadraticCurveTo(cx+8*wob,cy+9,cx+17*wob,cy);
-      ctx.stroke();
-      ctx.strokeStyle='rgba(30,140,180,0.22)';ctx.lineWidth=4;
-      ctx.beginPath();
-      ctx.moveTo(cx-13*wob,cy+13);
-      ctx.quadraticCurveTo(cx-4*wob,cy+7,cx+5*wob,cy+11);
-      ctx.stroke();
-    }
-    ctx.fillStyle='rgba(255,255,255,.7)';
-    for(var i=0;i<36;i++){
-      var px=(i*97+13)%w,py=(i*53+29)%h;
-      ctx.beginPath();ctx.arc(px,py,1.7,0,6.3);ctx.fill();
-    }
-  });
+  seaTex=canvasTex(512,512,paintCoastalSea);
   seaTex.tex.wrapS=seaTex.tex.wrapT=THREE.RepeatWrapping;
   seaTex.tex.repeat.set(1/18,1/18);
   /* ocean: a huge sea plane with the island shape cut out as a hole, so
@@ -954,9 +943,10 @@ function updateSeaWaves(t,amp){
     scene.add(m);return m;
   }
   /* sand beach rim (on the island), shallow aqua water, white foam edge */
-  islandBand(-2.6,-0.05,0xf7ebc6,1,-0.604);
-  islandBand(0.05,7.0,0xa7ecf4,0.55,-0.576);
-  shoreFoam=islandBand(-0.3,0.75,0xffffff,0.72,-0.572);
+  islandBand(-2.6,-0.05,0xf2dfb6,1,-0.604);
+  islandBand(0.05,7.0,0x8cd5d3,0.24,-0.576);
+  islandBand(0.05,3.8,0xb3e4d8,0.28,-0.575);
+  shoreFoam=islandBand(-0.12,0.42,0xfffbed,0.66,-0.572);
   /* three lapping wave stripes (geometry updated every frame) */
   (function(){
     var BN=120;
@@ -1435,6 +1425,7 @@ function plateMesh(scale,depth,material,y){
    floor pieces themselves (merged vertex-colour planks). */
 var floor=plateMesh(1,0.5,mat(STYLE.plateCarpet,0.98),-0.5);
 floor.name='floor';
+finishes.apply(floor.material,'floor','carpet');
 plateMesh(1.025,0.34,mat(STYLE.skirting,0.85),-0.84); /* plinth */
 
 /* frameless floor-to-ceiling glass around the plate (no mullion grid:
@@ -1456,6 +1447,7 @@ var frostedGlassMat=new THREE.MeshPhysicalMaterial({color:0xf3ead8,
 var doorGlassMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,
   roughness:0.22,metalness:0,transparent:true,opacity:0.36,
   side:THREE.DoubleSide,depthWrite:false});
+[glassMat,frostedGlassMat,doorGlassMat].forEach(function(m){finishes.apply(m,'glass');});
 /* Near-wall fade (owner approved 2026-12-30; deepened same day
    after the owner screenshot "透明咗但仲係睇唔到隻人"): only
    building shell pieces on the camera side of the orbit target
@@ -1521,7 +1513,7 @@ function nearWallRegister(group,root,id){
         if(a2===unit)break;
       }
       if(n.isMesh&&n.material&&n.material.clone){
-        n.material=n.material.clone();
+        n.material=finishes.clone(n.material);
         mats.push({mesh:n,mat:n.material,baseOp:n.material.opacity,
           baseTr:n.material.transparent,baseDw:n.material.depthWrite,
           baseCast:n.castShadow});
@@ -1785,6 +1777,7 @@ var builtinDoors=[]; /* {pivot,handle,len,closed,parts,exist} */
 function collect(obj){if(collectParts)collectParts.push(obj);}
 var roomGlassMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,roughness:0.05,
   transparent:true,opacity:0.16,side:THREE.DoubleSide,depthWrite:false});
+finishes.apply(roomGlassMat,'glass');
 /* One leaf of the double glass meeting door (Leo picked style 2,
    2026-12-31): aluminium stiles/rails, frosted glass, long vertical
    pull handle on both faces near the centre seam, hinge barrels on
@@ -2067,6 +2060,7 @@ var MX0=3.7,MX1=8.85,MZ0=0.7,MZ1=5.85;
 (function meetingRoom(){
   var glassWallMat=new THREE.MeshPhysicalMaterial({color:0xf6efdd,roughness:0.05,transparent:true,
     opacity:0.15,side:THREE.DoubleSide,depthWrite:false});
+  finishes.apply(glassWallMat,'glass');
   function glassPanel(w,x,z,ry){
     /* office partition: warm-white lower panel, glass above,
        aluminium rails, grey skirting (same as glassPartition) */
@@ -2707,9 +2701,7 @@ var vivyQuota=quotaBar(null); /* Vivy: no real quota reported yet */
 vivyQuota.position.set(0,2.28,0);vivyRoot.add(vivyQuota);
 if(innerWidth<=820){
   ceoSign.scale.multiplyScalar(1.45);leoSign.scale.multiplyScalar(1.45);
-  /* characters a touch bigger on phones so they read at the wide framing;
-     quota sprites compensate for the group scale */
-  ceoRoot.scale.setScalar(1.22);cooRoot.scale.setScalar(1.22);vivyRoot.scale.setScalar(1.22);
+  /* Keep avatar world size identical across device viewports. */
   ceoQuota.scale.multiplyScalar(1.07);leoQuota.scale.multiplyScalar(1.07);
   vivyQuota.scale.multiplyScalar(1.07);
 }
@@ -3871,7 +3863,7 @@ function bmDefaults(){
   }).concat(outdoorTrees.map(function(t,i){
     var fp=Math.round(3*t.sc*2)/2;
     return it('exist:tree'+(i+1),'tree','樹',t.x,t.z,fp,fp,'tree'+(i+1));
-  })).concat(bmAutoList);
+  })).concat(bmAutoList.map(function(row){return Object.assign({},row);}));
 }
 function bmHasIndoor(){
   if(typeof bmItems==='undefined'||!bmItems)return true;
@@ -3887,7 +3879,8 @@ window.__bmLightDebug=function(){return{indoor:bmHasIndoor(),
   hemi:hemi.intensity,sun:sun.intensity,
   fixtures:lampVisibleCount,poolActive:lampPoolActive,
   lamp:lampPool.map(function(p){return p.intensity;})};};
-var bmItems=bmDefaults(),bmSavedSnapshot=JSON.stringify(bmItems),
+var officeLayoutReady=false,officeLayoutMessage='等待載入場景';
+var bmItems=bmEmptyItems(),bmSavedSnapshot=JSON.stringify(bmItems),
     bmSelectedId=null,bmDirty=false,bmSavedAt=null,bmAddedGroups={};
 /* Ids the server layout actually holds (updated on every layout
    sync). officeScenesSync merges built-in defaults into a
@@ -4090,7 +4083,8 @@ var WALL_TEX_W=512,WALL_TEX_H=640;
 function wallTexture(style){
   if(!wallTexCache[style]){
     var texKey=WALL_STYLES[style].texture;
-    var texUri=WALL_TEXTURE_DATA[texKey];
+    var glb=structures.get('wall',style);
+    var texUri=glb?.uri||WALL_TEXTURE_DATA[texKey];
     if(!texUri)console.error('[wall] texture lookup failed: style='
       +style+' key='+texKey+' not in WALL_TEXTURE_DATA (keys: '
       +Object.keys(WALL_TEXTURE_DATA).join(', ')+') — wall renders untextured');
@@ -4122,8 +4116,9 @@ function wallTexture(style){
     var img=new Image();
     img.onload=function(){
       var cx=cv.getContext('2d',{willReadFrequently:true});
+      if(glb?.uri.startsWith('data:image/png;'))cx.clearRect(0,0,WALL_TEX_W,WALL_TEX_H);
       cx.drawImage(img,0,0,WALL_TEX_W,WALL_TEX_H);
-      try{
+      if(!glb)try{
         var id=cx.getImageData(0,0,WALL_TEX_W,WALL_TEX_H),px=id.data;
         var ctxName=CREAM_WALL_CONTEXT[style]||'wall';
         var sum=[0,0,0],nPx=0;
@@ -4161,7 +4156,12 @@ function wallTexture(style){
         delete bmThumbCache[CREAM_STYLE_VERSION+':window:'+style];}
       if(typeof bmEnsureThumbs==='function')bmEnsureThumbs();
     };
-    img.onerror=function(){console.error('[wall] texture decode failed: style='+style);};
+    img.onerror=function(){
+      if(glb&&WALL_TEXTURE_DATA[texKey]){
+        glb=null;img.src=WALL_TEXTURE_DATA[texKey];return;
+      }
+      console.error('[wall] texture decode failed: style='+style);
+    };
     img.src=texUri||'';
   }
   return wallTexCache[style];
@@ -4174,13 +4174,15 @@ function wallMaterial(style,uv){
     tx.needsUpdate=true;
     tx.repeat.set(Math.max(uv.u1-uv.u0,0.001),Math.max(uv.v1-uv.v0,0.001));
     tx.offset.set(uv.u0,uv.v0);
-    var def=WALL_STYLES[style];
+    var def=WALL_STYLES[style],asset=structures.get('wall',style);
     wallMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
-      roughness:def.roughness||0.8,metalness:0,
+      roughness:asset?.roughness??def.roughness??0.8,metalness:0,
       /* mint_glass opacity 0.68 (was 0.55): at 0.55 over cream
          floors/walls the glass frame pattern washed out */
-      transparent:!!def.transparent,opacity:def.transparent?0.68:1,
+      transparent:!!def.transparent,opacity:asset?.opacity??(def.transparent?0.68:1),
+      depthWrite:!def.transparent,
       side:THREE.DoubleSide});
+    finishes.apply(wallMatCache[key],def.transparent?'glass':'wall',style);
   }
   return wallMatCache[key];
 }
@@ -4192,10 +4194,9 @@ function buildUnifiedWall(g,item){
       return{type:att.type,x:item.w/2+att.along-att.w/2,
         y:att.sill||0,w:att.w,h:att.h};})});
   wallPanels(item).forEach(function(pn){
-    var mesh=new THREE.Mesh(new THREE.BoxGeometry(pn.w,pn.h,0.1),
-      wallMaterial(style,pn.uv));
+    var mesh=structures.mesh('wall',style,pn.w,pn.h,0.1,wallMaterial(style,pn.uv));
     mesh.position.set(pn.x+pn.w/2,pn.y+pn.h/2,0);
-    mesh.castShadow=true;mesh.receiveShadow=true;g.add(mesh);
+    mesh.castShadow=!WALL_STYLES[style].transparent;mesh.receiveShadow=true;g.add(mesh);
   });
   /* Leo 2027-01-01: no end posts — flat panel only
      (2.0x2.5x0.1m inside the unchanged 2.0x0.5m footprint,
@@ -4220,54 +4221,29 @@ function buildUnifiedWall(g,item){
         {metal:0.35,rough:0.35});
   });
 }
-var floorTexCache={},floorMatCache={},floorGeoCache={};
+var floorTexCache={},floorMatCache={};
 function floorTexture(style){
   if(floorTexCache[style])return floorTexCache[style];
-  var draw=function(ctx,w,h){
-    /* cream style palettes: every floor style in the cream family,
-       pattern/tone distinction between styles preserved (dark =
-       warm walnut-cream, still darkest; grass = cream green
-       (CREAM_GRASS, Animal-Crossing pale); carpet =
-       oat with a sage accent tile; marble = cream terrazzo) */
-    var P={oak:['#e8d0a8','#dcbf94','#c9a87c'],dark:['#b08d64','#a5835e','#8a6f55'],
-      white:['#fff9e8','#f6ecd9','#e3d3b8'],marble:['#fdf6e9','#f2e6d3','#d9c9a8'],
-      tatami:['#e9dfc0','#ded2ac','#a9ba7d'],stone:['#e0d4bc','#d3c4a4','#bfae94'],
-      grass:[CREAM_GRASS.base,CREAM_GRASS.mid,CREAM_GRASS.deep],sand:['#f6e3b8','#eed9a8','#e2c98f'],
-      concrete:['#e9dcc4','#ded0b4','#cbbfa8'],carpet:['#f2e6d3','#ead9c2','#d9c9a8'],
-      plain:['#f6ecd9','#ead9c2','#d9c9a8']}[style]||['#f6ecd9','#ead9c2','#d9c9a8'];
-    ctx.fillStyle=P[0];ctx.fillRect(0,0,w,h);
-    if(style==='oak'||style==='dark'||style==='plain'){
-      for(var r=0;r<4;r++){ctx.fillStyle=r%2?P[1]:P[0];
-        ctx.fillRect(0,r*h/4,w,h/4-3);
-        ctx.fillStyle=P[2];ctx.fillRect((r%2)*w/2,r*h/4,3,h/4-3);
-        for(var i=0;i<14;i++){ctx.fillStyle='rgba(138,111,85,.14)';
-          ctx.fillRect(0,r*h/4+4+i*(h/4-8)/14,w,1);}}
-    }else if(style==='tatami'){
-      ctx.strokeStyle=P[2];ctx.lineWidth=14;ctx.strokeRect(7,7,w-14,h-14);
-      ctx.fillStyle=P[1];ctx.fillRect(w/2-2,0,4,h);
-      for(var i2=0;i2<40;i2++){ctx.fillStyle='rgba(120,110,60,.15)';
-        ctx.fillRect(0,i2*h/40,w,1);}
-    }else if(style==='grass'||style==='sand'||style==='carpet'){
-      for(var gy=0;gy<8;gy++)for(var gx=0;gx<8;gx++){
-        ctx.fillStyle=(gx+gy)%2?P[1]:P[0];
-        ctx.fillRect(gx*w/8,gy*h/8,w/8,h/8);}
-      for(var i3=0;i3<500;i3++){ctx.fillStyle=P[2];
-        ctx.fillRect((i3*73)%w,(i3*149)%h,2,2);}
-      if(style==='carpet'){ctx.fillStyle='#c9d2b8'; /* sage accent tile */
-        ctx.fillRect(w*0.62,h*0.62,w/8,h/8);}
-    }else{
-      var n=style==='marble'||style==='concrete'?2:4;
-      for(var ty=0;ty<n;ty++)for(var tx2=0;tx2<n;tx2++){
-        ctx.fillStyle=(tx2+ty)%2?P[1]:P[0];
-        ctx.fillRect(tx2*w/n+2,ty*h/n+2,w/n-4,h/n-4);}
-      if(style==='marble'){ctx.strokeStyle='rgba(201,168,124,.55)'; /* terrazzo vein */
-        ctx.lineWidth=2;for(var i4=0;i4<6;i4++){ctx.beginPath();
-          ctx.moveTo((i4*61)%w,0);ctx.lineTo((i4*61+80)%w,h);ctx.stroke();}}
-    }
-  };
-  var made=canvasTex(256,256,draw);
+  var draw=function(ctx,w,h){drawFloorPattern(style,ctx,w,h);};
+  var made=canvasTex(512,512,draw);
   made.tex.wrapS=made.tex.wrapT=THREE.RepeatWrapping;
   floorTexCache[style]=made.tex;
+  var asset=structures.get('floor',style);
+  if(asset){
+    var img=new Image();
+    img.onload=function(){
+      // Keep the fixed-size canvas shared by all UV clones.
+      made.ctx.drawImage(img,0,0,512,512);made.tex.needsUpdate=true;
+      Object.keys(floorMatCache).forEach(function(k){
+        if(k.indexOf(style+'|')===0)floorMatCache[k].map.needsUpdate=true;
+      });
+      if(typeof bmThumbCache!=='undefined'&&bmThumbCache)
+        delete bmThumbCache[CREAM_STYLE_VERSION+':floor:'+style];
+      if(typeof bmEnsureThumbs==='function')bmEnsureThumbs();
+    };
+    img.onerror=function(){console.warn('[floor GLB] keeping matching fallback',style);};
+    img.src=asset.uri;
+  }
   return made.tex;
 }
 function buildUnifiedFloor(g,item){
@@ -4281,21 +4257,19 @@ function buildUnifiedFloor(g,item){
     tx.wrapS=tx.wrapT=THREE.RepeatWrapping;
     tx.repeat.set(uv.u1-uv.u0,uv.v1-uv.v0);tx.offset.set(uv.u0,uv.v0);
     floorMatCache[key]=new THREE.MeshStandardMaterial({map:tx,
-      roughness:spec.material.roughness,metalness:0});
+      roughness:structures.get('floor',style)?.roughness??spec.material.roughness,metalness:0});
+    finishes.apply(floorMatCache[key],'floor',style);
   }
-  var geoKey=item.w+'x'+item.d;
-  if(!floorGeoCache[geoKey])
-    floorGeoCache[geoKey]=new THREE.BoxGeometry(item.w,0.05,item.d);
-  var mesh=new THREE.Mesh(floorGeoCache[geoKey],floorMatCache[key]);
+  var mesh=structures.mesh('floor',style,item.w,0.05,item.d,floorMatCache[key]);
   mesh.position.y=0.025;mesh.receiveShadow=true;mesh.castShadow=false;
   mesh.userData.floorStyleTile=style;
   mesh.userData.floorUvKey=key;
   g.add(mesh);
 }
 window.__officeWallFloorDebug=function(){
-  return{wallStyles:Object.keys(WALL_STYLES),
+  return{...structures.stats(),wallStyles:Object.keys(WALL_STYLES),
     floorStyles:Object.keys(FLOOR_STYLES),
-    floorGroups:groupFloorTiles(bmItems).map(function(gr){
+    floorGroups:groupFloorTiles(bmItems.filter(function(i){return bmIsFloorKind(i.kind)&&!i.hidden;})).map(function(gr){
       return{style:gr.style,count:gr.count};}),
     walls:bmItems.filter(function(i){return isWallKind(i.kind)&&!i.hidden;}).length,
     floors:bmItems.filter(function(i){return bmIsFloorKind(i.kind)&&!i.hidden;}).length};
@@ -4312,7 +4286,12 @@ function bmBuildAdded(item,opts){
     if(model){g.add(model);return g;}
     library.refresh([item]);
   }
-  // Other previews retain their lightweight procedural models.
+  // Phase 4B uses the cached GLB in thumbnails/ghosts when available.
+  // Before loading, the matching part descriptor below remains synchronous.
+  if(preview&&(isCoastalOfficeFurniture(item.kind)||isCoastalPantryFurniture(item.kind))){
+    const model=library.model(item);
+    if(model){g.add(model);return g;}
+  }
   if(!preview){
     /* desk-nook props render through the InstancedMesh batch
        (bmSyncPropBatches); the per-item group stays empty so
@@ -4360,15 +4339,7 @@ function bmBuildAdded(item,opts){
       p.position.set(0,3.35,d/2+off);if(i)p.rotation.y=Math.PI;g.add(p);
     });
   }else if(item.kind==='desk'){
-    box(g,w,0.1,d,C.oak,0,0.82,0,{round:0.03,rough:0.5});
-    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
-      box(g,0.08,0.78,0.08,0x9a7b5f,p[0]*(w/2-0.12),0.39,p[1]*(d/2-0.12),
-        {metal:0.6,rough:0.4});
-    });
-    box(g,Math.min(1.0,w*0.55),0.58,0.05,0x6b5138,0,1.22,-d/2+0.22,{round:0.02});
-    box(g,Math.min(0.92,w*0.5),0.5,0.02,0xbfe9f7,0,1.22,-d/2+0.26,{cast:false});
-    box(g,0.66,0.035,0.24,0xe9e4d8,0,0.89,0.08,{round:0.015});
-    mug(g,w/2-0.22,0.87,0.12,C.teal);
+    buildCoastalOfficeFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='workstation'){
     /* workstation-desk-5 GLB procedural approximation (thumbnail /
        ghost / load failure only — the old workstation look is
@@ -4513,49 +4484,14 @@ function bmBuildAdded(item,opts){
     [-0.075,0,0.075].forEach(function(tx){
       sph(g,0.026,0xf2a7b8,tx,railY+0.065,railZ-0.035,{sz:0.35,cast:false,rough:0.9});});
   }else if(item.kind==='sofa'){
-    /* sofa v2 GLB procedural approximation (thumbnail / ghost /
-       load failure only — the old sofa-sage look is deleted, Leo
-       2026-12-31 入Live PR14): cream蓬鬆 frame, mint cushions,
-       light-wood arm tops, authored 1.600x0.720x0.820m bottom
-       pivot x/z centred inside the locked 2.5x1 footprint.
-       Cushion top 0.44m (actual GLB surface); sitter faces
-       local -z, backrest at local +z. */
-    box(g,1.44,0.1,0.7,0xebbf8b,0,0.05,0,{round:0.03,rough:0.7});
-    box(g,1.6,0.28,0.82,0xf2e5cc,0,0.20,0,{round:0.1,rough:0.95});
-    box(g,1.6,0.42,0.24,0xf2e5cc,0,0.51,0.29,{round:0.1,rough:0.95});
-    [-1,1].forEach(function(sgn){
-      box(g,0.26,0.3,0.82,0xf2e5cc,sgn*0.67,0.5,0,{round:0.1,rough:0.95});
-      box(g,0.28,0.05,0.7,0xebbf8b,sgn*0.67,0.68,0,{round:0.02,rough:0.6});
-    });
-    var nC=seatSlotCount(item);
-    for(var ci=0;ci<nC;ci++){
-      var cx2=(ci-(nC-1)/2)*0.52;
-      box(g,0.5,0.10,0.52,0x9fcab7,cx2,0.39,-0.08,{round:0.08,rough:0.95});
-      var bc2=box(g,0.5,0.34,0.14,0x83baae,cx2,0.6,0.2,{round:0.08,rough:0.95});
-      bc2.rotation.x=0.14;
-    }
+    // Seat top 0.44, rendered sitter faces -Z. Authored GLB front +Z is flipped once.
+    buildCoastalOfficeFurniture(g,item,{T:THREE,box,sph,
+      slotCenters:Array.from({length:seatSlotCount(item)},(_,i)=>seatSlotX(item,i))});
   }else if(item.kind==='table'){
-    /* table-oak GLB procedural approximation (thumbnail / ghost /
-       load failure only — the old table look is deleted, Leo
-       2026-12-31): oak top 0x986d49 (top surface 0.845m, the
-       BM_SURFACE_Y host height), darker apron 0x795236, dark
-       metal legs 0x394a4d, authored 1.5x0.845x1.0 inside the
-       locked 1.5x1 footprint. */
-    box(g,w,0.09,d,0x986d49,0,0.8,0,{round:0.03,rough:0.45});
-    box(g,w-0.18,0.08,d-0.16,0x795236,0,0.72,0,{round:0.02,rough:0.7});
-    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(p){
-      box(g,0.07,0.72,0.07,0x394a4d,p[0]*(w/2-0.14),0.36,p[1]*(d/2-0.14),
-        {metal:0.5,rough:0.45});
-    });
+    // BM_SURFACE_Y.table remains 0.845; entirely unobstructed top.
+    buildCoastalOfficeFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='tree'){
-    var ts=Math.min(w,d)/3;
-    cyl(g,0.16*ts,0.24*ts,1.5*ts,0x9a6b4a,0,0.75*ts,0,{rough:0.9});
-    sph(g,1.05*ts,0x5dbb63,0,2.15*ts,0,{rough:0.9});
-    sph(g,0.78*ts,0x74c96e,-0.72*ts,1.75*ts,0.25*ts,{rough:0.9});
-    sph(g,0.72*ts,0x8fd07a,0.7*ts,1.8*ts,-0.2*ts,{rough:0.9});
-    sph(g,0.09*ts,0xef6f6c,0.45*ts,2.3*ts,0.85*ts,{cast:false});
-    sph(g,0.09*ts,0xef6f6c,-0.6*ts,2.0*ts,0.8*ts,{cast:false});
-    sph(g,0.09*ts,0xf6c453,0.05*ts,2.75*ts,0.6*ts,{cast:false});
+    buildCoastalTree(g,item,{cyl,sph});
   }else if(item.kind==='plant'){
     /* 落地盆景 procedural fallback matching the floor-bonsai GLB
        (Leo approved 2026-12-31): terracotta bowl, twisted trunk,
@@ -4583,19 +4519,7 @@ function bmBuildAdded(item,opts){
       sph(g,0.075*sc,0x86c256,ms[0]*sc,sc*0.34,ms[1]*sc,
         {sy:0.36,sz:0.8,rough:0.95});});
   }else if(item.kind==='bookshelf'){
-    box(g,w,2.0,d,C.walnut,0,1.0,0,{round:0.02});
-    var cols=[0xef8f6b,0x5fb8a6,0xf6c453,0xf2b879,0x8ec9e8,0xfff3d6,0x8fd07a];
-    for(var sh=0;sh<4;sh++){
-      var sy=0.3+sh*0.46;
-      box(g,w-0.14,0.05,0.04,C.oak,0,sy,d/2+0.01,{});
-      var bx=-w/2+0.12,bi=0;
-      while(bx<w/2-0.16){
-        var bw=0.07+((bi*37+sh*13)%10)/130;
-        box(g,bw,0.3,Math.min(0.2,d*0.6),cols[(bi+sh)%cols.length],
-          bx+bw/2,sy+0.18,d/2-0.06,{rough:0.8});
-        bx+=bw+0.015;bi++;
-      }
-    }
+    buildCoastalFurniture(g,item,{box,sph});
   }else if(item.kind==='wall'){
     /* unified wall panel + texture style (see buildUnifiedWall) */
     buildUnifiedWall(g,item);
@@ -4603,16 +4527,9 @@ function bmBuildAdded(item,opts){
     /* unified 2x2 tile model + texture style (buildUnifiedFloor) */
     buildUnifiedFloor(g,item);
   }else if(item.kind==='lamp'){
-    cyl(g,0.26,0.3,0.06,0x9a7b5f,0,0.03,0,{});
-    cyl(g,0.03,0.03,1.6,0x9a7b5f,0,0.85,0,{});
-    var shade=cyl(g,0.24,0.36,0.48,0xf6c453,0,1.85,0,{rough:0.85});
-    shade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0xf6d488),
-      roughness:0.85,emissive:0xffbe55,emissiveIntensity:0.7,
-      side:THREE.DoubleSide});
-    var lampBulb=sph(g,0.09,0xfff3d6,0,1.72,0,{cast:false,
-      material:new THREE.MeshBasicMaterial({color:0xffe2ae})});
+    var floorArt=buildCoastalLamp(g,item,{T:THREE,cyl,sph,box});
     if(!preview)registerLampFixture(g,0,1.8,0,{kind:'lamp',itemId:item.id,
-      bulbMat:lampBulb.material,shadeMat:shade.material,
+      bulbMat:floorArt.bulb.material,shadeMat:floorArt.shade.material,
       shadeEmissive:0.95,intensity:20,distance:10,glowScale:1.7});
   }else if(item.kind==='tv'){
     box(g,w*0.7,0.42,d,0x8a6f55,0,0.21,0,{round:0.03,rough:0.7});
@@ -4632,18 +4549,9 @@ function bmBuildAdded(item,opts){
       leg.rotation.x=0.12;
     });
   }else if(item.kind==='fridge'){
-    box(g,w,1.9,d,0xe8eef2,0,0.95,0,{round:0.05,rough:0.35,metal:0.25});
-    box(g,w-0.08,0.03,0.02,0xb9c9d4,0,1.32,d/2+0.01,{cast:false});
-    box(g,0.05,0.5,0.05,0x9a7b5f,w/2-0.14,1.05,d/2+0.05,{metal:0.6,rough:0.35});
-    box(g,0.05,0.34,0.05,0x9a7b5f,w/2-0.14,1.55,d/2+0.05,{metal:0.6,rough:0.35});
-    sph(g,0.06,C.red,-w/4,1.6,d/2+0.03,{cast:false});
-    sph(g,0.06,C.gold,-w/4+0.18,1.45,d/2+0.03,{cast:false});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='counter'){
-    box(g,w,0.95,d,C.wallTeal,0,0.48,0,{round:0.03,rough:0.7});
-    box(g,w+0.08,0.08,d+0.08,C.oak,0,1.0,0,{round:0.02,rough:0.5});
-    box(g,w*0.8,0.6,0.03,0x4e9678,0,0.5,d/2+0.01,{cast:false,rough:0.7});
-    mug(g,-w/4,1.04,0,C.red);mug(g,w/4,1.04,0.08,C.blue);
-    cyl(g,0.14,0.16,0.36,0xb08968,w/2-0.28,1.22,-d/4,{rough:0.4});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='door'){
     /* Double glass meeting door (Leo picked style 2, 2026-12-31):
        aluminium frame posts + lintel stay fixed; two frosted-glass
@@ -4704,20 +4612,7 @@ function bmBuildAdded(item,opts){
     sph(g,0.045,C.gold,-0.09,1.08,d/2+0.05,{metal:0.8,rough:0.3});
     sph(g,0.045,C.gold,0.09,1.08,d/2+0.05,{metal:0.8,rough:0.3});
   }else if(item.kind==='armchair'){
-    /* Leisure armchair: seat cushion top at exactly 0.63m
-       (seats.ts contract), back cushion, padded armrests, wooden
-       legs. Sitter faces local -z; footprint unchanged. */
-    box(g,w,0.42,d,0xf2a65a,0,0.33,0,{round:0.1,rough:0.92});
-    box(g,w,0.88,0.28,0xf2a65a,0,0.9,d/2-0.14,{round:0.1,rough:0.92});
-    var abc=box(g,w-0.5,0.58,0.16,0xf7c489,0,0.98,d/2-0.34,{round:0.07,rough:0.95});
-    abc.rotation.x=0.13;
-    [-1,1].forEach(function(sgn){
-      box(g,0.26,0.4,d,0xe08a3c,sgn*(w/2-0.13),0.7,0,{round:0.09,rough:0.92});
-      box(g,0.28,0.08,d*0.78,0xf7c489,sgn*(w/2-0.13),0.93,-0.04,{round:0.035,rough:0.95});
-      cyl(g,0.032,0.026,0.15,0x8a5a3b,sgn*(w/2-0.16),0.075,-d/2+0.16,{rough:0.6,seg:12});
-      cyl(g,0.032,0.026,0.15,0x8a5a3b,sgn*(w/2-0.16),0.075,d/2-0.16,{rough:0.6,seg:12});
-    });
-    box(g,w-0.56,0.17,d-0.42,0xf7c489,0,0.545,-0.05,{round:0.07,rough:0.95});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='piano'){
     box(g,w,0.62,d*0.72,0x2b2f36,0,0.72,-d*0.1,{round:0.05,rough:0.35});
     box(g,w,0.07,d*0.3,0xffffff,0,0.72,d*0.32,{round:0.02,rough:0.4});
@@ -4877,30 +4772,9 @@ function bmBuildAdded(item,opts){
       cyl(g,0.026,0.03,0.2,0x5b4636,sx*(w/2-0.13),0.57,-d/2+0.1,{rough:0.55,metal:0.35,seg:12});
     });
   }else if(item.kind==='cherry_tree'){
-    var cts=Math.min(w,d)/2.5;
-    cyl(g,0.15*cts,0.26*cts,1.7*cts,0x7a5240,0,0.85*cts,0,{rough:0.9});
-    var branch=cyl(g,0.06*cts,0.09*cts,1.0*cts,0x7a5240,0.42*cts,1.95*cts,0,{rough:0.9});
-    branch.rotation.z=-0.7;
-    sph(g,1.05*cts,0xf7b8d0,0,2.5*cts,0,{rough:0.95});
-    sph(g,0.8*cts,0xf9c9dc,-0.78*cts,2.1*cts,0.28*cts,{rough:0.95});
-    sph(g,0.75*cts,0xf2a9c6,0.75*cts,2.15*cts,-0.22*cts,{rough:0.95});
-    sph(g,0.62*cts,0xfbd7e6,0.1*cts,3.15*cts,0.15*cts,{rough:0.95});
-    for(var cp=0;cp<7;cp++){var ca=cp/7*Math.PI*2;
-      sph(g,0.07*cts,0xffffff,Math.sin(ca)*0.95*cts,2.35*cts+(cp%3)*0.28*cts,
-        Math.cos(ca)*0.95*cts,{cast:false});}
+    buildCoastalTree(g,item,{cyl,sph});
   }else if(item.kind==='flowerbed'){
-    box(g,w,0.3,d,0xb08968,0,0.15,0,{round:0.04,rough:0.9});
-    box(g,w-0.16,0.1,d-0.16,0x6b4a32,0,0.32,0,{round:0.03,rough:0.95});
-    var fbCols=[0xef8fb5,0xf6c453,0xef6f6c,0xffffff,0xb79ced];
-    var fbn=Math.max(4,Math.round(w/0.34));
-    for(var fbi=0;fbi<fbn;fbi++){
-      var fbx=-w/2+0.24+(w-0.48)*(fbn===1?0.5:fbi/(fbn-1));
-      var fbz=(fbi%2?1:-1)*Math.max(0,d/2-0.28);
-      cyl(g,0.02,0.025,0.34,0x4e9678,fbx,0.52,fbz,{cast:false});
-      sph(g,0.11,fbCols[fbi%fbCols.length],fbx,0.74,fbz,{cast:false,rough:0.85});
-      sph(g,0.05,0xfff3d6,fbx,0.8,fbz+0.05,{cast:false});}
-    sph(g,0.2,C.leaf2,-w/4,0.48,0,{sx:1.5,sy:0.55,sz:0.9,rough:0.95});
-    sph(g,0.2,C.leaf,w/4,0.48,0,{sx:1.5,sy:0.55,sz:0.9,rough:0.95});
+    buildCoastalFurniture(g,item,{box,sph});
   }else if(item.kind==='telescope'){
     [[-0.34,0.24],[0.34,0.24],[0,-0.4]].forEach(function(tp){
       var tleg=cyl(g,0.03,0.035,1.18,0x9a6b4a,tp[0]/2,0.56,tp[1]/2,{rough:0.7});
@@ -4916,6 +4790,9 @@ function bmBuildAdded(item,opts){
     box(g,w,1.02,d,0x4e9678,0,0.51,0,{round:0.04,rough:0.65});
     box(g,w+0.1,0.09,d+0.1,C.oak,0,1.07,0,{round:0.02,rough:0.5});
     box(g,w*0.82,0.62,0.04,0x63b18e,0,0.52,d/2+0.01,{cast:false,rough:0.65});
+    // Recessed plinth and two warm-wood frame accents, within the existing silhouette.
+    box(g,w*.93,.09,d*.93,0x9c7957,0,.07,0,{round:.015,rough:.8});
+    [-1,1].forEach(function(sign){box(g,.048,.64,.035,0xc2a27a,sign*w*.43,.52,d/2+.016,{round:.012,cast:false});});
     var recTex=canvasTex(720,170,function(ctx,cw2,ch2){
       ctx.fillStyle='#fff8e7';rr(ctx,6,6,cw2-12,ch2-12,30);ctx.fill();
       ctx.fillStyle='#5f7050';ctx.textAlign='center'; /* sage ink on cream */
@@ -4924,6 +4801,9 @@ function bmBuildAdded(item,opts){
       new THREE.MeshBasicMaterial({map:recTex.tex,transparent:true}));
     recSign2.position.set(0,0.56,d/2+0.045);g.add(recSign2);
     mug(g,-w/2+0.3,1.12,0,C.teal);
+    box(g,w*.18,.038,d*.26,0xa1b493,-w*.12,1.135,0.01,{round:.012,rough:.85});
+    box(g,w*.162,.015,d*.236,0xfff8e7,-w*.12,1.157,0.01,{round:.005,rough:.9});
+    box(g,w*.12,.022,.025,0x987249,w*.13,1.131,.08,{round:.006,rough:.6,ry:.25});
     sph(g,0.13,C.leaf2,w/2-0.3,1.3,0,{rough:0.9});
     cyl(g,0.11,0.09,0.18,0xe08a6d,w/2-0.3,1.2,0,{rough:0.8});
   }else if(item.kind==='task_board'){
@@ -4944,56 +4824,17 @@ function bmBuildAdded(item,opts){
     [-1,1].forEach(function(sx){
       box(g,0.09,0.62,0.09,0x9a7b5f,sx*(w/2-0.16),0.31,-0.08,{rough:0.6});});
   }else if(item.kind==='coffee_machine'){
-    box(g,w,0.82,d,0x8a6f55,0,0.41,0,{round:0.03,rough:0.7});
-    box(g,w+0.05,0.06,d+0.05,C.oak,0,0.85,0,{round:0.02,rough:0.5});
-    box(g,w*0.72,0.62,d*0.78,0x3b4a5a,0,1.2,-0.04,{round:0.05,rough:0.4,metal:0.4});
-    box(g,w*0.56,0.2,0.04,0xbfe9f7,0,1.38,d*0.36,{cast:false,rough:0.3});
-    cyl(g,0.05,0.05,0.16,0xb9c9d4,-w*0.14,1.02,d*0.3,{metal:0.85,rough:0.25});
-    mug(g,-w*0.14,0.88,d*0.3,C.red);
-    sph(g,0.045,0x5dbb63,w*0.24,1.38,d*0.38,{cast:false});
-    cyl(g,0.09,0.11,0.24,0xfff3d6,w*0.3,1.62,-0.04,{rough:0.6});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='microwave'){
-    box(g,w,0.82,d,0xd8cfc0,0,0.41,0,{round:0.03,rough:0.7});
-    box(g,w+0.05,0.06,d+0.05,C.oak,0,0.85,0,{round:0.02,rough:0.5});
-    box(g,w*0.92,0.56,d*0.9,0xe8eef2,0,1.16,0,{round:0.05,rough:0.35,metal:0.25});
-    box(g,w*0.6,0.4,0.03,0x2b2f36,-w*0.12,1.16,d*0.46,{cast:false,rough:0.3});
-    box(g,w*0.5,0.3,0.02,0x7fd4f2,-w*0.12,1.16,d*0.48,{cast:false,rough:0.25});
-    box(g,w*0.18,0.44,0.03,0xb9c9d4,w*0.34,1.16,d*0.46,{cast:false,rough:0.4});
-    sph(g,0.04,C.red,w*0.34,1.3,d*0.49,{cast:false});
-    sph(g,0.04,0x5dbb63,w*0.34,1.14,d*0.49,{cast:false});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='water_dispenser'){
-    box(g,w,1.02,d,0xe8eef2,0,0.51,0,{round:0.05,rough:0.4});
-    box(g,w*0.8,0.3,0.03,0xb9c9d4,0,0.72,d/2+0.01,{cast:false,rough:0.4});
-    sph(g,0.045,C.red,-w*0.18,0.76,d/2+0.04,{cast:false});
-    sph(g,0.045,0x5da8d8,w*0.18,0.76,d/2+0.04,{cast:false});
-    var wbottle=cyl(g,w*0.36,w*0.4,0.56,0x7fc4e8,0,1.3,0,{rough:0.2,seg:20});
-    wbottle.material=new THREE.MeshStandardMaterial({color:0xcfe0d8,
-      roughness:0.2,transparent:true,opacity:0.8,
-      emissive:0x8fb8a8,emissiveIntensity:0.25});
-    cyl(g,w*0.14,w*0.14,0.1,0x5da8d8,0,1.62,0,{rough:0.4});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='snack_rack'){
-    box(g,w,1.8,0.07,C.walnut,0,0.95,-d/2+0.04,{round:0.02,rough:0.65});
-    var srCols=[0xf6c453,0xef8f6b,0x8fd07a,0x8ec9e8,0xf2b8c6,0xfff3d6];
-    for(var srs=0;srs<4;srs++){
-      var sry=0.32+srs*0.44;
-      box(g,w-0.1,0.05,d-0.06,C.oak,0,sry,0.02,{rough:0.6});
-      var srn=Math.max(3,Math.round(w/0.26));
-      for(var sri=0;sri<srn;sri++)
-        box(g,0.17,0.28,0.12,srCols[(sri+srs)%srCols.length],
-          -w/2+0.2+(w-0.4)*(srn===1?0.5:sri/(srn-1)),sry+0.17,0.04,
-          {round:0.02,rough:0.8});}
-    [-1,1].forEach(function(sx){
-      box(g,0.08,1.85,d,0x9a7b5f,sx*(w/2-0.04),0.93,0,{rough:0.65});});
+    buildCoastalPantryFurniture(g,item,{T:THREE,box,sph});
   }else if(item.kind==='pendant_light'){
-    cyl(g,0.018,0.018,1.35,0xb08968,0,3.55,0,{cast:false,rough:0.5});
-    cyl(g,0.09,0.13,0.1,0x5b4636,0,4.18,0,{rough:0.5});
-    var pshade=cyl(g,0.09,0.34,0.36,0x63b18e,0,2.72,0,{rough:0.45,metal:0.25,seg:24});
-    pshade.material=new THREE.MeshStandardMaterial({color:creamRemapHex(0x63b18e),
-      roughness:0.45,metalness:0.25,side:THREE.DoubleSide});
-    var pbulb=sph(g,0.1,0xffe2ae,0,2.52,0,{cast:false});
-    pbulb.material=new THREE.MeshBasicMaterial({color:0xffe2ae});
+    var pendantArt=buildCoastalLamp(g,item,{T:THREE,cyl,sph,box});
     if(!preview)registerLampFixture(g,0,2.5,0,{kind:'pendant_light',itemId:item.id,
-      bulbMat:pbulb.material,shadeMat:pshade.material,shadeEmissive:0.3,
+      bulbMat:pendantArt.bulb.material,shadeMat:pendantArt.shade.material,shadeEmissive:0.3,
       intensity:26,distance:11,glowScale:1.8});
   }else if(item.kind==='sign'){
     [-1,1].forEach(function(sx){
@@ -5787,7 +5628,8 @@ var CONTACT_SHADOW_SKIP={room:1,wall:1,door:1,
   nook_lamp:1,nook_coffee:1,nook_planter:1,nook_journal:1};
 var contactShadowGroup=new THREE.Group();
 contactShadowGroup.name='contactShadows';office.add(contactShadowGroup);
-var contactShadowPool=[];
+var contactShadowBatch=null;
+var contactShadowPose=new THREE.Object3D();
 (function buildContactShadowPool(){
   var tex=canvasTex(128,128,function(ctx,w,h){
     var g=ctx.createRadialGradient(w/2,h/2,4,w/2,h/2,w/2);
@@ -5799,14 +5641,16 @@ var contactShadowPool=[];
   var geo=new THREE.PlaneGeometry(1,1);
   var material=new THREE.MeshBasicMaterial({map:tex,transparent:true,
     opacity:CONTACT_SHADOW_OPACITY,depthWrite:false});
-  for(var i=0;i<CONTACT_SHADOW_CAP;i++){
-    var m=new THREE.Mesh(geo,material);
-    m.rotation.x=-Math.PI/2;m.renderOrder=1;
-    m.castShadow=false;m.receiveShadow=false;m.visible=false;
-    m.userData.contactShadow=true;
-    m.raycast=function(){}; /* never intercept build-mode picks */
-    contactShadowGroup.add(m);contactShadowPool.push(m);
-  }
+  // Same texture, geometry, tint and render order as the old pool.
+  // One instanced draw instead of up to 220 independent meshes.
+  contactShadowBatch=new THREE.InstancedMesh(geo,material,CONTACT_SHADOW_CAP);
+  contactShadowBatch.count=0;
+  contactShadowBatch.frustumCulled=false;
+  contactShadowBatch.renderOrder=1;
+  contactShadowBatch.castShadow=false;contactShadowBatch.receiveShadow=false;
+  contactShadowBatch.userData.contactShadow=true;
+  contactShadowBatch.raycast=function(){};
+  contactShadowGroup.add(contactShadowBatch);
 })();
 function bmSyncContactShadows(){
   var n=0;
@@ -5814,21 +5658,21 @@ function bmSyncContactShadows(){
     var item=bmItems[i];
     if(item.hidden||CONTACT_SHADOW_SKIP[item.kind]||bmIsFloorKind(item.kind))
       continue;
-    var m=contactShadowPool[n++];
-    m.visible=true;
-    /* y just above floor tiles/rugs (top ≈0.05) so the blob is never
-       buried, still under every furniture base */
-    m.position.set(item.x,bmGroundY(item.x,item.z)+0.06,item.z);
-    m.rotation.z=item.rot*Math.PI/180; /* plane rotX=-90: local x -> item local +x */
-    m.scale.set(item.w*1.12+0.18,item.d*1.12+0.18,1);
+    contactShadowPose.position.set(item.x,bmGroundY(item.x,item.z)+0.06,item.z);
+    contactShadowPose.rotation.set(-Math.PI/2,0,(item.rot||0)*Math.PI/180);
+    contactShadowPose.scale.set(item.w*1.12+0.18,item.d*1.12+0.18,1);
+    contactShadowPose.updateMatrix();
+    contactShadowBatch.setMatrixAt(n++,contactShadowPose.matrix);
   }
-  for(var j=n;j<CONTACT_SHADOW_CAP;j++)contactShadowPool[j].visible=false;
+  contactShadowBatch.count=n;
+  contactShadowBatch.visible=n>0;
+  contactShadowBatch.instanceMatrix.needsUpdate=true;
   contactShadowGroup.userData.active=n;
 }
 window.__officeContactShadowDebug=function(){
-  return{cap:CONTACT_SHADOW_CAP,opacity:CONTACT_SHADOW_OPACITY,
+  return{cap:CONTACT_SHADOW_CAP,opacity:contactShadowBatch.material.opacity,
     active:contactShadowGroup.userData.active||0,
-    pool:contactShadowPool.length};
+    pool:CONTACT_SHADOW_CAP,drawCalls:contactShadowBatch.count>0?1:0};
 };
 /* Desk-nook InstancedMesh batches: one draw call per prop kind
    (per variant), however many are placed. Geometry/material are
@@ -5965,6 +5809,7 @@ function bmApplyToScene(){
   library.refresh(bmItems);
   doorSyncFromLayout();
   bmSyncContactShadows();
+  finishes.sync(bmItems);
   bmSyncHitPlanes();bmSyncSelection();bmSyncGridMode();
   if(typeof refreshZoneRoomButtons==='function')refreshZoneRoomButtons();
   if(typeof charLayoutChangedSoon==='function')charLayoutChangedSoon();
@@ -7284,7 +7129,9 @@ function bmFloorOK(item){
     return floors.some(function(f){return bmPointInRect(p[0],p[1],f,0.02);});
   });
 }
+var bmToastEl=null,bmToastT=0;
 function bmToast(msg){
+  if(!bmToastEl)bmToastEl=document.getElementById('bmToast');
   if(!bmToastEl){bmToastEl=document.createElement('div');bmToastEl.id='bmToast';
     bmToastEl.setAttribute('role','status');
     bmToastEl.setAttribute('aria-live','polite');
@@ -7365,6 +7212,10 @@ function bmColliders(){
     add('receptionCounter',3,7.55,3.5,0.9,0);
     add('taskBoardWall',-12.84,-5.2,0.3,5.55,0);
   }
+  // Runtime-only reserved chair movement corridor. Keep the saved chair
+  // collider as a conservative parking/exit reservation; no build edits.
+  if(typeof staffDockReservations!=='undefined'&&!bmOpen)
+    for(const r of Object.values(staffDockReservations))list.push(r.dock.sweep);
   return list;
 }
 function bmPointInRect(px,pz,c,pad){
@@ -7516,7 +7367,7 @@ function charSpawnRescue(a){
   }
   return false; /* nowhere open within 16m: leave, never teleport blind */
 }
-function charLegPath(from,to,blockedBase,bounds,routeSeed){
+function charLegPath(from,to,blockedBase,bounds,routeSeed,strict=false){
   var cols=bounds.cols,rows=bounds.rows;
   function cellOf(pt){
     return{x:Math.max(0,Math.min(cols-1,Math.floor((pt[0]-bounds.minX)/BM_CELL))),
@@ -7526,7 +7377,7 @@ function charLegPath(from,to,blockedBase,bounds,routeSeed){
     return[bounds.minX+(cx+0.5)*BM_CELL,bounds.minZ+(cz+0.5)*BM_CELL];
   }
   var blocked=new Uint8Array(blockedBase);
-  [from,to].forEach(function(pt){
+  if(!strict)[from,to].forEach(function(pt){
     var c0=cellOf(pt);
     for(var cz=Math.max(0,c0.z-2);cz<=Math.min(rows-1,c0.z+2);cz++)
       for(var cx=Math.max(0,c0.x-2);cx<=Math.min(cols-1,c0.x+2);cx++){
@@ -7535,6 +7386,7 @@ function charLegPath(from,to,blockedBase,bounds,routeSeed){
       }
   });
   var start=cellOf(from),goal=cellOf(to);
+  if(strict&&(blocked[start.z*cols+start.x]||blocked[goal.z*cols+goal.x]))return null;
   blocked[start.z*cols+start.x]=0;blocked[goal.z*cols+goal.x]=0;
   var came={},gs={},fs={},inOpen={};
   var heap=[];
@@ -8569,6 +8421,7 @@ window.addEventListener('blur',function(){bmKeysDown={};});
 
 /* --- save / revert / reset / enter / exit --- */
 function bmSave(closeAfter){
+  if(!officeLayoutReady){bmToast('場景未成功載入，暫停儲存以保護原有場景');return Promise.resolve(false);}
   if(bmDrag)bmEndDrag();
   var btn=bmHud.querySelector('#bmSave');
   /* disabled covers taps; this covers the Enter-key path too */
@@ -8642,9 +8495,12 @@ function bmResetDefaults(btn){
     return;
   }
   clearTimeout(bmResetTimer);bmResetArmed=false;btn.textContent='還原預設';
-  bmPushHistory();
-  bmItems=bmDefaults();bmSelectedId=null;bmMarkDirty();
-  bmApplyToScene();bmRenderSel();bmSave(false);
+  // Reset means switch to the saved empty preset, never overwrite V2.
+  var empty=officeScenes.find(function(s){return s.preset&&s.name==='空場景'&&s.itemCount===0;});
+  if(!officeLayoutReady||!empty||!window.__officeSceneApply){bmToast('未能連線或搵唔到空場景');return;}
+  window.__officeSceneApply(empty.id).then(function(payload){
+    officeScenesSync(payload,true);bmToast('已切換空場景，原有場景保留');
+  }).catch(function(err){bmToast('切換失敗：'+err.message);});
 }
 bmHud.querySelector('#bmReset').addEventListener('click',function(){
   bmResetDefaults(this);
@@ -8660,12 +8516,12 @@ function bmDeleteAllItems(btn){
   }
   clearTimeout(bmDelAllTimer);bmDelAllArmed=false;btn.textContent='刪全部';
   bmPushHistory();
-  /* delete all: added pieces go, built-ins hide (還原預設 brings them back) */
+  /* delete all: added pieces go, built-ins hide; named scenes remain until explicitly saved */
   bmItems=bmItems.filter(function(i){return !!i.exist;});
   bmItems.forEach(function(i){i.hidden=true;});
   bmSelectedId=null;bmMarkDirty();
   bmApplyToScene();bmRenderSel();
-  bmUpdateSaveLine('已刪全部 · 撳「套用場景」存入 server，「還原預設」可以救返');
+  bmUpdateSaveLine('已刪全部 · 未儲存，撳「取消改動」可以還原');
 }
 bmHud.querySelector('#bmDeleteAll').addEventListener('click',function(){
   bmDeleteAllItems(this);
@@ -8771,6 +8627,7 @@ function bmSetTopDown(on){
   }
 }
 function bmSetOpen(open){
+  if(open&&!officeLayoutReady){bmToast('未連到場景資料，暫停建造');return;}
   if(open)fiCloseCard();
   bmOpen=open;
   instanceFloors.rebuild(bmItems,bmAddedGroups,batchingEnabled&&!open);
@@ -8844,7 +8701,7 @@ if(bmDesktopMq){
 var officeScenes=[],officeActiveSceneId=null,officeAppliedKey='';
 function officeSceneName(){
   var s=officeScenes.find(function(x){return x.id===officeActiveSceneId;});
-  return s?s.name:'自訂場景';
+  return officeLayoutReady?(s?s.name:'自訂場景'):officeLayoutMessage;
 }
 function bmEmptyItems(){
   var items=bmDefaults();
@@ -8863,13 +8720,12 @@ function officeScenesSync(payload,applyItems){
     ?(payload.activeSceneId+'|'+payload.hasLayout+'|'
       +JSON.stringify(payload.items||[])):'';
   if(applyItems&&applyKey===officeAppliedKey&&!bmDirty){
-    bmUpdateSaveLine();renderScenePanel();return;
+    officeLayoutReady=true;bmUpdateSaveLine();renderScenePanel();return;
   }
   if(applyItems){
-    officeAppliedKey=applyKey;
     bmClearHistory(); /* server scene applied: old undo steps no longer apply */
     if(!payload.hasLayout){
-      bmItems=bmDefaults(); /* built-in office defaults */
+      bmItems=bmEmptyItems(); /* no saved layout: empty, never the obsolete office */
     }else if(!payload.items||!payload.items.length){
       bmItems=bmEmptyItems(); /* the empty scene */
     }else{
@@ -8893,19 +8749,28 @@ function officeScenesSync(payload,applyItems){
     bmDirty=false;
     bmSavedSnapshot=JSON.stringify(bmItems);
     bmApplyToScene();bmRenderSel();
+    officeAppliedKey=applyKey;
     if(typeof charLayoutChanged==='function')charLayoutChanged(true);
   }
+  if(applyItems)officeLayoutReady=true;
   bmUpdateSaveLine();
   renderScenePanel();
 }
 /* saved layout from the server (React fetches getLayout on open;
    realtime pushes re-apply it when Leo switches scene) */
+window.__officeLayoutStatus=function(ok,message){
+  officeLayoutReady=!!ok;
+  officeLayoutMessage=ok?'':(message||'場景未能載入，請重新連線');
+  bmUpdateSaveLine();renderScenePanel();
+};
 window.__officeApplyLayout=function(payload){
+  if(!payload||!Array.isArray(payload.items)||!Array.isArray(payload.scenes)||typeof payload.hasLayout!=='boolean'||(!payload.hasLayout&&payload.activeSceneId!=null))throw Error('場景資料無效，原有擺位保留');
   if(bmDirty){ /* never overwrite an edit in progress */
     if(payload){officeScenes=payload.scenes||officeScenes;renderScenePanel();}
-    return;
+    return true;
   }
   officeScenesSync(payload,true);
+  return true;
 };
 var scenePanel=document.createElement('div');
 scenePanel.id='scenePanel';
@@ -8946,14 +8811,14 @@ function renderScenePanel(){
     var nm=document.createElement('b');nm.textContent=s.name;
     var meta=document.createElement('small');
     meta.textContent=(s.preset?'預設 · ':'')
-      +(s.itemCount===null?'辦公室佈局':(s.itemCount===0?'空地':s.itemCount+' 件嘢'))
+      +(s.itemCount===null?'舊場景／資料未能讀取':(s.itemCount===0?'空地':s.itemCount+' 件嘢'))
       +(s.id===officeActiveSceneId?' · 用緊':'');
     info.appendChild(nm);info.appendChild(meta);
     li.appendChild(info);
     var apply=document.createElement('button');
     apply.type='button';
     apply.textContent=s.id===officeActiveSceneId?'用緊':'切換';
-    apply.disabled=s.id===officeActiveSceneId;
+    apply.disabled=!officeLayoutReady||s.id===officeActiveSceneId;
     apply.setAttribute('aria-label','切換去場景：'+s.name);
     apply.addEventListener('click',function(){
       if(!window.__officeSceneApply){sceneMsg('切換唔到');return;}
@@ -8970,7 +8835,7 @@ function renderScenePanel(){
     li.appendChild(apply);
     if(!s.preset){
       var del=document.createElement('button');
-      del.type='button';del.className='sceneDel';del.textContent='刪除';
+      del.type='button';del.className='sceneDel';del.textContent='刪除';del.disabled=!officeLayoutReady;
       del.setAttribute('aria-label','刪除場景：'+s.name);
       var armed=false,armT=null;
       del.addEventListener('click',function(){
@@ -9062,7 +8927,7 @@ scenePanel.querySelector('#sceneSaveForm').addEventListener('submit',function(e)
   var input=scenePanel.querySelector('#sceneNameInput');
   var name=input.value.trim();
   if(!name){sceneMsg('寫場景名');input.focus();return;}
-  if(!window.__officeSceneSave){sceneMsg('儲存唔到');return;}
+  if(!officeLayoutReady||!window.__officeSceneSave){sceneMsg('場景未成功載入，暫停儲存');return;}
   var btn=scenePanel.querySelector('#sceneSaveBtn');
   btn.disabled=true;sceneMsg('儲存緊…');
   window.__officeSceneSave(name,bmClone(bmSavePayload())).then(function(payload){
@@ -9093,7 +8958,7 @@ renderScenePanel();
 window.__officeRoot=function(){return office;};
 window.__officeCam=function(){return{camera:camera,controls:controls};};
 window.__officeBuildState=function(){
-  return{open:bmOpen,selectedId:bmSelectedId,dirty:bmDirty,
+  return{open:bmOpen,selectedId:bmSelectedId,dirty:bmDirty,layoutReady:officeLayoutReady,activeSceneId:officeActiveSceneId,
     desktop:bmIsDesktop(),catOpen:bmCatOpen,selCollapsed:bmSelCollapsed,
     sheet:bmSheetState,planRotated:bmPlanRotated,
     planBounds:bmPlanBounds(),
@@ -9808,7 +9673,7 @@ function vivyPoseAngles(input){
 /* Convert Vivy's loaded mesh to a SkinnedMesh in place. Weight
    computation is chunked with main-thread yields so the 36,972
    vertices never block loading/frames in one slice. */
-async function rigVivySkeleton(model){
+async function rigVivySkeleton(model,look){
   var mesh=null;
   model.traverse(function(n){if(!mesh&&(n.isMesh||n.isSkinnedMesh))mesh=n;});
   if(!mesh)throw new Error('Vivy GLB 入面搵唔到 mesh');
@@ -9819,7 +9684,8 @@ async function rigVivySkeleton(model){
   var bb=geometry.boundingBox;
   var bounds={minX:bb.min.x,maxX:bb.max.x,minY:bb.min.y,maxY:bb.max.y,
     minZ:bb.min.z,maxZ:bb.max.z};
-  var joints=vivyJointPositions(bounds);
+  var joints=fitVivyJoints(vivyJointPositions(bounds),bounds,look);
+  var names=Object.fromEntries(VIVY_BONE_DEFS.map((d,i)=>[d.name,i]));
   var pos=geometry.attributes.position;
   var count=pos.count;
   var skinIndex=new Uint16Array(count*4);
@@ -9832,6 +9698,7 @@ async function rigVivySkeleton(model){
     for(var i=start;i<end;i++){
       var pairs=vivySkinWeightsFast(skinCtx,
         pos.getX(i),pos.getY(i),pos.getZ(i));
+      pairs=refineVivyWeights(pairs,bounds,pos.getX(i),pos.getY(i),pos.getZ(i),names);
       var sum=0;
       for(var k=0;k<pairs.length;k++){
         skinIndex[i*4+k]=pairs[k][0];
@@ -9848,6 +9715,7 @@ async function rigVivySkeleton(model){
         +Math.round(end/count*100)+'%');
     if(end<count)await yieldMainThread();
   }
+  harmonizeVivyProportions(geometry,joints,bounds);
   geometry.setAttribute('skinIndex',
     new THREE.Uint16BufferAttribute(skinIndex,4));
   geometry.setAttribute('skinWeight',
@@ -9887,7 +9755,7 @@ function installCharacterGlb(who,gltf,look=who){
   if(!gltf||!gltf.scene)throw new Error('GLB 入面冇場景');
   return ensureBaseMaps(THREE,gltf,look).then(()=>prepareCharacterTextures(gltf.scene,who)).then(async function(texInfo){
     var rig=null;
-    if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene);
+    if(look==='vivy'||look==='vivy1')rig=await rigVivySkeleton(gltf.scene,look);
     installCharacterGlbReady(who,gltf,texInfo,rig,look);
   });
 }
@@ -9900,7 +9768,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   if(!universal.valid)console.warn('[office rig]',look,universal.reason,universal.missing||[]);
   var wrapper=new THREE.Group();wrapper.add(model);
   wrapper.updateMatrixWorld(true);
-  var bbox=new THREE.Box3().setFromObject(wrapper);
+  var bbox=new THREE.Box3().setFromObject(wrapper,true);
   var size=new THREE.Vector3();bbox.getSize(size);
   if(!isFinite(size.y)||size.y<0.01||size.y>200)
     throw new Error('量唔到模型高度（'+size.y+'）');
@@ -9908,7 +9776,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   model.position.x+=-centre.x;
   model.position.y+=-bbox.min.y;
   model.position.z+=-centre.z;
-  wrapper.scale.setScalar(1.75/size.y); /* normal human height: 1.75m */
+  wrapper.scale.setScalar((rig?1.60:1.75)/size.y); /* Vivy petite stature, staff 1.68m, other hero heights unchanged. */
   model.traverse(function(n){
     if(n.isMesh||n.isSkinnedMesh){
       n.receiveShadow=false;n.frustumCulled=false;n.castShadow=true;
@@ -9946,14 +9814,14 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   if(universal.valid&&(rig||actions.desk)){
     var rootY=0;
     if(rig){
-      var sit=vivyPoseAngles({sitting:true,sitBlend:1,seatPose:'desk',atDesk:true,seatLift:0,t:0});
+      var sit=vivySeatPose(THREE,rig.stats.joints,{sitting:true,sitBlend:1,seatPose:'desk',atDesk:true,seatLift:0,t:0},vivyPoseAngles({t:0}).angles);
       rootY=sit.rootY;
       Object.entries(sit.angles).forEach(([n,v])=>universal.bones[n]?.rotation.set(...v));
     }else{
       actions.desk.reset().play();
       mixer.setTime(Math.min(.8,actions.desk.getClip().duration*.5));
     }
-    try{seatContact=measureSeatContact(THREE,wrapper,universal,rootY);}
+    try{seatContact=rig?vivyPelvisContact(THREE,wrapper,rig):measureSeatContact(THREE,wrapper,universal,rootY);}
     catch(e){console.warn('[office rig] seat sample failed',e);}
     if(mixer)mixer.stopAllAction();
     savedBones.forEach(([b,p,q,sc])=>{b.position.copy(p);b.quaternion.copy(q);b.scale.copy(sc);});
@@ -9985,7 +9853,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   state.bones=rig?universal.bones:null;
   state.humanoid=universal;
   state.seatContact=seatContact||CHAR_SEAT_CALIBRATION[look==='vivy1'?'vivy':look]||null;
-  state.seatContactSource=seatContact?'mesh':'fallback';
+  state.seatContactSource=seatContact?(seatContact.source||'mesh'):'fallback';
   state.rigStats={...(rig?.stats||{}),boneCount:universal.count,skinJointCount:universal.skinJointCount||0,
     valid:universal.valid,added:universal.added||[],reason:universal.reason||null,seatContact:state.seatContact,seatContactSource:state.seatContactSource};
   if(rig){state.upperArmR=rig.bones.upperArm_R;
@@ -10382,8 +10250,18 @@ function retryCharacterGlbs(){
 if(glbRetryBtn)glbRetryBtn.addEventListener('click',retryCharacterGlbs);
 var charErrorRetry=document.getElementById('charErrorRetry');
 if(charErrorRetry)charErrorRetry.addEventListener('click',retryCharacterGlbs);
+const wardrobeBuffers=new Map();
 async function readLook(id){
   if(['ceo','coo','vivy'].includes(id))return decodeEmbeddedGlb(id);
+  // Cache only the alternate Vivy look when it is actually requested.
+  if(id==='vivy1'){
+    if(!wardrobeBuffers.has(id)){
+      const task=api.getOfficeLook({id}).then(payload=>decodeEmbeddedGlbBytes(id,payload,[payload.chunk],true))
+        .catch(e=>{wardrobeBuffers.delete(id);throw e;});
+      wardrobeBuffers.set(id,task);
+    }
+    return wardrobeBuffers.get(id);
+  }
   const payload=await api.getOfficeLook({id});
   return decodeEmbeddedGlbBytes(id,payload,[payload.chunk],true);
 }
@@ -10563,13 +10441,16 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
     updateVivyGlb._quat=new THREE.Quaternion();
   }
   var a=actor;
-  var pose=vivyPoseAngles({
+  var input={
     moving:!!a.moving,sitting:(a.sitBlend||0)>0.03,atDesk:!!a.atDesk,
     sitBlend:a.sitBlend||0,seatPose:a.seatPose||null,
     seatLift:liveSeatLift(state,a),phase:a.phase||0,t:t,reduced:reduced,
     deskActivity:a.deskActivity||'burst',
     waving:performance.now()<until,
-    doorReach:a.doorReach||0});
+    doorReach:a.doorReach||0};
+  var pose=input.sitting&&state.rigStats?.joints
+    ?vivySeatPose(THREE,state.rigStats.joints,input,vivyPoseAngles({t:t,reduced:reduced}).angles)
+    :vivyPoseAngles(input);
   var k=Math.min(1,dt*(a.moving?14:8));
   /* Slerp quaternions, never lerp Euler components: sit poses use
      large foreArm y rotations, and component-wise lerp between
@@ -10620,6 +10501,7 @@ function visibleItem(id){
    future-team seats are public like every other seat. Owner
    identity in seats.ts is only a destination preference. */
 var seatLocks={}; /* seat key -> who (this page's simulation) */
+var staffDockReservations=Object.create(null); /* temporary, never serialized */
 /* Owner/neighbour resolution scans the layout; cache it briefly so
    planning three characters never rescans 787 pieces per pool. */
 var seatMetaCache={at:0,owners:{},neighbours:{}};
@@ -10673,7 +10555,7 @@ function seatNeighbour(item,kinds){
   seatMetaCache.neighbours[cacheKey]=best;
   return best;
 }
-function spotForItem(item,who,slot){
+function spotForItem(item,who,slot,calibration=rigStateOf(who).seatContact){
   slot=slot||0;
   var th=(item.rot||0)*Math.PI/180;
   var ux=Math.cos(th),uz=-Math.sin(th);   /* local +x in world */
@@ -10702,7 +10584,7 @@ function spotForItem(item,who,slot){
     if(flipped)faceYaw=th;
     var lx=seatSlotX(item,slot)*(flipped?-1:1);
     var anchorZ=(item.kind==='bed'||item.kind==='smallbed'
-      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind,rigStateOf(who).seatContact))*(flipped?-1:1);
+      ?item.d/2-0.4:spec.anchorZ-seatForwardFor(who,item.kind,calibration))*(flipped?-1:1);
     pt=local(lx,anchorZ);sitting=true;seatTop=spec.seatTop;seatAnchor=spec.seatAnchor;
     /* approach/exit behind the chair as rendered, opposite the
        served desk/table: local -z when flipped (desk on +z),
@@ -10713,7 +10595,7 @@ function spotForItem(item,who,slot){
     var approachSign=serveT&&Math.abs(serveT.dot)>0.45
       ?(serveT.dot>0?-1:1):-1;
     approach=local(lx,approachSign*(item.d/2+spec.approachGap));
-    var nearDesk=seatNeighbour(item,['desk','workstation']);
+    var nearDesk=seatNeighbour(item,['desk','workstation','pc_desk']);
     var nearTable=seatNeighbour(item,['table']);
     pose=seatPoseFor(item,{isMain:isMain,nearDesk:!!nearDesk,
       nearTable:!!nearTable});
@@ -10736,7 +10618,7 @@ function spotForItem(item,who,slot){
      the root so the holder-local lift lands the butt on the
      world seatTop. seatAnchor stays as spec data. */
   var seatLift=seatTop===null?null
-    :seatLiftFor(who,seatTop,actorOf(who)?.g.scale.y||1,rigStateOf(who).seatContact);
+    :seatLiftFor(who,seatTop,actorOf(who)?.g.scale.y||1,calibration);
   return{x:pt[0],z:pt[1],sitting:sitting,atDesk:atDesk,faceYaw:faceYaw,
     approach:approach,seatTop:seatTop,seatLift:seatLift,seatAnchor:seatAnchor,seatPose:pose,flipped:flipped,
     owner:owner,isMain:isMain,slot:slot,
@@ -12063,6 +11945,143 @@ function updateRoutine(dt,t){
    speech (dialogue only via the say API) */
 var ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
 guestLayer(THREE,scene,bmGroundY);
+let staffColliderCache={at:-Infinity,rows:[]};
+function staffCurrentColliders(){
+  if(performance.now()-staffColliderCache.at>350)staffColliderCache={at:performance.now(),rows:bmColliders()};
+  return staffColliderCache.rows;
+}
+function staffFree(x,z,colliders){
+  colliders??=staffCurrentColliders();
+  return Math.abs(x)<=40&&Math.abs(z)<=40&&z>=islandZmin(x)+0.9
+    &&!colliders.some(c=>bmPointInRect(x,z,c,CHAR_R));
+}
+function staffRoute(from,to){
+  const colliders=bmColliders();
+  if(!staffFree(...from,colliders)||!staffFree(...to,colliders))return null;
+  const clear=(a,b)=>{
+    const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.10));
+    for(let i=1;i<=n;i++)if(!staffFree(a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n,colliders))return false;
+    return true;
+  };
+  if(clear(from,to))return [to];
+  const bounds=charGridBounds(colliders,from,to),blocked=charBlockedGrid(colliders,bounds);
+  // Exact chair approaches often lie in a grid cell whose centre is
+  // inside the chair. Connect to a clear adjacent cell, do not
+  // unconditionally unblock the endpoint neighbourhood.
+  function connect(p){
+    const cx=Math.floor((p[0]-bounds.minX)/BM_CELL),cz=Math.floor((p[1]-bounds.minZ)/BM_CELL),out=[];
+    for(let z=Math.max(0,cz-2);z<=Math.min(bounds.rows-1,cz+2);z++)
+      for(let x=Math.max(0,cx-2);x<=Math.min(bounds.cols-1,cx+2);x++){
+        if(blocked[z*bounds.cols+x])continue;
+        const q=[bounds.minX+(x+.5)*BM_CELL,bounds.minZ+(z+.5)*BM_CELL];
+        if(clear(p,q))out.push(q);
+      }
+    return out.sort((a,b)=>Math.hypot(a[0]-p[0],a[1]-p[1])-Math.hypot(b[0]-p[0],b[1]-p[1]))[0];
+  }
+  const start=connect(from),end=connect(to);if(!start||!end)return null;
+  const path=charLegPath(start,end,blocked,bounds,0,true);
+  if(!path)return null;
+  const result=[];let p=from;
+  for(const q of [...path,to]){
+    if(Math.hypot(q[0]-p[0],q[1]-p[1])<.001)continue;
+    if(!clear(p,q))return null;
+    result.push(q);p=q;
+  }
+  return result.length?result:[to];
+}
+// Shared seat geometry and reservation table; NPCs never invent a
+// virtual chair at a desk. Cache only geometry, check occupancy at planning.
+let staffDestinationCache={at:-Infinity,rows:[]};
+function staffSeatAvailable(id,goal){
+  if(!goal.seat)return true;
+  const key='staff:'+id,item=visibleItem(goal.seat.itemId),desk=goal.deskId?visibleItem(goal.deskId):null;
+  return !!item&&staffSeatSignature(item,desk)===goal.signature&&canSitOn(key,item,bmItems)
+    &&(!desk||canSitOn(key,desk,bmItems))&&(!seatLocks[goal.seat.key]||seatLocks[goal.seat.key]===key)
+    &&(!desk||!staffDeskKinds.has(desk.kind)||!seatLocks[seatKeyOf(desk,0)]||seatLocks[seatKeyOf(desk,0)]===key)
+    &&(!goal.dock||dockSweepClear(goal.dock,staffCurrentColliders()));
+}
+function staffReserveSeat(id,goal){
+  staffColliderCache.at=-Infinity;
+  if(!staffSeatAvailable(id,goal)||!reserveSeat('staff:'+id,goal.seat))return false;
+  if(goal.dock){
+    const key='staff:'+id,deskKey=goal.deskId+':0';
+    if(!reserveSeat(key,{sitting:true,key:deskKey})){releaseSeatKey(key,goal.seat.key);return false;}
+    staffDockReservations[id]={dock:goal.dock,goal};
+    staffColliderCache.at=-Infinity;
+  }
+  return true;
+}
+function staffDockVisual(id,goal,amount){
+  const r=staffDockReservations[id],item=visibleItem(goal?.seat?.itemId);
+  if(!r||!item||!goal.dock||r.goal!==goal)return;
+  const grp=bmItemGroup(item);if(!grp)return;
+  // Apply relative to current saved item, never assign item.x/item.z.
+  grp.position.x=item.x+goal.dock.dx*amount;
+  grp.position.z=item.z+goal.dock.dz*amount;
+}
+function staffReleaseSeat(id,goal){
+  const r=staffDockReservations[id];
+  if(r&&r.goal===goal){
+    staffDockVisual(id,goal,0);
+    releaseSeatKey('staff:'+id,goal.deskId+':0');
+    delete staffDockReservations[id];staffColliderCache.at=-Infinity;
+  }
+  releaseSeatKey('staff:'+id,goal?.seat?.key);
+}
+function staffDestinations(from){
+  const now=performance.now();
+  if(now-staffDestinationCache.at>1800){
+    const rows=[],colliders=bmColliders();
+    const pantry=new Set(['coffee_machine','water_dispenser','snack_rack','fridge','counter']);
+    for(const item of bmItems){
+      if(item.hidden)continue;
+      if(staffSeatKinds.has(item.kind)){
+        const serve=seatServeTarget(item,bmItems),desk=serve?.item||null;
+        const work=!!desk&&staffDeskKinds.has(desk.kind)&&Math.abs(serve.dot)>.45&&['chair','cat_chair','armchair'].includes(item.kind);
+        for(let slot=0;slot<seatSlotCount(item);slot++){
+          const spot=spotForItem(item,'staff',slot,{buttY:.58,forward:.06});
+          // Need an open approach/exit. Never pathfind into a solid chair.
+          if(!spot.approach||!staffFree(...spot.approach,colliders))continue;
+          const keyboard=work?keyboardAt(desk,spot):null;
+          const dock=work?workstationDock(item,desk,spot,colliders):null;
+          rows.push({x:spot.approach[0],z:spot.approach[1],kind:work?'work':'rest',faceYaw:spot.faceYaw,
+            seat:spot,deskId:desk?.id||null,keyboard,dock,signature:staffSeatSignature(item,desk)});
+        }
+        continue;
+      }
+      if(!pantry.has(item.kind))continue;
+      const t=(item.rot||0)*Math.PI/180,cs=Math.cos(t),sn=Math.sin(t);
+      for(const [lx,lz] of [[0,item.d/2+.66],[0,-item.d/2-.66],[item.w/2+.66,0],[-item.w/2-.66,0]]){
+        const x=item.x+lx*cs+lz*sn,z=item.z-lx*sn+lz*cs;
+        if(staffFree(x,z,colliders))rows.push({x,z,kind:'pantry',faceYaw:Math.atan2(item.x-x,item.z-z)});
+      }
+    }
+    staffDestinationCache={at:now,rows};
+  }
+  const fallback=[];
+  for(let i=0;i<8;i++){
+    const a=i*Math.PI/4,x=from[0]+3*Math.cos(a),z=from[1]+3*Math.sin(a);
+    fallback.push({x,z,kind:'roam',faceYaw:a});
+  }
+  return staffDestinationCache.rows.concat(fallback);
+}
+const staff=staffLayer(THREE,scene,api,{
+  ground:bmGroundY,point:bmFloorPoint,valid:staffFree,route:staffRoute,
+  candidates:staffDestinations,camera,
+  seatAvailable:staffSeatAvailable,
+  seatReserve:staffReserveSeat,seatRelease:staffReleaseSeat,seatDockVisual:staffDockVisual,
+  reduced:()=>reduced,
+  spawn:(x,z)=>{
+    const cols=bmColliders();
+    if(staffFree(x,z,cols))return [x,z];
+    for(let r=.5;r<=16;r+=.5)for(let i=0;i<24;i++){
+      const xx=x+r*Math.cos(i*Math.PI/12),zz=z+r*Math.sin(i*Math.PI/12);
+      if(staffFree(xx,zz,cols))return [xx,zz];
+    }
+    return [x,z];
+  },
+  notify:bmToast,decode:decodeEmbeddedGlbBytes,canShow:()=>!bmOpen
+});
 const placeGuest=dashboard(api,controls,()=>{
   for(const [key,bar] of [['ceo',ceoQuota],['coo',leoQuota],['vivy',vivyQuota]]){
     bar.userData.refreshColor();
@@ -12070,17 +12089,39 @@ const placeGuest=dashboard(api,controls,()=>{
     if(val!=null)el(key+'QuotaVal').style.color=selectedColor(val);
   }
 },bmFloorPoint,{
+  staffSection:staff.section,
   setVariant:v=>library.setVariant(v,bmItems),
+  visualMode:()=>visualQuality.mode(),
+  setVisualMode:v=>visualQuality.setMode(v),
+  previewQuality:()=>{
+    const room=bmItems.find(i=>!i.hidden&&i.kind==='room'&&/CEO/i.test(i.label||''));
+    if(room){flyToRoom(room.id);return true;}
+    const desk=bmItems.find(i=>!i.hidden&&/CEO/i.test(i.label||'')&&['desk','workstation','pc_desk'].includes(i.kind));
+    if(!desk)return false;
+    stopFollow();
+    const toP=new THREE.Vector3(desk.x+3.8,7,desk.z+8);
+    const toT=new THREE.Vector3(desk.x,1,desk.z+1.5);
+    if(reduced){camAnim=null;camera.position.copy(toP);controls.target.copy(toT);controls.update();}
+    else camAnim={t:0,fromP:camera.position.clone(),fromT:controls.target.clone(),toP,toT};
+    return true;
+  },
   variant:()=>library.variant,
   setBatching:on=>{
     batchingEnabled=on;
     try{localStorage.setItem('office.batchFloors',on?'on':'off')}catch{}
     instanceFloors.rebuild(bmItems,bmAddedGroups,on&&!bmOpen);
   },
-  stats:()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
+  stats:()=>({batchingEnabled,...staff.stats(),...instanceFloors.stats(),...library.stats(),
     propBatches:propBatchStats.batches,propInstances:propBatchStats.instances,
-    calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep})
+    calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null,qualityStep,
+    ...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),
+    geometries:renderer.info?.memory?.geometries??null,textures:renderer.info?.memory?.textures??null,
+    contactDrawCalls:contactShadowBatch.count?1:0})
 });
+window.__officeQualityDebug=()=>({...visualQuality.stats(),...finishes.stats(),...frameMonitor.stats(),qualityStep,
+  calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
+  textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,
+  contactDrawCalls:contactShadowBatch.count?1:0});
 window.__officeAssetDebug=()=>({batchingEnabled,...instanceFloors.stats(),...library.stats(),
   calls:renderer.info?.render?.calls??null,triangles:renderer.info?.render?.triangles??null});
 var downPos=null,downTime=0;
@@ -12096,6 +12137,7 @@ renderer.domElement.addEventListener('pointerup',function(e){
   if(dx*dx+dy*dy>121||performance.now()-downTime>600){
     fiCloseCard();return; /* was a camera drag: never a furniture tap */
   }
+  if(staff.place(e)){fiCloseCard();return;}
   var quotaWho=null,quotaDist=Infinity;
   ['ceo','coo','vivy'].forEach(function(who){
     var q=hudDebugState[who];
@@ -12243,6 +12285,7 @@ function adaptRenderQuality(costMs){
    (ratio 1.25, never the old 0.75). */
 if(isSoftwareRenderer()){
   qualityPinned=true;
+  visualQuality.refreshDevice();
   applyQualityStep(QUALITY_RATIO_CAPS.length-1);
 }
 /* three version-drift guard (Leo local 2026-12-31): newer three
@@ -12311,7 +12354,11 @@ function animate(now){
     }
     updateStatusDots();
     updateSky(dt,t);
+    const profile=visualQuality.apply(qualityStep,camera.position.distanceTo(controls.target),controls.target,bmOpen||bmTopDown);
+    visualQuality.styleSky(skyDayF,wxState.cloud,hemi,fill,sun,skyElevNow);
+    finishes.update(profile,scene.background,hemi,sun,skyDayF,!!bmDrag);
     updateGlb(dt,t);
+    staff.tick(dt,profile);
     updateCeoGlb(dt,t);
     updateVivyGlb(dt,t);
     updateEmojiBubbles();
@@ -12330,7 +12377,7 @@ function animate(now){
       b.g.rotation.z=Math.sin(t*1.1+b.phase)*0.045*amp;
     });
     if(shoreFoam){
-      shoreFoam.material.opacity=0.5+0.26*Math.sin(t*1.3)*amp;
+      shoreFoam.material.opacity=0.53+0.12*Math.sin(t*1.3)*amp;
     }
     updateSeaWaves(t,amp);
     foamList.forEach(function(f){
@@ -12381,7 +12428,9 @@ function animate(now){
       firstFrameDrawn=true;
       if(window.__officeLoader)window.__officeLoader.mark('scene');
     }
-    adaptRenderQuality(performance.now()-frameStart);
+    const frameCost=performance.now()-frameStart;
+    frameMonitor.sample(frameCost);
+    adaptRenderQuality(frameCost);
   }catch(e){showErr(e.message||String(e));}
 }
 animate(); /* first frame synchronously, then rAF loop */
@@ -12394,6 +12443,7 @@ animate(); /* first frame synchronously, then rAF loop */
    and nothing flies away from it on load. Tapping 高速ババア still
    opens her preview. */
 
+window.addEventListener('resize',visualQuality.refreshDevice);
 window.addEventListener('resize',layoutScene);
 window.addEventListener('orientationchange',function(){
   layoutScene();

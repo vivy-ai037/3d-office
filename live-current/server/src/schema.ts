@@ -170,3 +170,14 @@ export const visitors = sqliteTable("office_visitors", {
   seen: integer("seen").notNull(),
 });
 
+// Persistent shared staff, deliberately independent of furniture layouts.
+export const officeStaff = sqliteTable("office_staff", {
+  id:text("id").primaryKey(),
+  name:text("name").notNull(),
+  department:text("department").notNull(),
+  model:text("model",{enum:["female","male"]}).notNull(),
+  mode:text("mode",{enum:["npc","bot","player"]}).notNull(),
+  x:real("x").notNull(),
+  z:real("z").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+});

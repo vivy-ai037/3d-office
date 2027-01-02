@@ -140,7 +140,8 @@ declare global {
     __officePush?: (payload: PushPayload) => void;
     __officePresence?: (role: string) => void;
     __officeRefresh?: () => void;
-    __officeApplyLayout?: (payload: LayoutPayload) => void;
+    __officeApplyLayout?: (payload: LayoutPayload) => boolean;
+    __officeLayoutStatus?: (ok: boolean, message?: string) => void;
     __officeLayoutSave?: (items: LayoutItem[]) => Promise<LayoutPayload>;
     __officeSceneSave?: (name: string, items: LayoutItem[]) => Promise<LayoutPayload>;
     __officeSceneApply?: (id: number) => Promise<LayoutPayload>;
@@ -210,6 +211,23 @@ export function App() {
   const roleRef = useRef("訪客");
   const latestStateRef = useRef<unknown>(null);
   const latestLayoutRef = useRef<LayoutPayload | null>(null);
+  const layoutHealthyRef = useRef(false);
+  const layoutFailureText = '未能連到場景資料，已暫停建造及儲存以保護原有場景。正在重試…';
+  function reportLayoutStatus(ok: boolean) {
+    layoutHealthyRef.current = ok;
+    window.__officeLayoutStatus?.(ok, ok ? undefined : layoutFailureText);
+    const box = document.getElementById('err');
+    if (box && !ok) { box.textContent = layoutFailureText; box.style.display = 'block'; }
+    else if (box?.textContent === layoutFailureText) { box.textContent = ''; box.style.display = 'none'; }
+  }
+  function applyVerifiedLayout(payload: LayoutPayload) {
+    if (!window.__officeApplyLayout) return;
+    try { window.__officeApplyLayout(payload); reportLayoutStatus(true); window.__officeLoader?.mark('layout'); }
+    catch (err) { console.error('[office layout] apply failed', err); reportLayoutStatus(false); }
+  }
+  function requireLayout() {
+    if (!layoutHealthyRef.current) throw new Error('場景未成功載入，暫停修改');
+  }
   const pushTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   const state = useQuery({
@@ -224,21 +242,16 @@ export function App() {
     queryKey: ["office-layout"],
     queryFn: () => api.getLayout({}),
     staleTime: Infinity,
+    refetchInterval: query => query.state.status === 'error' || !layoutHealthyRef.current ? 5000 : false,
   });
 
   useEffect(() => {
+    if (layout.isError) { reportLayoutStatus(false); return; }
     if (layout.data) {
       latestLayoutRef.current = layout.data;
-      if (window.__officeApplyLayout) {
-        window.__officeApplyLayout(layout.data);
-      }
-      // Loading screen (synced from the local package) hides once the
-      // scene has drawn and the saved layout is in.
-      window.__officeLoader?.mark("layout");
-    } else if (layout.isError) {
-      window.__officeLoader?.mark("layout");
+      applyVerifiedLayout(layout.data);
     }
-  }, [layout.data, layout.isError]);
+  }, [layout.data, layout.isError, layout.dataUpdatedAt]);
 
   const heartbeat = useMutation({
     mutationFn: (role: string) =>
@@ -284,6 +297,7 @@ export function App() {
         }
         if (kind === "state" || kind === "init" || kind === "sync") {
           void queryClient.invalidateQueries({ queryKey: ["office-state"] });
+          if (kind === 'init' || kind === 'sync') void queryClient.invalidateQueries({queryKey:['office-layout']});
         } else if (kind === "layout") {
           void queryClient.invalidateQueries({ queryKey: ["office-layout"] });
         }
@@ -359,8 +373,8 @@ export function App() {
       setTimeout(() => {
         if (state.hidden) return;
         if (state.scene) {
-          // Scene is drawn and interactive; only the layout fetch
-          // stalled. Open with what's on screen.
+          // Only the empty/last known scene may appear during an outage.
+          reportLayoutStatus(false);
           loader.hide();
           return;
         }
@@ -376,21 +390,25 @@ export function App() {
       void queryClient.invalidateQueries({ queryKey: ["office-state"] });
     };
     window.__officeLayoutSave = async (items: LayoutItem[]) => {
+      requireLayout();
       const res = await api.saveLayout({ items });
       latestLayoutRef.current = res;
       return res;
     };
     window.__officeSceneSave = async (name: string, items: LayoutItem[]) => {
+      requireLayout();
       const res = await api.saveScene({ name, items });
       latestLayoutRef.current = res;
       return res;
     };
     window.__officeSceneApply = async (id: number) => {
+      requireLayout();
       const res = await api.applyScene({ id });
       latestLayoutRef.current = res;
       return res;
     };
     window.__officeSceneDelete = async (id: number) => {
+      requireLayout();
       const res = await api.deleteScene({ id });
       latestLayoutRef.current = res;
       return res;
@@ -478,8 +496,7 @@ export function App() {
       window.__officeApply(latestStateRef.current, "server", true);
     }
     if (latestLayoutRef.current && window.__officeApplyLayout) {
-      window.__officeApplyLayout(latestLayoutRef.current);
-      window.__officeLoader?.mark("layout");
+      applyVerifiedLayout(latestLayoutRef.current);
     }
     heartbeatRef.current(roleRef.current);
     const beat = setInterval(() => heartbeatRef.current(roleRef.current), 8000);

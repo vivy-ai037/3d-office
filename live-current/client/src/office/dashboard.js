@@ -10,6 +10,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
   panel.setAttribute('aria-label','辦公室選單')
   const tabs=document.createElement('nav')
   tabs.id='officeTabs'
+  if(performanceOptions?.staffSection)panel.append(performanceOptions.staffSection)
   const sections=[...panel.querySelectorAll(':scope > section')]
   const extras=document.createElement('section')
   extras.innerHTML=`
@@ -21,6 +22,13 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <h2>鏡頭</h2><label>旋轉速度 <input id="orbitSpeed" type="range" min="25" max="105" value="62"></label>
     <p>單指或滑鼠左鍵拖曳旋轉，雙指平移、捏合縮放。建造時拖地板或未選物件轉視角，點選家具後再拖可搬動，地板可用方向鍵或 Alt 拖動，俯視圖拖動平移。</p>
     <h2>模型及效能</h2>
+    <label>畫面質素 <select id="visualQuality" aria-label="畫面質素">
+      <option value="auto">自動</option><option value="refined">精緻</option>
+      <option value="balanced">均衡</option><option value="efficient">流暢</option>
+      <option value="classic">原有畫質</option>
+    </select></label>
+    <button id="visualPreview" type="button">預覽 CEO 辦公區</button>
+    <p id="visualNote" role="status">只影響你嘅畫面，唔改場景。</p>
     <label>家具模型版本 <select id="assetVariant" aria-label="家具模型版本">
       <option value="standard">標準版</option>
       <option value="lite">輕量版</option></select></label>
@@ -28,6 +36,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     <label><input id="floorBatch" type="checkbox" checked> 合併地板渲染（遊覽模式）</label>
     <button id="assetStats" type="button">查看渲染統計</button>
     <p id="assetNote" role="status">GLB 家具常駐載入，唔使開關。</p>
+    <output id="perfMonitor" hidden aria-label="即時渲染統計"></output>
     <h2>辦公室配色</h2>
     <div id="swatches"></div>
     <button id="publishColors">套用至全辦公室</button> <button id="resetColors">預覽預設</button>
@@ -40,7 +49,7 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
     for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===name))
     panel.scrollTop=0
   }
-  for(const label of ['任務','狀態','指令','模型','設定','資料']){
+  for(const label of ['任務','狀態','指令','模型',...(performanceOptions?.staffSection?['員工']:[]),'設定','資料']){
     const b=document.createElement('button')
     b.textContent=label;b.onclick=()=>select(label);tabs.append(b)
   }
@@ -67,10 +76,52 @@ export function dashboard(api,controls,redraw,groundPoint,performanceOptions){
         finally{variantSel.disabled=false}
       }
     }
-    get('assetStats').onclick=()=>{
+    const quality=get('visualQuality'),qualityNote=get('visualNote')
+    const tierName={refined:'精緻',balanced:'均衡',efficient:'流暢',classic:'原有畫質'}
+    let lastQuality=''
+    function describeQuality(){
       const s=performanceOptions.stats()
-      note.textContent='地板：'+s.sourceMeshes+' 個 mesh → '+s.instanceDraws+' 批次；擺設：'+(s.propInstances??0)+' 件 / '+(s.propBatches??0)+' 批次（'+(s.variant==='lite'?'輕量版':'標準版')+'）；已載入 '+s.cached+' 款；畫面 draw calls '+(s.calls??'未有')+'；畫質級別 '+s.qualityStep
+      const next=quality.value+'/'+s.effectiveTier
+      if(lastQuality===next)return
+      lastQuality=next
+      const label=tierName[s.effectiveTier]||'調整中'
+      qualityNote.textContent=quality.value==='auto'?'自動調節中 · 目前用緊'+label+'。只影響呢部裝置。':
+        quality.value===s.effectiveTier?'目前用緊'+label+'。只影響呢部裝置。':'因應效能，暫時用緊'+label+'。'
     }
+    if(performanceOptions.setVisualMode){
+      quality.value=performanceOptions.visualMode()
+      quality.onchange=()=>{
+        performanceOptions.setVisualMode(quality.value)
+        lastQuality=''
+        requestAnimationFrame(()=>requestAnimationFrame(describeQuality))
+      }
+      get('visualPreview').onclick=()=>{
+        const found=performanceOptions.previewQuality?.()
+        if(!found){qualityNote.textContent='現有場景搵唔到 CEO 房或工位。';return}
+        quality.value='refined';performanceOptions.setVisualMode('refined')
+        qualityNote.textContent='精緻畫質預覽中'
+        panel.classList.remove('open')
+      }
+    }
+    const statsButton=get('assetStats'),monitor=get('perfMonitor')
+    let showStats=false
+    function refreshStats(){
+      if(!showStats||!panel.classList.contains('open')||extras.hidden)return
+      const s=performanceOptions.stats()
+      const fmt=v=>Number.isFinite(v)?v.toLocaleString():'—'
+      monitor.textContent=(tierName[s.effectiveTier]||'')+' · FPS '+fmt(s.fps)+' · CPU 幀耗時 '+fmt(s.cpuMs)+' ms · Draw Calls '+fmt(s.calls)+' · 三角面 '+fmt(s.triangles)+' · 貼圖 '+fmt(s.textures)+' · 幾何 '+fmt(s.geometries)+' · 陰影 '+fmt(s.shadowSize)+' px · 接觸陰影 '+fmt(s.contactDrawCalls)+' 批次 · 自適應級別 '+fmt(s.qualityStep)+' · 員工 '+fmt(s.visibleStaff)+'/'+fmt(s.staff)+' · 遠距模型 '+fmt(s.liteStaff)+' · 員工三角面 '+fmt(s.staffTriangles)
+    }
+    statsButton.onclick=()=>{
+      showStats=!showStats;monitor.hidden=!showStats
+      statsButton.textContent=showStats?'隱藏即時渲染統計':'查看渲染統計'
+      statsButton.setAttribute('aria-pressed',String(showStats))
+      refreshStats()
+    }
+    setInterval(()=>{
+      if(!panel.classList.contains('open')||extras.hidden)return
+      if(performanceOptions.setVisualMode)describeQuality()
+      refreshStats()
+    },1000)
   }
   const speed=get('orbitSpeed')
   try{speed.value=localStorage.getItem('office.orbit')||'62'}catch{}

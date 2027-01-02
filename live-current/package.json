@@ -41,7 +41,7 @@
     "db:import": "bun local/cli.ts import",
     "db:import:force": "bun local/cli.ts import --force",
     "db:export": "bun local/cli.ts export",
-    "check:local": "node scripts/check-local-package.mjs && node scripts/check-catalog-style-cards.mjs"
+    "check:local": "node scripts/check-local-package.mjs && node scripts/check-catalog-style-cards.mjs && node scripts/check-office-staff.mjs && node scripts/check-staff-placement.mjs && node scripts/check-staff-routine.mjs && node scripts/check-vivy-seat-pose.mjs && node scripts/check-staff-seating.mjs && node scripts/check-staff-seat-navigation.mjs"
   },
   "type": "module"
 }

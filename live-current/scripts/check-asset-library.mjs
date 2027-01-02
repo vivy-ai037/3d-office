@@ -48,9 +48,9 @@ assert.equal(batch.stats().sourceMeshes,0)
 assert(items.every(i=>groups[i.id].group.children[0].visible))
 let requests=0
 class Loader{async parseAsync(){const scene=new T.Group();const mesh=new T.Mesh(new T.BoxGeometry(.5,.5,.5),mat);mesh.position.y=.25;scene.add(mesh);return {scene,animations:[]}}}
-const cat={...C[0],bytes:3,sha256:createHash('sha256').update(new Uint8Array([1,2,3])).digest('hex')}
+const cat={...C.find(a=>a.id==='office-chair-teal'),bytes:3,sha256:createHash('sha256').update(new Uint8Array([1,2,3])).digest('hex')}
 const library=assetLibrary({...T,GLTFLoader:Loader},{listOfficeAssets:async()=>({assets:[cat]}),getOfficeAsset:async()=>{requests++;return {bytes:3,chunk:'fixture'}}},async()=>new Uint8Array([1,2,3]).buffer,()=>{})
-const chair={kind:'sofa',w:2.5,d:1,label:'梳化',hidden:false}
+const chair={kind:'chair',w:1,d:1,label:'辦公椅',hidden:false}
 assert.equal(library.model(chair),null)
 library.refresh([chair,chair]) // always:true — no toggle to enable
 for(let attempt=0;attempt<300&&!library.stats().cached;attempt++)await new Promise(r=>setTimeout(r,10))

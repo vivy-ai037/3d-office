@@ -17,6 +17,16 @@ export function wardrobe(urls){
   function bind(load,refresh){
     const role=get('rigTarget'),look=get('lookId'),modelName=get('lookName'),actorName=get('actorName')
     const note=get('lookNote')
+    const quick=document.createElement('div');quick.style.cssText='display:flex;flex-wrap:wrap;gap:7px;margin:8px 0';
+    const heading=document.createElement('strong');heading.textContent='Vivy 快速換造型';heading.style.flexBasis='100%';quick.append(heading);
+    const quickButtons=new Map();
+    for(const id of ['vivy','vivy1']){
+      const b=document.createElement('button');b.type='button';b.textContent=id==='vivy'?'Vivy 原裝':'Vivy 1';
+      b.style.cssText='flex:1;min-height:42px;border-radius:10px;padding:6px;background:#e4eadc;color:#31574b';
+      b.onclick=()=>{role.value='vivy';redraw();look.value=id;modelName.value=labels[id];apply(false);};
+      quickButtons.set(id,b);quick.append(b);
+    }
+    note.before(quick);
     function redraw(){
       const who=role.value
       look.replaceChildren()
@@ -28,6 +38,7 @@ export function wardrobe(urls){
       look.value=chosen[who]
       modelName.value=labels[look.value]
       actorName.value=actors[who]
+      for(const [id,b] of quickButtons){b.setAttribute('aria-pressed',String(chosen.vivy===id));b.style.outline=chosen.vivy===id?'2px solid #559c76':'none';}
     }
     role.onchange=redraw
     look.onchange=()=>{modelName.value=labels[look.value]}
@@ -35,7 +46,7 @@ export function wardrobe(urls){
       const who=role.value,id=reset?who:look.value
       const name=reset?profiles[who]:clean(actorName.value,profiles[who])
       const label=reset?names[id]:clean(modelName.value,names[id])
-      load(who,id,()=>{
+      return load(who,id,()=>{
         chosen[who]=id;actors[who]=name;labels[id]=label
         refresh()
         if(role.value===who)redraw()

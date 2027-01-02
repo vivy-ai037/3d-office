@@ -729,13 +729,11 @@ async function ensureScenes(ctx: Ctx) {
       updatedAt: now,
     })
     .returning();
-  await db.insert(schema.scenes).values({
-    name: "辦公室",
-    data: officeData,
-    isPreset: 1,
-    sort: 1,
-    createdAt: now,
-    updatedAt: now,
+  // New spaces only get an empty preset. Preserve pre-existing saved
+  // data as a named backup instead of generating the obsolete office.
+  if (officeData) await db.insert(schema.scenes).values({
+    name: '舊場景備份', data: officeData, isPreset: 0,
+    sort: 1, createdAt: now, updatedAt: now,
   });
   if (layoutRow) {
     await db
@@ -760,10 +758,12 @@ async function readLayout(ctx: Ctx): Promise<LayoutResponse> {
     .select()
     .from(schema.scenes)
     .orderBy(asc(schema.scenes.sort), asc(schema.scenes.id));
-  const items = row ? parseLayoutData(row.data) : null;
+  const legacyEmpty = row?.data === 'null' || row?.data == null;
+  const items = legacyEmpty ? [] : parseLayoutData(row?.data ?? null);
+  if (items === null) throw new Error('已儲存場景資料未能驗證，原始資料保留，暫停套用。');
   return {
-    items: items ?? [],
-    hasLayout: items !== null,
+    items,
+    hasLayout: true,
     updatedAt: row ? row.updatedAt.toISOString() : null,
     activeSceneId: row?.activeSceneId ?? null,
     scenes: sceneRows.map((s) => {
@@ -1481,7 +1481,7 @@ export const Actions = {
     request: z.object({ items: layoutItemsSchema }),
     response: layoutResponseSchema,
     async handler(ctx, args): Promise<LayoutResponse> {
-      await ensureScenes(ctx);
+      await readLayout(ctx); // reject writes when stored active data cannot be parsed
       const baseline = await storedActiveItems(ctx);
       const items = stripMergedHiddenDefaults(args.items, baseline);
       assertBuildRules(items, baseline);
@@ -1518,7 +1518,7 @@ export const Actions = {
     }),
     response: layoutResponseSchema,
     async handler(ctx, args): Promise<LayoutResponse> {
-      await ensureScenes(ctx);
+      await readLayout(ctx); // reject writes when stored active data cannot be parsed
       const baseline = await storedActiveItems(ctx);
       const items = stripMergedHiddenDefaults(args.items, baseline);
       assertBuildRules(items, baseline);
@@ -1554,7 +1554,9 @@ export const Actions = {
       // A scene saved before the build-rules enforcement may hold
       // API-only diagonal walls/glass/floors; it stays preserved in
       // the list but cannot be applied back over the fixed office.
-      const sceneItems = parseLayoutData(scene.data) ?? [];
+      const legacyEmpty = scene.data == null || scene.data === 'null';
+      const sceneItems = legacyEmpty ? [] : parseLayoutData(scene.data);
+      if (sceneItems === null) throw new Error('場景資料無效，未有更改目前場景。');
       const diagonal = sceneItems.filter(
         (i) =>
           !i.hidden &&
@@ -1568,7 +1570,7 @@ export const Actions = {
       }
       // Never lose an unnamed custom layout to a scene switch.
       await preserveCustomLayout(ctx, "自訂場景備份");
-      await writeActiveLayout(ctx, scene.data ?? "null", scene.id);
+      await writeActiveLayout(ctx, legacyEmpty ? '[]' : scene.data!, scene.id);
       return readLayout(ctx);
     },
   }),

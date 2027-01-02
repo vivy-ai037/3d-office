@@ -1,4 +1,25 @@
 import { toiletAssets, toiletPayload } from './toiletAsset.js';
+import { stage4Assets } from './stage4FurnitureData.js';
+import { stage4bAssets } from './stage4bFurnitureData.js';
+import { stage4cAssets } from './stage4cFurnitureData.js';
+const bundledAssets=[...toiletAssets,...stage4Assets,...stage4bAssets,...stage4cAssets];
+const bundledIds=new Set(bundledAssets.map(a=>a.id));
+function bundledPayload(asset){
+  if(asset.kind==='toilet')return toiletPayload(asset);
+  if(asset.kind==='bookshelf')return import('../../../server/src/assets/furniture/coastal-bookshelf-v1.ts').then(m=>m.payload);
+  if(asset.kind==='flowerbed')return import('../../../server/src/assets/furniture/coastal-flowerbed-v1.ts').then(m=>m.payload);
+  if(asset.kind==='desk')return import('../../../server/src/assets/furniture/coastal-executive-desk-v1.ts').then(m=>m.payload);
+  if(asset.kind==='table')return import('../../../server/src/assets/furniture/coastal-meeting-table-v1.ts').then(m=>m.payload);
+  if(asset.kind==='sofa')return import('../../../server/src/assets/furniture/coastal-lounge-sofa-v1.ts').then(m=>m.payload);
+  if(asset.kind==='counter')return import('../../../server/src/assets/furniture/coastal-pantry-counter-v1.ts').then(m=>m.payload);
+  if(asset.kind==='coffee_machine')return import('../../../server/src/assets/furniture/coastal-coffee-station-v1.ts').then(m=>m.payload);
+  if(asset.kind==='microwave')return import('../../../server/src/assets/furniture/coastal-microwave-station-v1.ts').then(m=>m.payload);
+  if(asset.kind==='fridge')return import('../../../server/src/assets/furniture/coastal-retro-fridge-v1.ts').then(m=>m.payload);
+  if(asset.kind==='water_dispenser')return import('../../../server/src/assets/furniture/coastal-water-station-v1.ts').then(m=>m.payload);
+  if(asset.kind==='armchair')return import('../../../server/src/assets/furniture/coastal-lounge-armchair-v1.ts').then(m=>m.payload);
+  if(asset.kind==='snack_rack')return import('../../../server/src/assets/furniture/coastal-snack-rack-v1.ts').then(m=>m.payload);
+  return Promise.reject(new Error('Unknown bundled furniture'));
+}
 import { CREAM_KIND_CONTEXT, creamRemapLinearRgb, creamRemapRgb }
   from './creamStyle.js';
 
@@ -26,7 +47,7 @@ export function assetFits(asset,item,variant){
     (!asset.variant || !variant || asset.variant===variant)
 }
 export function assetLibrary(T,api,decode,onChange){
-  let generation=0, catalogue=[...toiletAssets], revision=0, catalogueRequest=null, catalogueReady=false
+  let generation=0, catalogue=[...bundledAssets], revision=0, catalogueRequest=null, catalogueReady=false
   let variant='standard'
   try{variant=localStorage.getItem('office.assetVariant')==='lite'?'lite':'standard'}catch{}
   const cache=new Map(),pending=new Map(),failed=new Set()
@@ -36,8 +57,8 @@ export function assetLibrary(T,api,decode,onChange){
     const task=(async()=>{
       // Local builds lazy-load the exact authored bytes. Muse hosts that
       // cannot fetch a split chunk retain the existing Actions transport.
-      const payload=asset.kind==='toilet'
-        ? await toiletPayload(asset).catch(()=>api.getOfficeAsset({id:asset.id}))
+      const payload=bundledIds.has(asset.id)
+        ? await bundledPayload(asset).catch(()=>api.getOfficeAsset({id:asset.id}))
         : await api.getOfficeAsset({id:asset.id})
       const buffer=await decode(asset.id,payload,[payload.chunk],true)
       if(buffer.byteLength!==asset.bytes)throw Error('模型長度不符')
@@ -73,11 +94,14 @@ export function assetLibrary(T,api,decode,onChange){
       // character GLBs never pass through here. Context by kind:
       // teal/black chairs -> cream fabric, toilet-sign icons keep
       // their hue, screens keep saturated blue, plants -> sage.
-      const creamContext=CREAM_KIND_CONTEXT[asset.kind]||'furniture'
+      const baseCreamContext=CREAM_KIND_CONTEXT[asset.kind]||'furniture'
       const seenGeo=new Set(),seenMat=new Set()
       g.scene.traverse(n=>{
         if(!n.isMesh)return
         n.castShadow=true;n.receiveShadow=true
+        // The new desk's display is the only screen-colour exception;
+        // wood and painted surfaces still use the normal desk palette.
+        const creamContext=((asset.id==='coastal-executive-desk-v1'||asset.id==='coastal-microwave-station-v1')&&n.material?.name==='CoastalDisplay')?'screen':baseCreamContext
         const geo=n.geometry
         if(geo&&!seenGeo.has(geo)){
           seenGeo.add(geo)
@@ -158,9 +182,9 @@ export function assetLibrary(T,api,decode,onChange){
   async function ensureCatalogue(){
     if(catalogueReady)return
     if(!catalogueRequest)catalogueRequest=api.listOfficeAssets({}).then(r=>{
-      catalogue=[...r.assets.filter(a=>a.kind!=='toilet'),...toiletAssets]
+      catalogue=[...r.assets.filter(a=>!bundledAssets.some(b=>b.kind===a.kind)),...bundledAssets]
       catalogueReady=true
-    }).catch(e=>console.warn('[office assets] catalogue unavailable; bundled toilet remains available',e))
+    }).catch(e=>console.warn('[office assets] catalogue unavailable; bundled furniture remains available',e))
       .finally(()=>{catalogueRequest=null})
     await catalogueRequest
   }
@@ -216,7 +240,7 @@ export function assetLibrary(T,api,decode,onChange){
     refresh(items){
       const start=async()=>{
         // Start the bundled toilet immediately, even if the backend is stale/offline.
-        schedule(toiletAssets)
+        schedule(bundledAssets)
         await ensureCatalogue()
         schedule(catalogue)
       }

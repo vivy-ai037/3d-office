@@ -40,7 +40,7 @@ export function floorBatches(T,office,isFloor){
           key=['merged',...cell,n.userData.officeFloorBatch,
             n.receiveShadow].join('|')
         }else if(n.userData?.floorStyleTile){
-          key=['floorStyle',...cell,n.userData.floorUvKey,
+          key=[n.userData.structureGlb?'structure':'floorStyle',...cell,n.userData.floorUvKey,
             n.receiveShadow].join('|')
         }else{
           if(n.geometry.type!=='BoxGeometry'||!p||
@@ -55,7 +55,7 @@ export function floorBatches(T,office,isFloor){
     }
     for(const [key,list] of bins){
       if(list.length<2)continue
-      const merged=key.startsWith('merged|')
+      const merged=key.startsWith('merged|')||key.startsWith('structure|')
       const batch=new T.InstancedMesh(
         merged?list[0].geometry:unit,list[0].material,list.length)
       batch.receiveShadow=list[0].receiveShadow
