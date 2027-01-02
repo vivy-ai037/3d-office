@@ -1,11 +1,12 @@
 // Pre-skinned Vivy trial with bounded secondary bone animation.
 // Uses the same named joint topology and seat IK as dynamic office employees.
 import {createStaffSeatPose} from './staffSeatPose.js';
+import {createVivySurface} from './vivySurface.js';
 import {createVivySecondary} from './vivySecondary.js';
 export const TRIAL_LOOKS=Object.freeze(['vivyNew','vivyNewLite']);
 export function isVivyTrial(id){return TRIAL_LOOKS.includes(id);}
 export function trialLookAllowed(role,id){return !isVivyTrial(id)||role==='vivy';}
-export function createVivyTrial(T,model,rig){
+export function createVivyTrial(T,model,rig,options={}){
   if(!rig.valid||rig.skinJointCount!==32)throw Error('新 Vivy 骨架唔完整');
   const root=new T.Group();root.add(model);
   const solver=createStaffSeatPose(T,model,rig),bones=rig.bones,rest=solver.rest;
@@ -38,6 +39,8 @@ export function createVivyTrial(T,model,rig){
     }
   }
   const footPoint=new T.Vector3();
+  const surface=createVivySurface(T,model,root,rig,options);
+  let waveBlend=0,reachBlend=0;
   // Solver measures relative to root, independent of the world actor's yaw.
   function seat(seatTop,deskTarget,work){
     const key=JSON.stringify([seatTop,deskTarget?.x,deskTarget?.y,deskTarget?.z,work]);
@@ -53,10 +56,11 @@ export function createVivyTrial(T,model,rig){
     const desired=input.moving?1:0;
     gait=snap?desired:gait+(desired-gait)*(1-Math.exp(-Math.min(.1,Math.max(0,dt))*10));
     const step=Math.sin(phase)*amp*gait,cycle=Math.cos(phase)*amp*gait;
+    const heelLift=Math.pow(Math.max(0,Math.sin(phase*2)),2)*gait*amp;
     const sb=Math.max(0,Math.min(1,input.sitBlend||0));
     const sitting=sb>.001;
     const sol=sitting?seat(input.seatTop??.54,input.deskTarget,!!input.atDesk):solution;
-    const breath=Math.sin(t*1.65)*amp,look=Math.sin(t*.52)*amp;
+    const breath=(Math.sin(t*1.65)+.18*Math.sin(t*3.3+.4))*amp,look=Math.sin(t*.52)*amp;
     const angles={spine:[-.008*breath,.012*step,-.018*cycle],chest:[.017*breath+.035*gait,step*.065,.018*cycle],
       neck:[-.012*breath,look*.025,0],head:[.015*Math.sin(t*.8)*amp,look*.075,-.012*cycle],hips:[.012*cycle,-step*.055,.026*cycle]};
     for(const [side,s] of [['L',1],['R',-1]]){
@@ -64,21 +68,25 @@ export function createVivyTrial(T,model,rig){
       angles['upperArm_'+side]=[.0,0,-s*1.36];
       angles['foreArm_'+side]=[0,-s*.06,-s*.11];
       const swing=Math.max(0,s*step),heel=Math.max(0,-s*cycle);
-      angles['thigh_'+side]=[-s*step*.40,0,s*.008*gait];
-      angles['shin_'+side]=[.075*gait+.42*swing,0,0];
-      angles['foot_'+side]=[-.10*s*step+.085*heel-.12*swing,0,0];
+      angles['thigh_'+side]=[-s*step*.40+.025*heelLift,0,s*.008*gait];
+      angles['shin_'+side]=[.055*gait+.52*swing+.06*heelLift,0,0];
+      angles['foot_'+side]=[-.14*s*step+.11*heel-.15*swing,0,0];
       angles['hand_'+side]=[.025*s*cycle,0,-s*(.035+.04*gait)];
       angles['fingers_'+side]=[.045+.025*breath,0,0];
       angles['fingers2_'+side]=[.035,0,0];
     }
-    const wave=!sitting&&input.waving?1:0;
+    const wTarget=!sitting&&input.waving?1:0;
+    waveBlend=snap?wTarget:waveBlend+(wTarget-waveBlend)*(1-Math.exp(-Math.max(0,Math.min(.1,dt))*7));
+    const wave=waveBlend;
     if(wave){
-      angles.upperArm_R=[-.18,0,-.35];
-      angles.foreArm_R=[0,.10,-.85+Math.sin(t*7)*.20*amp];
-      angles.hand_R=[.12,.06,.12*Math.sin(t*7+.6)*amp];
-      angles.head=[-.025,.10,.04];
+      angles.upperArm_R=[-.18*wave,.06*wave,1.36-1.71*wave];
+      angles.foreArm_R=[-.08*wave,.06+.04*wave,.11+wave*(-.96+Math.sin(t*7)*.20*amp)];
+      angles.hand_R=[.12*wave,.06*wave,.12*Math.sin(t*7+.6)*amp*wave];
+      angles.head=[-.025*wave,.10*wave,.04*wave];
     }
-    const reach=sitting?0:Math.max(0,Math.min(1,input.doorReach||0));
+    const rTarget=sitting?0:Math.max(0,Math.min(1,input.doorReach||0));
+    reachBlend=snap?rTarget:reachBlend+(rTarget-reachBlend)*(1-Math.exp(-Math.max(0,Math.min(.1,dt))*12));
+    const reach=reachBlend;
     if(reach){
       angles.upperArm_R=[-.85*reach,0,1.36-.12*reach];
       angles.foreArm_R=[-.28*reach,-.06,.11];
@@ -93,8 +101,13 @@ export function createVivyTrial(T,model,rig){
         if(n!=='upperArm_R'||(!wave&&!reach))goal.premultiply(temp.setFromAxisAngle(xAxis,s*step*.24));
       }
       if(sitting&&sol.pose[n])goal.slerp(sol.pose[n],sb);
-      if(sitting&&sol.typing&&sb>.97&&n.startsWith('fingers_'))
-        goal.multiply(temp.setFromAxisAngle(xAxis,.035*Math.sin(t*9+(n.endsWith('_L')?0:1))*amp));
+      if(sitting&&sol.typing&&sb>.97){
+        const side=n.endsWith('_L')?1:-1,activity=input.deskActivity||'burst';
+        const typing=activity==='burst'?1:activity==='mouse'?(side===-1?.30:.08):activity==='think'?.02:.35;
+        const pulse=Math.pow(Math.max(0,Math.sin(t*11+side*1.4)+.32*Math.sin(t*19+side)),2)*typing*amp;
+        if(n.startsWith('fingers_')||n.startsWith('fingers2_'))goal.multiply(temp.setFromAxisAngle(xAxis,.027*pulse));
+        if(n.startsWith('hand_'))goal.multiply(temp.setFromAxisAngle(xAxis,.012*pulse));
+      }
       if(snap)bones[n].quaternion.copy(goal);else bones[n].quaternion.slerp(goal,Math.min(1,dt*12));
     }
     secondary.tick(input,dt);
@@ -104,8 +117,10 @@ export function createVivyTrial(T,model,rig){
       for(const m of markers){footPoint.copy(m.p);m.bone.localToWorld(footPoint);root.worldToLocal(footPoint);lowest=Math.min(lowest,footPoint.y);}
       groundY=Math.max(-.055,Math.min(.09,-lowest))*Math.min(1,gait*4);
     }
-    return {rootY:sitting?sol.lift*sb:groundY,typing:sitting&&sol.typing&&sb>.97};
+    const rootY=sitting?sol.lift*sb:groundY;
+    surface.tick(input,dt,rootY,snap);
+    return {rootY,typing:sitting&&sol.typing&&sb>.97};
   }
   tick({},0,true);
-  return {root,tick,secondary,footMarkers:markers.length,seatContact:{buttY:calibration.contact.buttY,forward:.06,source:'trial-mesh',samples:calibration.contact.samples}};
+  return {root,tick,secondary,surface,dispose:()=>surface.dispose(),footMarkers:markers.length,seatContact:{buttY:calibration.contact.buttY,forward:.06,source:'trial-mesh',samples:calibration.contact.samples}};
 }

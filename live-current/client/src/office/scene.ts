@@ -3194,7 +3194,7 @@ window.__officeEmojiState=function(){
    the same channel); getState carries the latest line and each page
    shows a new id exactly once. */
 var bubble=document.getElementById('bubble'),bubbleText=document.getElementById('bubbleText');
-var bubbleUntil=0,bubbleAnchor=ceoRoot,greetHoldUntil=0;
+var bubbleUntil=0,bubbleStart=0,bubbleAnchor=ceoRoot,greetHoldUntil=0;
 function say(text,anchor,ms,hold){
   bubbleText.textContent=text;
   var who=document.getElementById('bubbleWho');
@@ -3203,7 +3203,7 @@ function say(text,anchor,ms,hold){
     :(anchor===cooRoot?'#5da8d8':'#79c25f');
   bubbleAnchor=anchor||cat;
   bubble.classList.add('show');
-  bubbleUntil=performance.now()+(ms||3400);
+  bubbleStart=performance.now();bubbleUntil=bubbleStart+(ms||3400);
   if(hold)greetHoldUntil=bubbleUntil; /* routine lines wait until a clicked greeting is read */
 }
 var lastSpeechId=0;
@@ -9822,7 +9822,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
   var savedBones=Object.values(universal.bones).filter(Boolean).map(b=>[b,b.position.clone(),b.quaternion.clone(),b.scale.clone()]);
   var trial=null;
   if(isVivyTrial(look)){
-    trial=createVivyTrial(THREE,wrapper,universal);
+    trial=createVivyTrial(THREE,wrapper,universal,{lite:look==='vivyNewLite'});
     wrapper=trial.root;
   }
   var seatContact=trial?.seatContact||null;
@@ -9843,6 +9843,7 @@ function installCharacterGlbReady(who,gltf,texInfo,rig,look){
     wrapper.updateMatrixWorld(true);
   }
   if(state.mixer)state.mixer.stopAllAction();
+  state.trial?.dispose();
   if(state.model){
     const old=new Set();
     state.model.traverse(n=>{
@@ -10347,7 +10348,7 @@ window.__officeCharDebug=function(){
         if(!m||mats.indexOf(m)>=0)return;mats.push(m);
       });
     });
-    return{loaded:true,rig:state.rigStats||null,trial:!!state.trial,typing:!!state.trialTyping,texInfo:state.texInfo||null,
+    return{loaded:true,rig:state.rigStats||null,trial:!!state.trial,typing:!!state.trialTyping,face:state.trial?{...state.trial.surface.face.state,vertices:state.trial.surface.faceVertices}:null,cloth:state.trial?.surface.cloth.counts||null,texInfo:state.texInfo||null,
       materials:mats.map(function(m){
       return{name:m.name||'',type:m.type,
         map:!!m.map,
@@ -10472,7 +10473,10 @@ function updateVivyGlb(dt,t,state,holder,actor,until){
       state.trialTarget={spot,scale,work:a.atDesk,target,until:now+500};
     }
     const pose=state.trial.tick({t,phase:a.phase,moving:a.moving,reduced,sitBlend:a.sitBlend,atDesk:a.atDesk,position:{x:a.g.position.x,z:a.g.position.z,yaw:a.g.rotation.y},
-      seatTop:(spot?.seatTop??.54)/scale,deskTarget:state.trialTarget.target,waving:now<until,doorReach:a.doorReach},dt);
+      seatTop:(spot?.seatTop??.54)/scale,deskTarget:state.trialTarget.target,waving:now<until,doorReach:a.doorReach,deskActivity:a.deskActivity,
+      speaking:bubbleAnchor===vivyRoot&&now<bubbleUntil,speechText:bubbleText.textContent,
+      speechProgress:Math.max(0,Math.min(1,(now-bubbleStart)/Math.max(1,bubbleUntil-bubbleStart))),
+      detailLevel:qualityStep>=2?.35:qualityStep===1?.7:1,lightLevel:Math.max(.18,Math.min(1,sun.intensity/2.2))},dt);
     holder.position.y+=(pose.rootY-holder.position.y)*Math.min(1,dt*12);
     holder.rotation.set(0,0,0);state.trialTyping=pose.typing;return;
   }

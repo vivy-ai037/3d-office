@@ -5,6 +5,8 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {bindHumanoidRig} from '../client/src/office/humanoidRig.js';
 import {createVivyTrial,trialLookAllowed} from '../client/src/office/vivyTrial.js';
+import {patchVivyVertex,patchVivyFragment} from '../client/src/office/vivySurface.js';
+import {projectCapsule} from '../client/src/office/vivyCloth.js';
 import {wardrobe} from '../client/src/office/wardrobe.js';
 import {vivyNew} from '../server/src/assets/vivy-trial-standard.ts';
 import {vivyNewLite} from '../server/src/assets/vivy-trial-lite.ts';
@@ -20,7 +22,7 @@ for(const [variant,payload] of [['standard',vivyNew],['lite',vivyNewLite]]){
  const box=new T.Box3().setFromObject(wrapper,true),size=box.getSize(new T.Vector3()),centre=box.getCenter(new T.Vector3());
  model.position.set(-centre.x,-box.min.y,-centre.z);wrapper.scale.setScalar(1.68/size.y);
  assert(rig.valid&&rig.skinJointCount===32);
- const trial=createVivyTrial(T,wrapper,rig),holder=new T.Group();holder.add(trial.root);holder.rotation.y=.7;
+ const trial=createVivyTrial(T,wrapper,rig,{lite:variant==='lite'}),holder=new T.Group();holder.add(trial.root);holder.rotation.y=.7;
  const pos=n=>trial.root.worldToLocal(rig.bones[n].getWorldPosition(new T.Vector3()));
  function pose(input){
   const result=trial.tick(input,.1,true);holder.position.y=result.rootY;holder.updateMatrixWorld(true);
@@ -28,6 +30,37 @@ for(const [variant,payload] of [['standard',vivyNew],['lite',vivyNewLite]]){
   return result;
  }
  assert(trial.secondary.count===9&&trial.footMarkers>=4);
+ const surf=trial.surface,mat=surf.mesh.material;
+ assert(surf.faceVertices>70&&surf.cloth.counts.hem>500&&surf.cloth.counts.hair>1000);
+ assert.equal(surf.mesh.morphTargetInfluences.length,5);
+ assert(surf.mesh.customDepthMaterial&&surf.mesh.customDistanceMaterial);
+ const attr=surf.mesh.geometry.attributes.vivyCloth;assert.equal(attr.count,surf.mesh.geometry.attributes.position.count);
+ assert(attr.array.every(x=>Number.isFinite(x)&&x>=0&&x<=1));
+ const shader={uniforms:{},vertexShader:T.ShaderLib.standard.vertexShader,fragmentShader:T.ShaderLib.standard.fragmentShader};
+ mat.onBeforeCompile(shader,{});
+ assert(shader.vertexShader.includes('transformed=vivyCollide(transformed)'));
+ assert(shader.fragmentShader.includes('Kajiya-Kay')&&shader.fragmentShader.includes('Wrapped diffuse'));
+ const depth={uniforms:{},vertexShader:T.ShaderLib.depth.vertexShader,fragmentShader:T.ShaderLib.depth.fragmentShader};
+ surf.mesh.customDepthMaterial.onBeforeCompile(depth,{});
+ assert(depth.vertexShader.includes('transformed=vivyCollide(transformed)'));
+ assert(!depth.vertexShader.includes('varying vec3 vVivyBind'));
+ pose({t:1,blinkOverride:1,openOverride:.6,smileOverride:.7,roundOverride:.4});
+ assert.equal(surf.uniforms.vivyExpression.value.x,1);assert.equal(surf.mesh.morphTargetInfluences[4],1);
+ assert.equal(surf.mesh.morphTargetInfluences[0],.7);
+ assert.equal(surf.mesh.morphTargetInfluences[1],.6);
+ const movingMouth=surf.mesh.geometry.morphAttributes.position[1].array;
+ assert(movingMouth.some(x=>Math.abs(x)>.0001)&&movingMouth.every(Number.isFinite));
+ pose({t:2,speaking:true,speechText:'你好',speechProgress:.5});assert(surf.face.state.open>0);
+ pose({t:2.1,speaking:true,speechText:'。',speechProgress:0});assert.equal(surf.face.state.open,0);
+ pose({t:2.2,speaking:false});assert.equal(surf.face.state.open,0);
+ pose({reduced:true});assert.equal(surf.uniforms.vivyDetail.value,.25);
+ pose({});assert.equal(surf.uniforms.vivyDetail.value,variant==='lite'?.35:1);
+ const testPoint=new T.Vector3(.02,.2,0),a=new T.Vector4(0,0,0,.05),b=new T.Vector4(0,.4,0,.05);
+ const contact=projectCapsule(T,testPoint,a,b,1,.04);
+ assert(Math.abs(contact.x-.05)<1e-6&&contact.distanceTo(testPoint)<=.04);
+ assert(projectCapsule(T,testPoint,a,b,0).equals(testPoint));
+ assert(surf.uniforms.vivyCapsulesA.value.every(v=>v.toArray().every(Number.isFinite)));
+
  // Drive an actual moving/turning trajectory, then stop and verify decay.
  trial.secondary.reset();
  for(let i=0;i<120;i++){
@@ -45,11 +78,11 @@ for(const [variant,payload] of [['standard',vivyNew],['lite',vivyNewLite]]){
  pose({waving:true,t:1});assert(pos('hand_R').y>pos('upperArm_R').y);
  pose({doorReach:1});assert(pos('hand_R').z>pos('upperArm_R').z+.1);
  const sit=pose({sitBlend:1,atDesk:true,seatTop:.54,deskTarget:{x:-.055,y:.692,z:.385}});
- assert(sit.typing);for(const n of ['skirtFront','skirtBack','skirtThigh_L','skirtThigh_R'])assert(model.getObjectByName(n).quaternion.angleTo(new T.Quaternion())<1e-6);assert(Math.abs(sit.rootY+trial.seatContact.buttY-.54)<1e-5);
+ assert(sit.typing);assert.equal(surf.uniforms.vivySeat.value.w,1);assert(surf.uniforms.vivyCapsulesB.value.every(v=>v.toArray().every(Number.isFinite)));for(const n of ['skirtFront','skirtBack','skirtThigh_L','skirtThigh_R'])assert(model.getObjectByName(n).quaternion.angleTo(new T.Quaternion())<1e-6);assert(Math.abs(sit.rootY+trial.seatContact.buttY-.54)<1e-5);
  assert(new T.Box3().setFromObject(holder,true).min.y>-.05);
  assert(!pose({sitBlend:1,atDesk:true,seatTop:.54,deskTarget:{x:0,y:.692,z:1.165}}).typing);
  assert.equal(pose({sitBlend:0}).rootY,0);
- console.log(variant,'payload exact, idle/walk/wave/door reach/seat/stand, secondary limits/settling/seat neutral PASS');
+ console.log(variant,'payload exact, idle/walk/wave/door reach/seat/stand, secondary limits/settling/seat neutral, facial expressions, text visemes, material/depth patches, collision proxies PASS');
 }
 // Select trial only for Vivy, remember a successful selection, reset safely.
 const store=new Map(),elements={};
