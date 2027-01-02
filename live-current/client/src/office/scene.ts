@@ -91,7 +91,7 @@ import { drawFloorPattern } from './floorPatterns.js';
 import { createStructureGlbs } from './structureGlbs.js';
 import { createFinishLighting } from './finishLighting.js';
 import { createMaterialLibrary } from './materialLibrary.js';
-import { createCinematicQuality } from './cinematicQuality.js';
+import { createCinematicQuality, applyOfficeWallFade } from './cinematicQuality.js';
 import { createSunShafts } from './sunShafts.js';
 import { createRenderQuality, createFrameMonitor } from './renderQuality.js';
 /* Door/window attachments (Leo 2026-12-31, 明日之後式): door attaches
@@ -1562,14 +1562,8 @@ function updateNearWalls(dt){
     var fadeT=Math.max(0,Math.min(1,(1-u.cur)/(1-NEAR_WALL_MIN)));
     var glassCur=1-(1-NEAR_GLASS_MIN)*fadeT;
     u.mats.forEach(function(m){
-      if(faded){
-        m.mat.transparent=true;m.mat.depthWrite=false;
-        m.mat.opacity=m.baseOp*(m.baseOp<0.5?glassCur:u.cur);
-        m.mesh.castShadow=m.baseCast&&u.cur>0.6;
-      }else{
-        m.mat.transparent=m.baseTr;m.mat.depthWrite=m.baseDw;
-        m.mat.opacity=m.baseOp;m.mesh.castShadow=m.baseCast;
-      }
+      var opacity=m.baseOp*(faded?(m.baseOp<0.5?glassCur:u.cur):1);
+      if(applyOfficeWallFade(m,faded,opacity))renderer.shadowMap.needsUpdate=true;
     });
   });
 }

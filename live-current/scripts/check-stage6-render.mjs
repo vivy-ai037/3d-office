@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {qualityProfile} from '../client/src/office/renderQuality.js';
-import {cinematicBudget,environmentPixels} from '../client/src/office/cinematicQuality.js';
+import {cinematicBudget,environmentPixels,budgetSize,isOfficeOverlay,excludesOfficeDepth,maskOfficeLayers,withOfficeLayerMask,applyOfficeWallFade,compositeOfficeAO,drawOfficeOverlays} from '../client/src/office/cinematicQuality.js';
 import {microAtlas,surfaceKind,createMaterialLibrary} from '../client/src/office/materialLibrary.js';
 import {windowSources,selectShafts} from '../client/src/office/sunShafts.js';
 assert.equal(qualityProfile('cinema',0,8192).size,4096);
 assert.equal(qualityProfile('cinema',1).tier,'balanced');
 assert.equal(qualityProfile('cinema',2).tier,'efficient');
-assert.equal(cinematicBudget('cinema',0,false,true,true).dof,true);
+assert.equal(cinematicBudget('cinema',0,false,true).dof,false);
 for(const tier of ['classic','efficient','balanced'])assert.equal(cinematicBudget(tier,0,false).post,false);
 assert.equal(cinematicBudget('cinema',0,true).post,false);
 assert.equal(cinematicBudget('cinema',0,false,false).post,false);
@@ -24,3 +24,45 @@ const items=[{kind:'floor',x:0,z:0},{kind:'wall',x:0,z:2,rot:0,attachments:[{typ
 const sources=windowSources(items);assert.equal(sources.length,1);assert.equal(selectShafts(sources,{x:0,y:.5,z:1},{x:0,z:0}).length,1);
 assert.equal(selectShafts(sources,{x:0,y:.05,z:1},{x:0,z:0}).length,0);
 console.log('PASS Stage 6 render budgets, material hooks, HDR and window selection');
+
+// Stage 6.1 regression: glow sprites and HUD labels must never be depth geometry.
+const scene=new T.Scene();scene.background=new T.Color(0xabcdef);
+const solid=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial());
+const sprite=new T.Sprite(new T.SpriteMaterial({transparent:true,depthWrite:false}));
+const wall=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial({transparent:true,opacity:.4,depthWrite:false}));
+const helper=new T.Mesh(new T.BoxGeometry(),new T.MeshBasicMaterial({colorWrite:false,depthWrite:false}));
+const cutout=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial({alphaTest:.5}));
+const hidden=new T.Sprite();hidden.visible=false;
+const light=new T.PointLight();
+scene.add(solid,sprite,wall,helper,cutout,hidden,light);wall.add(solid);
+sprite.layers.enable(3);const spriteMask=sprite.layers.mask;
+for(const n of [sprite,wall,helper,hidden]){assert.ok(isOfficeOverlay(n));assert.ok(excludesOfficeDepth(n));}
+assert.ok(excludesOfficeDepth(cutout));assert.ok(!isOfficeOverlay(cutout));assert.ok(!excludesOfficeDepth(solid));
+let restore=maskOfficeLayers(scene,excludesOfficeDepth);
+assert.equal(sprite.layers.mask,0);assert.equal(wall.layers.mask,0);assert.equal(solid.layers.mask,1);assert.equal(light.layers.mask,1);assert.equal(cutout.layers.mask,0);restore();
+assert.equal(sprite.layers.mask,spriteMask);assert.equal(hidden.visible,false);assert.equal(cutout.layers.mask,1);
+assert.throws(()=>withOfficeLayerMask(scene,isOfficeOverlay,()=>{throw Error('fallback');}),/fallback/);
+assert.equal(sprite.layers.mask,spriteMask);assert.equal(wall.layers.mask,1);
+const fakeRenderer={autoClear:true,setRenderTarget(t){this.target=t;},render(s,c){
+  assert.equal(s.background,null);assert.equal(this.autoClear,false);
+  assert.equal(solid.layers.mask,0);assert.equal(wall.layers.mask,1);
+  assert.equal(sprite.layers.mask,spriteMask);assert.equal(light.layers.mask,1);
+  assert.equal(hidden.visible,false);
+}};
+const read={texture:{name:'opaque'},depthTexture:{name:'original depth'}},write={texture:{name:'ao'}};
+drawOfficeOverlays(fakeRenderer,scene,new T.PerspectiveCamera(),read);
+assert.equal(fakeRenderer.target,read);assert.equal(fakeRenderer.autoClear,true);assert.ok(scene.background.isColor);assert.equal(solid.layers.mask,1);
+const copy={material:{uniforms:{tDiffuse:{value:null}}},render(r){assert.equal(r.target,read);assert.equal(r.autoClear,false);assert.equal(this.material.uniforms.tDiffuse.value,write.texture);}};
+compositeOfficeAO(fakeRenderer,scene,{render(r,w,b){assert.equal(w,write);assert.equal(b,read);}},copy,write,read);
+assert.equal(read.depthTexture.name,'original depth');assert.equal(fakeRenderer.autoClear,true);
+const fadeMat=new T.MeshStandardMaterial();solid.castShadow=true;
+const entry={mat:fadeMat,mesh:solid,baseTr:false,baseDw:true,baseCast:true};
+const v=fadeMat.version;
+assert.equal(applyOfficeWallFade(entry,true,.4),true);assert.equal(fadeMat.transparent,true);assert.equal(fadeMat.depthWrite,false);assert.equal(solid.castShadow,false);assert.equal(fadeMat.version,v+1);
+assert.equal(applyOfficeWallFade(entry,true,.3),false);assert.equal(fadeMat.version,v+1);
+assert.equal(applyOfficeWallFade(entry,false,1),true);assert.equal(fadeMat.depthWrite,true);assert.equal(fadeMat.transparent,false);assert.equal(solid.castShadow,true);assert.equal(fadeMat.version,v+2);
+const budget=cinematicBudget('refined',0,false);assert.deepEqual(budgetSize(1920,1080,budget.maxPixels),[1920,1080]);
+assert.deepEqual(budgetSize(2560,1440,budget.maxPixels),[2560,1440]);
+const [aw,ah]=budgetSize(2560,1440,budget.aoPixels);assert.ok(aw*ah<=budget.aoPixels);assert.ok(aw<2560);
+assert.ok(budgetSize(7680,4320,budget.maxPixels,2048).every(x=>x<=2048));
+console.log('PASS Stage 6.1 sprite / transparent overlay isolation, original depth, exception restoration, wall fade, native color resolution');
