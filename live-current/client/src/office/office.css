@@ -605,8 +605,11 @@ body.bm-plan .emojiBubble,body.bm-plan #bubble{display:none!important}
   .bmCatCard{width:auto}
   .bmThumb{height:54px}
   #bmScrollHint{display:none}
-  #bmSel{position:fixed;left:calc(50% - 123px);transform:translateX(-50%);bottom:12px;max-width:calc(100vw - 286px);flex-wrap:nowrap;padding:6px 9px;border-radius:16px;gap:6px}
+  #bmSel{position:fixed;left:calc(50% - 123px);transform:translateX(-50%);bottom:12px;max-width:calc(100vw - 286px);flex-wrap:nowrap;padding:0;border-radius:0;gap:6px;background:transparent;border:0;box-shadow:none}
   #bmSel button{min-height:38px;padding:0 11px;font-size:13px;white-space:nowrap}
+  #bmSel button{box-shadow:0 3px 0 rgba(91,70,54,.28)}
+  .bmSelHint,.bmSelNone{padding:5px 10px;border:2px solid #b08968;border-radius:999px;background:rgba(255,243,214,.96);box-shadow:0 3px 0 rgba(91,70,54,.28)}
+  .bmSize{padding:4px 8px;border:2px solid #b08968;border-radius:999px;background:rgba(255,243,214,.96);box-shadow:0 3px 0 rgba(91,70,54,.28)}
   .bmNudge button{width:40px;min-height:38px}
   #bmName{min-height:38px;flex:0 1 130px}
   .bmSelToggle{display:none!important}
