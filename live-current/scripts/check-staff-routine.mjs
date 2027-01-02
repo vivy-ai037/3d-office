@@ -20,6 +20,9 @@ assert.equal(staffRenderPolicy(18,'balanced','lite').lod,'lite');
 assert.equal(staffRenderPolicy(14,'balanced','lite').lod,'standard');
 assert.equal(staffRenderPolicy(40,'balanced').poseHz,6);
 assert.equal(staffRenderPolicy(24,'balanced','standard','female').lod,'standard');
+let episodeKinds={};
+for(let i=1;i<120;i++){const k=staffEpisode('id',i).kind;episodeKinds[k]=(episodeKinds[k]||0)+1;}
+assert((episodeKinds.toilet||0)>0&&episodeKinds.work>(episodeKinds.toilet||0),'staff episodes include occasional toilet trips');
 console.log('staff routine, stagger, path attempt cap, LOD hysteresis PASS');
 globalThis.self=globalThis;globalThis.createImageBitmap=async()=>({width:1,height:1,close(){}});
 const assets=new URL('../server/src/assets/',import.meta.url),manifest=readFileSync(new URL('staff-lite.ts',assets),'utf8');

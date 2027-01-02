@@ -8,9 +8,9 @@ export function staffHash(id){
 export function firstDeparture(id){return 1500+staffHash(id)%5500;}
 export function staffEpisode(id,index){
   const h=staffHash(id+':'+index);
-  // Mostly visit work areas; occasional pantry and lounge visits.
-  const kind=index===0?'work':(['work','work','pantry','work','rest'][h%5]);
-  return {kind,waitMs:kind==='work'?120000+h%120000:25000+h%25000};
+  // Mostly visit work areas; occasional pantry, lounge and toilet visits.
+  const kind=index===0?'work':(['work','work','pantry','work','rest','toilet'][h%6]);
+  return {kind,waitMs:kind==='work'?120000+h%120000:kind==='toilet'?15000+h%15000:25000+h%25000};
 }
 export function planStaffTrip({from,episode,candidates,occupied,route,valid,available=()=>true,reserve=()=>true,offset=0}){
   const byDistance=(a,b)=>Math.hypot(a.x-from[0],a.z-from[1])-Math.hypot(b.x-from[0],b.z-from[1]);

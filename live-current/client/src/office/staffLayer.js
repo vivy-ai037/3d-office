@@ -18,7 +18,7 @@ export function staffLayer(T,scene,api,options){
   const poseQuat=new T.Quaternion();
   const distance=a=>camera?camera.position.distanceTo(a.root.position):10;
   const desiredLod=a=>staffRenderPolicy(distance(a),lastTier,a.lod,a.row.model).lod;
-  const visibleStatus={work:'工位',pantry:'茶水區',rest:'休息區',roam:'散步',manual:'移動中'};
+  const visibleStatus={work:'工位',pantry:'茶水區',rest:'休息區',toilet:'廁所',roam:'散步',manual:'移動中'};
   function showActivity(a,text){
     if(a.activityText===text)return;
     a.activityText=text;
@@ -66,7 +66,7 @@ export function staffLayer(T,scene,api,options){
     const root=new T.Group();root.name='staff:'+row.id;
     const p=spawn(row.x,row.z);root.position.set(p[0],ground(p[0],p[1]),p[1]);
     root.rotation.y=Math.PI;scene.add(root);
-    const a={root,row,model:null,tag:label(row.name),path:[],target:[row.x,row.z],phase:0,pose:[],loadToken:0,failedAt:0,
+    const a={root,row,model:null,tag:label(row.name),path:[],target:[row.x,row.z],phase:Math.random()*Math.PI*2,gait:.85+Math.random()*.3,strideK:.8+Math.random()*.45,speedK:.88+Math.random()*.24,pose:[],loadToken:0,failedAt:0,
       seatBlend:0,dockBlend:0,seatMotion:null,seatGoal:null,seatSolution:null,dockSolution:null,seatRig:null,afterStand:null,episode:0,nextDeparture:performance.now()+firstDeparture(row.id),activity:null,activityText:'待命',visible:true,lod:'standard',loading:false,poseClock:0,triangles:0};
     root.add(a.tag);live.set(row.id,a);
     install(a,row.model,performance.now()<liteRetryAt?'standard':desiredLod(a));return a;
@@ -192,7 +192,7 @@ export function staffLayer(T,scene,api,options){
     const episode=staffEpisode(a.row.id,a.episode);
     const occupied=[...live.values()].filter(b=>b!==a).map(b=>b.activity?.goal?[b.activity.goal.x,b.activity.goal.z]:[b.root.position.x,b.root.position.z]);
     const trip=planStaffTrip({from,episode,candidates:candidates(from),occupied,route,valid,
-      available:g=>seatAvailable(a.row.id,g),reserve:g=>seatReserve(a.row.id,g),offset:a.routeOffset||0});
+      available:g=>seatAvailable(a.row.id,g)&&(!g.gender||g.gender===a.row.model),reserve:g=>seatReserve(a.row.id,g),offset:a.routeOffset||0});
     if(!trip){a.routeOffset=(a.routeOffset||0)+3;a.nextDeparture=now+7000+firstDeparture(a.row.id);showActivity(a,'搵緊工位');return;}
     if(trip.goal.kind===episode.kind){a.episode++;a.routeOffset=0;}else a.routeOffset=(a.routeOffset||0)+3;
     a.activity=trip;a.path=trip.path.slice();showActivity(a,'前往'+visibleStatus[trip.goal.kind]);
@@ -288,7 +288,7 @@ export function staffLayer(T,scene,api,options){
             arrive(a,now);
           }
         }else{
-          const step=Math.min(d,dt*1.4),nx=root.position.x+dx/d*step,nz=root.position.z+dz/d*step;
+          const step=Math.min(d,dt*1.4*a.speedK),nx=root.position.x+dx/d*step,nz=root.position.z+dz/d*step;
           if(!valid(nx,nz)){release(a);a.path=[];a.activity=null;a.nextDeparture=now+6000;showActivity(a,'通道受阻');}
           else{root.position.x=nx;root.position.z=nz;root.rotation.y=Math.atan2(dx,dz);moving=true;}
         }
@@ -300,11 +300,11 @@ export function staffLayer(T,scene,api,options){
       if(a.model)a.model.position.y=seatLift(a);
       if(a.seatGoal?.dock)seatDockVisual?.(a.row.id,a.seatGoal,a.dockBlend);
       if(a.tag)a.tag.position.y=STAFF_HEIGHT+.29-.42*a.seatBlend;
-      a.phase+=dt*(moving?7:2);a.poseClock+=dt;
+      a.phase+=dt*(moving?7*a.gait:2*a.gait);a.poseClock+=dt;
       // Offscreen NPCs still navigate, but their skin poses are not updated.
       if(!a.visible||a.poseClock<1/(a.poseHz||15))continue;
       a.poseClock=0;
-      const wave=Math.sin(a.phase),stride=a.row.model==='female'?.15:.26;
+      const wave=Math.sin(a.phase),stride=(a.row.model==='female'?.15:.26)*a.strideK;
       for(const p of a.pose){
         let angle=0;
         if(moving){

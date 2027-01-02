@@ -57,7 +57,7 @@ import {
 import {
   FI_PEOPLE, classifyInteraction, interactionEligibility,
   lampEffectiveLevel, lampOverrideExpired, nextLampOverride,
-  doorManualToggle
+  doorManualToggle, toiletGender
 } from "./furniture-interaction";
 /* Vivy's GLB arrives over the actions channel (server bundle
    gzip+base64, one 6MB slice at 1024 textures); the client bundle
@@ -1355,6 +1355,7 @@ function fetchWeather(){
       if(rainMax>=10)wxState.rain=1;
       else if(rainMax>=2)wxState.rain=Math.max(wxState.rain,0.75);
       else if(rainMax>0)wxState.rain=Math.max(wxState.rain,0.45);
+      else if(!/暴雨/.test(warnText))wxState.rain=0; /* measured 0 mm everywhere: no rain particles */
       if(wxState.rain>0.3)wxState.cloud=Math.max(wxState.cloud,0.8);
 
       document.getElementById('wxCond').textContent=info[0]
@@ -10516,7 +10517,7 @@ var USABLE_KINDS={chair:1,cat_chair:1,sofa:1,desk:1,table:1,tv:1,whiteboard:1,
   fridge:1,counter:1,bookshelf:1,bed:1,armchair:1,piano:1,
   aquarium:1,fireplace:1,vending:1,pooltable:1,smallbed:1,printer:1,
   bench:1,workstation:1,task_board:1,reception_counter:1,fountain:1,
-  coffee_machine:1,water_dispenser:1,snack_rack:1,telescope:1};
+  coffee_machine:1,water_dispenser:1,snack_rack:1,telescope:1,toilet:1};
 function actorOf(who){return actors[who];}
 function othersOf(who){
   return ['ceo','coo','vivy'].filter(function(w){return w!==who;});}
@@ -11096,9 +11097,14 @@ function planNext(who){
           ||i.kind==='bookshelf'||i.kind==='aquarium'
           ||i.kind==='fireplace'||i.kind==='piano'
           ||i.kind==='pooltable'||i.kind==='printer'
-          ||i.kind==='table';});},null]
+          ||i.kind==='table';});},null],
+    toilet:[function(){return pickSpot(who,function(i){
+        if(i.kind!=='toilet')return false;
+        var g=toiletGender(i);
+        return !g||g===getCharacterGender({id:who});
+      });},null]
   };
-  var order=[pick,'pantry','rest','stand']
+  var order=[pick,'pantry','rest','stand','toilet']
     .filter(function(n,i,arr){return pools[n]&&arr.indexOf(n)===i;});
   for(var i=0;i<order.length;i++){
     var entry=pools[order[i]];
@@ -12081,6 +12087,15 @@ function staffDestinations(from){
           const dock=work?workstationDock(item,desk,spot,colliders):null;
           rows.push({x:spot.approach[0],z:spot.approach[1],kind:work?'work':'rest',faceYaw:spot.faceYaw,
             seat:spot,deskId:desk?.id||null,keyboard,dock,signature:staffSeatSignature(item,desk)});
+        }
+        continue;
+      }
+      if(item.kind==='toilet'){
+        const spot=spotForItem(item,'staff',0,{buttY:.58,forward:.06});
+        if(staffFree(spot.x,spot.z,colliders)){
+          const lbl=item.label||'';
+          rows.push({x:spot.x,z:spot.z,kind:'toilet',faceYaw:spot.faceYaw,
+            gender:/女|female|women/i.test(lbl)?'female':/男|male|men/i.test(lbl)?'male':null});
         }
         continue;
       }
