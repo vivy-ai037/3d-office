@@ -1,6 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// Local API origin: the bun server default is 8788, but another local
+// service may hold that port — set OFFICE_API to point the dev proxy
+// at the actual local server (e.g. OFFICE_API=http://127.0.0.1:9000).
+const api = process.env.OFFICE_API || 'http://127.0.0.1:8788'
+const ws = api.replace(/^http/, 'ws')
+
 export default defineConfig({
   root: __dirname,
   plugins: [react()],
@@ -9,12 +15,12 @@ export default defineConfig({
     port: 5174,
     proxy: {
       '/actions': {
-        target: 'http://127.0.0.1:8788',
+        target: api,
         changeOrigin: true,
         ws: true,
       },
       '/ws': {
-        target: 'ws://127.0.0.1:8788',
+        target: ws,
         ws: true,
       },
     },
